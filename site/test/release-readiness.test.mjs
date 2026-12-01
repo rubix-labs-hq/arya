@@ -118,6 +118,8 @@ test('configured support describes checkout options without claiming payment suc
   assert.equal(state.children[1].href, config.contributions.checkoutURLs['15']);
   assert.equal(state.children[1].textContent, 'Continue to secure checkout');
   assert.ok(state.children[0].textContent.includes('one-time contribution'));
+  // The line shown while the setup loads is replaced, not left in front of the checkout link.
+  assert.ok(!state.textContent.includes('Checking contribution setup'), state.textContent);
 });
 
 class Element {

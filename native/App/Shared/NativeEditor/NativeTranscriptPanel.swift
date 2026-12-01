@@ -1362,8 +1362,9 @@ private struct NativeTranscriptTimingEditor: View {
                     TextField("End source seconds", text: $end).textFieldStyle(.roundedBorder)
                 }
                 Button("Apply word timing") {
-                    guard let from = Double(start.trimmingCharacters(in: .whitespacesAndNewlines)),
-                          let to = Double(end.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                    // A decimal comma is how much of the world types 1.5.
+                    guard let from = Double(start.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")),
+                          let to = Double(end.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")) else {
                         error = "Enter a start and end in source seconds."; return
                     }
                     if transcript.updateWordTiming(index, from: from, to: to, model: model, session: session) { error = "" }

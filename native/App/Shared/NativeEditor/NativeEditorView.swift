@@ -516,7 +516,8 @@ struct NativeEditorView: View {
             .onChange(of: model.showingSource) { _, next in
                 if compact && next { setCompactToolsExpanded(false) }
             }
-            .onChange(of: model.requestedWorkspace) { _, _ in
+            // `initial` also shows a workspace asked for before this view was on screen.
+            .onChange(of: model.requestedWorkspace, initial: true) { _, _ in
                 showRequestedWorkspace(compact: compact)
             }
             .onChange(of: model.assistantToggleRequests) { _, _ in

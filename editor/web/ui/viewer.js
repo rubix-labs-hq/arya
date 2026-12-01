@@ -248,6 +248,12 @@ export function Viewer({ compact }) {
   `
 }
 
+/** The range Mark out makes at t, or null on the first frame, where no range fits (the O key in keys.js follows the same rule). */
+export function markOutOp(p, t) {
+  const frame = 1 / p.fps
+  return t >= frame - 1e-6 ? { op: 'range', in: Math.max(0, Math.min(p.range?.in ?? 0, t - frame)), out: t } : null
+}
+
 export function Transport({ p, locked = false }) {
   const t = useTime()
   const s = store
@@ -303,7 +309,7 @@ export function Transport({ p, locked = false }) {
       </div>
       <div class="buttons right">
         <button aria-label="Mark in" title="Mark in (I)" disabled=${locked} onClick=${() => edit({ op: 'range', in: t, out: Math.max(t + 1 / p.fps, p.range?.out ?? duration(p)) })}>I</button>
-        <button aria-label="Mark out" title="Mark out (O)" disabled=${locked} onClick=${() => edit({ op: 'range', in: Math.min(p.range?.in ?? 0, t - 1 / p.fps), out: t })}>O</button>
+        <button aria-label="Mark out" title="Mark out (O)" disabled=${locked || !markOutOp(p, t)} onClick=${() => { const op = markOutOp(p, t); if (op) edit(op) }}>O</button>
         <button aria-label="Clear range" title="Clear range (⌥X)" disabled=${locked || !p.range} onClick=${() => edit({ op: 'range', in: null })}><${Icon} name="clear" /></button>
         <button class=${s.loop ? 'on' : ''} aria-label="Loop playback" aria-pressed=${!!s.loop} title="Loop playback (⌘L)" onClick=${() => set({ loop: !s.loop })}><${Icon} name="loop" /></button>
       </div>

@@ -7,7 +7,7 @@ import { Icon, hasIcon } from '../web/ui/icons.js'
 
 const editor = new URL('../', import.meta.url)
 registerHooks({ resolve(specifier, context, next) { return next(specifier.startsWith('/core/') ? new URL('.' + specifier, editor).href : specifier, context) } })
-const { duration, newProject } = await import('../core/project.js')
+const { applyOps, duration, newProject } = await import('../core/project.js')
 
 const ui = new URL('../web/ui/', import.meta.url)
 const read = name => fs.readFile(new URL(name, ui), 'utf8')
@@ -257,4 +257,16 @@ test('actual source monitor transport: play and pause names and icons, and the t
       assert.deepEqual(log, [call])
     }
   } finally { delete globalThis.__viewerLog; delete globalThis.__viewerStore; delete globalThis.__viewerProject; delete globalThis.__viewerVideo; delete globalThis.__viewerState; delete globalThis.__viewerStateIndex }
+})
+
+test('Mark out on the first frame is off, and marks from the frame after it', async () => {
+  const { markOutOp } = await load('viewer.js', viewerStubs(), 'mark-out')
+  const p = transportProject()
+  // The button used to send a range starting before 0, and the core's refusal showed as an error.
+  assert.equal(markOutOp(p, 0), null)
+  assert.equal(markOutOp(p, 0.01), null)
+  assert.deepEqual(markOutOp(p, 1 / 30), { op: 'range', in: 0, out: 1 / 30 })
+  assert.deepEqual(markOutOp({ ...p, range: { in: 1, out: 4 } }, 3), { op: 'range', in: 1, out: 3 })
+  assert.deepEqual(markOutOp({ ...p, range: { in: 3, out: 4 } }, 2), { op: 'range', in: 2 - 1 / 30, out: 2 })
+  for (const op of [markOutOp(p, 1 / 30), markOutOp(p, 2)]) assert.ok(applyOps(p, [op]).project.range.out > 0)
 })

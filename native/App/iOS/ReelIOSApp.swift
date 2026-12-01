@@ -249,7 +249,7 @@ struct ReelIOSApp: App {
                     Button("Duplicate Selected Clips") { runTimelineCommand { session.nativeEditor.duplicate() } }
                         .keyboardShortcut(session.useWebEditor ? nil : KeyboardShortcut("d", modifiers: [.command]))
                         .disabled(!session.useWebEditor && !session.nativeMenu.hasSelection)
-                    Button("Export…") { runTimelineCommand { session.nativeEditor.panel = .deliver } }
+                    Button("Export…") { runTimelineCommand { session.nativeEditor.requestedWorkspace = .deliver } }
                         .keyboardShortcut(session.useWebEditor ? nil : KeyboardShortcut("e", modifiers: [.command]))
                     Divider()
                     Button("Copy Timeline Selection") {
@@ -308,18 +308,7 @@ struct ReelIOSApp: App {
         action()
     }
 
-    private func isTextInputActive() -> Bool {
-        func findResponder(in view: UIView) -> UIResponder? {
-            if view.isFirstResponder { return view }
-            for subview in view.subviews {
-                if let found = findResponder(in: subview) { return found }
-            }
-            return nil
-        }
-        guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: { $0.isKeyWindow }),
-              let responder = findResponder(in: window) else { return false }
-        return responder is UITextField || responder is UITextView || responder is UITextInput
-    }
+    private func isTextInputActive() -> Bool { EditorSession.focusedTextInput() != nil }
 
     /// Runs only with nothing presented over the editor, except the compact assistant's own sheet.
     private func toggleAssistant() {

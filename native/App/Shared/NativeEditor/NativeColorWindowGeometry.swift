@@ -150,7 +150,8 @@ enum NativeColorWindowGeometry {
     }
 
     static func numericPatch(_ text: String, property: String) -> [String: Any]? {
-        guard let value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)), value.isFinite else { return nil }
+        // A decimal comma is how much of the world types 0.5.
+        guard let value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")), value.isFinite else { return nil }
         let range: ClosedRange<Double>
         switch property {
         case "x", "y", "softness": range = 0...1

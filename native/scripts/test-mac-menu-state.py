@@ -80,4 +80,22 @@ assert '.keyboardShortcut(session.useWebEditor || !NativeAssistantShortcut.menuO
 ios_toggle = ios.split('private func toggleAssistant() {', 1)[1].split('\n    }\n', 1)[0]
 assert 'presentation.sheet == nil' in ios_toggle and 'NativeAssistantShortcut.permits(' in ios_toggle and 'session.error == nil' in ios_toggle, 'The iOS command waits while something is presented'
 assert 'compactAssistantOpen: model.mobilePanel == .assistant' in session
+# Export… and the View > page items show their page the way a workspace button does. Setting
+# the panel alone showed nothing while the inspector was hidden.
+assert 'case .export: session.nativeEditor.requestedWorkspace = .deliver' in app, 'Mac Export… requests the Deliver workspace'
+assert 'Button("Export…") { runTimelineCommand { session.nativeEditor.requestedWorkspace = .deliver } }' in ios_commands, 'iPad and Mac Catalyst Export… requests the Deliver workspace'
+assert 'nativeEditor.panel = ' not in app and 'nativeEditor.panel = ' not in ios, 'No menu command sets the panel behind the layout'
+show_page = session.split('func showPage(_ page: String) {', 1)[1].split('\n    }\n', 1)[0]
+assert 'nativeEditor.requestedWorkspace = panel' in show_page and 'nativeEditor.panel = ' not in show_page, 'View > page items request the workspace'
+shown = editor_view.split('private func showRequestedWorkspace(compact: Bool) {', 1)[1].split('\n    }\n', 1)[0]
+assert 'model.requestedWorkspace = nil' in shown and 'select(panel, compact: compact)' in shown, 'A request is consumed once and takes the workspace button path'
+assert '.onChange(of: model.requestedWorkspace, initial: true)' in editor_view, 'A request made before the editor is on screen is still shown'
+select = editor_view.split('private func select(_ panel: NativePanel, compact: Bool = false) {', 1)[1].split('\n    }\n', 1)[0]
+assert 'if panel == .media { mediaVisible = true }' in select and 'else { inspectorVisible = true }' in select, 'Selecting a workspace opens the column that shows it'
+# Undo with a text field focused undoes the typing, on an iPad keyboard and Mac Catalyst as on the Mac.
+undo = session.split('func undo(redo: Bool) {', 1)[1].split('\n    }\n', 1)[0]
+mac_text, ios_text, project_undo = undo.index('as? NSTextView'), undo.index('EditorSession.focusedTextInput()'), undo.index('nativeEditor.undo(redo: redo)')
+assert mac_text < ios_text < project_undo, 'Text undo is tried before the project undo on both platforms'
+assert 'field is UITextField || field is UITextView' in undo and 'manager.canUndo' in undo and 'manager.canRedo' in undo
+assert 'private func isTextInputActive() -> Bool { EditorSession.focusedTextInput() != nil }' in ios, 'Timeline commands and Undo agree on what a focused text field is'
 print('Mac menu state checks passed.')

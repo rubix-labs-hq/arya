@@ -72,6 +72,31 @@ test('Source Connect preserves the primary audio bed and creates a linked pair o
   assert.deepEqual([audio.start, audio.in, audio.dur], [3, 2, 3])
 })
 
+test('Source Append puts the sound on an audio track with room, not on top of a music bed', () => {
+  let p = project({ sound: true })
+  p.assets['media/bed.wav'] = { hasVideo: false, hasAudio: true, duration: 10 }
+  p = applyOps(p, [{ op: 'add_color', track: 'V1', start: 0, dur: 4 }, { op: 'add_clip', src: 'media/bed.wav', track: 'A1', start: 0, dur: 10 }]).project
+  const bed = structuredClone(p.tracks.find(track => track.id === 'A1')), c = controller(p)
+  c.place('append')
+  const result = applyOps(p, [c.calls[0].op]).project
+  assert.deepEqual(result.tracks.find(track => track.id === 'A1'), bed)
+  const video = result.tracks.find(track => track.id === 'V1').clips.at(-1), audio = result.tracks.find(track => track.id === 'A2').clips[0]
+  assert.equal(video.link, audio.link)
+  assert.deepEqual([video.start, audio.start, audio.dur], [4, 4, 3])
+  // With every audio track busy or locked at that time, the sound still follows the picture.
+  p.tracks.find(track => track.id === 'A2').locked = true
+  for (const track of p.tracks.filter(track => track.kind === 'audio' && !['A1', 'A2'].includes(track.id))) track.locked = true
+  const busy = controller(p)
+  busy.place('append')
+  assert.equal(applyOps(p, [busy.calls[0].op]).project.tracks.find(track => track.id === 'A1').clips.length, 2)
+  // No unlocked audio track at all is still refused before any edit.
+  p.tracks.find(track => track.id === 'A1').locked = true
+  const locked = controller(p)
+  locked.place('append')
+  assert.equal(locked.calls.length, 0)
+  assert.match(locked.notices[0].text, /unlocked audio track/)
+})
+
 test('Source append, insert and overwrite use unlocked destinations with the captured revision', () => {
   const p = project()
   p.tracks.find(track => track.id === 'V1').locked = true

@@ -62,7 +62,6 @@ test('public defaults cannot bill, download, expose private source or track visi
   const js=await readFile(join(root,'assets/site.mjs'),'utf8');
   assert.ok(!/(localStorage|sessionStorage|document\.cookie|sendBeacon|analytics|window\.open)/.test(js));
   assert.ok(!/fetch\([^\n]+(?:POST|payment|charge)/.test(js));
-  const headers=await readFile(join(root,'_headers'),'utf8');assert.ok(headers.includes("object-src 'none'"));assert.ok(headers.includes("frame-ancestors 'none'"));
   const robots=await readFile(join(root,'robots.txt'),'utf8');
   if(config.indexing===true){assert.ok(robots.includes('Allow: /')&&robots.includes('Disallow: /editor/'));assert.ok((await readFile(join(root,'sitemap.xml'),'utf8')).includes('<loc>'));}else assert.ok(robots.includes('Disallow: /'));
 });

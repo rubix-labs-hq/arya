@@ -202,6 +202,17 @@ test('the actual server handler answers 400 for ops that are not a list of edits
     assert.equal(c.get().commits.length, 0)
   }
 })
+test('the actual server handler answers 400 for a body with no ops list, and still takes an empty one', async t => {
+  const f = files(t)
+  // The list under another name, one op on its own, and null. Each used to answer 200 and record an empty undo step.
+  for (const body of [{ operations: [{ op: 'marker', t: 1 }] }, { op: 'marker', t: 1 }, { ops: null }, {}]) {
+    const c = routeController(scene(), f.inspect)
+    await assert.rejects(c.action(body), error => error.status === 400 && /ops must be a list of edit objects/.test(error.message), JSON.stringify(body))
+    assert.deepEqual([c.get().commits.length, c.get().version], [0, 7])
+  }
+  const c = routeController(scene(), f.inspect)
+  assert.deepEqual((await c.action({ ops: [] })).log, [])
+})
 test('the actual server handler refuses a changed file before committing', async t => {
   const f = files(t); let calls = 0
   const c = routeController(scene(), value => { if (++calls === 2) fs.writeFileSync(path.join(f.root, lut), '# changed\n' + cube); return f.inspect(value) })

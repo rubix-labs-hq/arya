@@ -182,7 +182,7 @@ struct ReelMacApp: App {
         case .nextFrame: session.nativeEditor.step(1)
         case .duplicate:
             session.nativeEditor.duplicate()
-        case .export: session.nativeEditor.panel = .deliver
+        case .export: session.nativeEditor.requestedWorkspace = .deliver
         case .copy, .cut, .paste:
             guard let capture = session.nativeEditor.clipboardActionCapture() else { return }
             if command == .paste { session.nativeEditor.pasteTimelineClipboard(expected: capture) }

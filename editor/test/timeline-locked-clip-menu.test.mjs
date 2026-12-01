@@ -19,7 +19,7 @@ function menu(p, selection) {
     ...core, h, htm, store, set: patch => Object.assign(store, patch), time: { t: 3 }, edit: ops => edits.push(structuredClone(ops)),
     toast: text => notices.push(text), addRef() {}, registry: { clipMenus: [] }, mediaDisplayName: s => s, detachedAudioSettings,
   }
-  return { ...factory(deps, () => ({ matches: false })), edits, notices }
+  return { ...factory(deps, () => ({ matches: false })), edits, notices, store }
 }
 
 function fixture() {
@@ -113,4 +113,14 @@ test('Detach audio solos the track it adds when another track is soloed', () => 
   const added = after.tracks.find(t => t.id === 'A2')
   assert.equal(added.solo, true)
   assert.equal(added.clips[0].start, 2)
+})
+
+for (const label of ['Delete (leave gap)', 'Ripple delete']) test(`${label} from the clip menu leaves nothing selected, as the Delete key does`, () => {
+  const p = fixture()
+  const m = menu(p, ['c1'])
+  const item = m.clipMenu(p, { clip: p.tracks[0].clips[0] }, 3).find(it => it.label === label)
+  item.run()
+  assert.equal(m.edits.length, 1)
+  assert.equal(core.applyOps(p, [m.edits[0]].flat()).project.tracks[0].clips.length, 0)
+  assert.deepEqual(m.store.selection, [], 'the selection no longer names the deleted clip')
 })

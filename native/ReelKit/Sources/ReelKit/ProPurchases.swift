@@ -378,11 +378,16 @@ public final class ProPurchaseController {
             await refreshAccess()
             status = access.isPro ? .unlocked : .nothingToRestore
         } catch let error as ProStoreError {
-            status = Self.status(for: error)
+            // Closing the Apple Account sign-in is not a cancelled purchase, so it says nothing.
+            switch error {
+            case .cancelled: status = .idle
+            case .failed: status = .failed(ProMessage.restoreFailed)
+            case .notAllowed, .network, .productUnavailable: status = Self.status(for: error)
+            }
         } catch is CancellationError {
-            status = .cancelled
+            status = .idle
         } catch {
-            status = .failed(ProMessage.failed)
+            status = .failed(ProMessage.restoreFailed)
         }
     }
 
@@ -567,6 +572,7 @@ public enum ProMessage {
     public static let network = "Arya could not reach the App Store. Check your connection and try again."
     public static let productUnavailable = "This plan is not available right now."
     public static let failed = "The App Store could not complete the purchase. Try again later."
+    public static let restoreFailed = "The App Store could not restore purchases. Try again later."
     public static let unverified = "Apple could not verify this purchase, so Arya did not unlock Pro. If you were charged, you can request a refund at reportaproblem.apple.com."
     public static let noProducts = "Arya Pro is not available right now. Editing and 1080p export stay free."
     public static let loadFailed = "Arya could not load Arya Pro from the App Store. Editing and 1080p export stay free."

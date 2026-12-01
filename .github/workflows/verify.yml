@@ -157,6 +157,11 @@ jobs:
           python3 native/scripts/test-editor-input-and-status.py
           python3 native/scripts/test-color-node-graph.py
           python3 native/scripts/test-mac-menu-state.py
+      - name: Verify recovery admission, music details ownership and the export monitor
+        run: |
+          python3 native/scripts/test-recovery-admission.py
+          python3 native/scripts/test-native-music-details-stop.py --source-root . --output-dir "$RUNNER_TEMP/music-details-stop"
+          python3 native/scripts/test-mobile-export-monitor.py --output "$RUNNER_TEMP/mobile-export-monitor"
       - name: Verify native processing, mobile contracts and import controls
         run: |
           sh native/scripts/test-inspector-workflows.sh

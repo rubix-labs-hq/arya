@@ -633,6 +633,17 @@ const creationDur = (dur, fallback, fps) => {
   if (dur != null && !Number.isFinite(dur)) throw new Error('dur must be a finite length')
   return snapToFrame(Math.max(1 / fps, dur ?? fallback), fps)
 }
+/** "a video", "an audio", "an image": a kind with its article, for messages. */
+const kindName = kind => `${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}`
+/** A number the op cannot work without. A missing one would be saved as NaN. */
+const needNumber = (value, message) => {
+  if (!Number.isFinite(value)) throw new Error(message)
+  return value
+}
+// The first frame at or after t. A clip can end between frames (100 frames at 3x end a third of
+// a frame past frame 33), and the clip placed after it starts on the next frame, not on the one
+// the earlier clip still covers. Clip times keep 4 decimals, so a time within 0.0001 s of a frame is on it.
+const frameAtOrAfter = (t, fps) => round(Math.max(0, Math.ceil((t - 1e-4) * fps)) / fps, 5)
 
 /**
  * A range edge that falls less than half a frame inside a clip is moved onto that clip's edge.
@@ -728,15 +739,20 @@ function makeClips(p, op, at, trackId) {
   const minDur = 1 / p.fps
   const kind = op.kind ?? (op.src ? assetKind(p, op.src) : 'video')
   const asset = op.src ? p.assets[op.src] : undefined
+  for (const k of ['in', 'out', 'dur']) if (op[k] != null && !Number.isFinite(op[k])) throw new Error(`${k} must be a finite ${k === 'dur' ? 'length' : 'time'}`)
   const inPoint = Math.max(0, op.in ?? 0)
   const available = kind === 'image' ? Infinity : asset?.duration ? (asset.duration - inPoint) / (op.set?.speed ?? 1) : 5
-  const requested = op.dur ?? (op.out !== undefined ? op.out - inPoint : kind === 'image' ? 5 : available)
+  const requested = op.dur ?? (op.out != null ? op.out - inPoint : kind === 'image' ? 5 : available)
   const dur = Math.max(minDur, Math.min(requested, available))
   const id = nextId(p, 'c')
   const clip = { id, kind, src: op.src, start: snapToFrame(at, p.fps), dur: snapToFrame(dur, p.fps), ...(kind === 'video' || kind === 'audio' ? { in: inPoint } : {}), ...structuredClone(op.set ?? {}) }
   const clips = [{ clip, track: trackId }]
   if (kind === 'video' && asset?.hasAudio && op.audio !== false) {
-    const audioTrack = op.audioTrack ?? p.tracks.find(t => t.kind === 'audio' && !t.locked)?.id
+    // The sound goes on the first unlocked audio track with room for it, so it never lands on top of
+    // music already there. Insert and overwrite make their own room and keep the first track.
+    const open = p.tracks.filter(t => t.kind === 'audio' && !t.locked)
+    const room = t => !t.clips.some(c => c.start < clip.start + clip.dur - 1e-6 && clipEnd(c) > clip.start + 1e-6)
+    const audioTrack = op.audioTrack ?? ((op.op === 'insert' || op.op === 'overwrite' ? undefined : open.find(room)) ?? open[0])?.id
     if (audioTrack) {
       const link = `L${id}`
       clip.link = link
@@ -775,6 +791,7 @@ export function checkGradeInput(grade, where = 'grade') {
  * Returns { project, log, created }.
  */
 export function applyOps(source, ops) {
+  if (!Array.isArray(ops) || ops.some(o => o === null || typeof o !== 'object')) throw new Error('ops must be a list of edit objects')
   const p = migrate(structuredClone(source))
   const log = []
   const created = []
@@ -820,6 +837,12 @@ export function applyOps(source, ops) {
     }
     try {
       applyOne(op)
+    } catch (error) {
+      // In a batch the message alone does not say which op was refused. Hosts add an import op in
+      // front for media they probed, so the count covers the ops the caller wrote.
+      const written = ops.filter(o => o.op !== 'import')
+      if (written.length > 1 && written.includes(op) && error instanceof Error) error.message += ` (op ${written.indexOf(op) + 1} of ${written.length}: ${op.op})`
+      throw error
     } finally {
       if (saved) {
         saved.comp.tracks = p.tracks
@@ -856,8 +879,16 @@ export function applyOps(source, ops) {
       case 'connect': {
         const track = trackOf(p, op.track ?? p.tracks.find(t => t.kind === (op.kind === 'audio' || assetKind(p, op.src) === 'audio' ? 'audio' : 'video'))?.id)
         const end = track.clips.reduce((e, c) => Math.max(e, clipEnd(c)), 0)
-        const at = op.op === 'append' ? end : Math.max(0, op.start ?? op.at ?? end)
-        const made = makeClips(p, op, at, track.id)
+        const given = op.op === 'append' ? null : op.start ?? op.at
+        if (given != null && !Number.isFinite(given)) throw new Error('start must be a finite time')
+        const at = given == null ? frameAtOrAfter(end, p.fps) : Math.max(0, given)
+        // A track holds picture or sound, never both. Naming an audio track for a video file with
+        // sound means its sound, the way a sound-only source edit sends kind:"audio".
+        const kind = op.kind ?? assetKind(p, op.src)
+        const soundOnly = track.kind === 'audio' && op.kind == null && kind === 'video' && p.assets[op.src]?.hasAudio
+        const want = kind === 'audio' ? 'audio' : 'video'
+        if (!soundOnly && track.kind !== want) throw new Error(`cannot put ${kindName(kind)} clip on ${track.kind} track ${track.id}. Use ${kindName(want)} track: ${p.tracks.filter(t => t.kind === want).map(t => t.id).join(', ')}`)
+        const made = makeClips(p, soundOnly ? { ...op, kind: 'audio' } : op, at, track.id)
         const dur = made[0].clip.dur
         // Splits must not reuse the ids of the clips this op adds, and split tails form their own link groups.
         const split = { reserved: made.map(m => m.clip.id), links: new Map() }
@@ -883,13 +914,14 @@ export function applyOps(source, ops) {
         break
       }
       case 'add_title': {
-        const track = visualCreationTrack(p, op.track, true, { start: snapToFrame(Math.max(0, op.start ?? 0), p.fps), dur: Math.max(minDur, op.dur ?? 4) })
+        const start = creationStart(op.start, p.fps), dur = creationDur(op.dur, 4, p.fps)
+        const track = visualCreationTrack(p, op.track, true, { start, dur })
         const id = nextId(p, 'c')
         const clip = {
           id,
           kind: 'title',
-          start: snapToFrame(Math.max(0, op.start ?? 0), p.fps),
-          dur: snapToFrame(Math.max(minDur, op.dur ?? 4), p.fps),
+          start,
+          dur,
           title: { text: op.text ?? 'Title', font: 'Avenir Next', weight: 800, size: 120, color: '#ffffff', align: 'center', shadow: { color: '#00000099', blur: 18, x: 0, y: 6 }, anim: 'rise', ...(op.title ?? {}) },
           ...structuredClone(op.set ?? {}),
         }
@@ -945,7 +977,7 @@ export function applyOps(source, ops) {
         for (const m of movers) m.clip.start = round(Math.max(0, m.clip.start + delta))
         if (op.track && op.track !== track.id) {
           const target = trackOf(p, op.track)
-          if (target.kind !== track.kind) throw new Error(`cannot move a ${track.kind} clip onto ${target.kind} track ${target.id}`)
+          if (target.kind !== track.kind) throw new Error(`cannot move ${kindName(track.kind)} clip onto ${target.kind} track ${target.id}`)
           if (target.locked) throw new Error(`track ${target.id} is locked`)
           track.clips = track.clips.filter(c => c !== clip)
           target.clips.push(clip)
@@ -1028,12 +1060,13 @@ export function applyOps(source, ops) {
           for (const pb of partnersB) if (Math.abs(pb.clip.start - B.clip.start) < EDGE_EPS || partnersA.some(pa => pa.track === pb.track && Math.abs(pb.clip.start - clipEnd(pa.clip)) < EDGE_EPS)) edges.push([pb, 'left'])
         }
         const moving = new Set(edges.map(([x]) => x.clip))
-        const d = clampDelta(snapToFrame(op.to, p.fps) - clipEnd(A.clip), edges.map(([x, edge]) => edgeBounds(p, x.track, x.clip, edge, moving, minDur)))
+        const d = clampDelta(snapToFrame(needNumber(op.to, 'roll needs a finite time in to'), p.fps) - clipEnd(A.clip), edges.map(([x, edge]) => edgeBounds(p, x.track, x.clip, edge, moving, minDur)))
         for (const [x, edge] of edges) moveEdge(x.clip, edge, d, p.fps)
         log.push(`rolled edit ${op.a}|${op.b} to ${round(clipEnd(A.clip), 3)}s${op.unlinked ? ' (unlinked)' : ''}`)
         break
       }
       case 'slip': {
+        needNumber(op.delta, 'slip needs a finite delta in seconds')
         withLinked(op.id, ({ clip }) => {
           if (clip.in === undefined) return
           const len = sourceLength(p, clip)
@@ -1046,6 +1079,7 @@ export function applyOps(source, ops) {
       case 'slide': {
         // Moves a clip between its neighbours: the clip before grows or shrinks at its end and the
         // clip after at its start. Linked partners slide with it, and the neighbours' partners follow.
+        needNumber(op.delta, 'slide needs a finite delta in seconds')
         const main = clipOf(op.id)
         const unlinked = op.unlinked || linkedOf(p, main.clip).some(o => explicitSlides.has(o.clip.id))
         const sliders = [main, ...(unlinked ? [] : linkedOf(p, main.clip).filter(o => !o.track.locked))]
@@ -1079,7 +1113,7 @@ export function applyOps(source, ops) {
       }
       case 'split':
       case 'blade': {
-        const at = snapToFrame(op.at, p.fps)
+        const at = snapToFrame(needNumber(op.at, `${op.op} needs a finite time in at`), p.fps)
         const targets = op.id
           ? [clipOf(op.id), ...(op.unlinked ? [] : linkedOf(p, clipOf(op.id).clip).filter(o => !o.track.locked))]
           : p.tracks.filter(t => !t.locked && (!op.tracks || op.tracks.includes(t.id))).flatMap(track => track.clips.filter(c => c.start < at - 1e-6 && clipEnd(c) > at + 1e-6).map(clip => ({ track, clip })))
@@ -1165,12 +1199,15 @@ export function applyOps(source, ops) {
         // free there, else after the last clip on those tracks, so it never covers another clip.
         const { track, clip } = clipOf(op.id)
         if (duplicated.has(clip)) { log.push(`${op.id} was already duplicated with its linked clip`); break }
-        const group = [{ track: op.track ? trackOf(p, op.track) : track, clip }, ...(op.unlinked ? [] : linkedOf(p, clip).filter(o => !o.track.locked))]
-        let start = snapToFrame(op.start ?? clipEnd(clip), p.fps)
-        if (op.start === undefined) {
+        const target = op.track ? trackOf(p, op.track) : track
+        if (target.kind !== track.kind) throw new Error(`cannot duplicate ${kindName(track.kind)} clip onto ${target.kind} track ${target.id}`)
+        const group = [{ track: target, clip }, ...(op.unlinked ? [] : linkedOf(p, clip).filter(o => !o.track.locked))]
+        if (op.start != null && !Number.isFinite(op.start)) throw new Error('start must be a finite time')
+        let start = op.start == null ? frameAtOrAfter(clipEnd(clip), p.fps) : snapToFrame(op.start, p.fps)
+        if (op.start == null) {
           // Each member keeps its own offset and length (a J cut's audio starts before its video).
           const busy = g => { const s = g.clip.start + start - clip.start; return g.track.clips.some(c => c.start < s + g.clip.dur - 1e-6 && clipEnd(c) > s + 1e-6) }
-          if (group.some(busy)) start = snapToFrame(Math.max(...group.map(g => Math.max(0, ...g.track.clips.map(clipEnd)) - (g.clip.start - clip.start))), p.fps)
+          if (group.some(busy)) start = frameAtOrAfter(Math.max(...group.map(g => Math.max(0, ...g.track.clips.map(clipEnd)) - (g.clip.start - clip.start))), p.fps)
         }
         const delta = start - clip.start
         const link = group.length > 1 ? `L${nextId(p, 'c')}` : null
@@ -1243,7 +1280,10 @@ export function applyOps(source, ops) {
         // after the whole clip, at the clip's own edge, so nothing overlaps when that edge is off the frame grid.
         const place = at - clip.start < tiny ? clip.start : clipEnd(clip) - at < tiny ? round(clipEnd(clip)) : at
         // Split in place against the active scope so freezing works identically inside nested compositions.
+        const logged = log.length
         applyOne({ op: 'split', id: clip.id, at })
+        // On a clip's edge there is no cut to report: the hold is the whole edit.
+        if (log[logged]?.startsWith('nothing to cut')) log.splice(logged, 1)
         const id = nextId(p, 'c')
         const frame = { id, kind: 'video', src, start: place, dur: hold, in: held, freeze: held, mute: true, label: 'Freeze', ...(grade ? { grade } : {}), x, y, scale }
         const t2 = trackOf(p, track.id)
@@ -1265,6 +1305,7 @@ export function applyOps(source, ops) {
         break
       }
       case 'link': {
+        if (!Array.isArray(op.ids) || op.ids.length < 2) throw new Error('link needs ids: the two or more clips to link')
         const link = `L${op.ids[0]}`
         for (const id of op.ids) clipOf(id).clip.link = link
         log.push(`linked ${op.ids.join(', ')}`)
@@ -1273,17 +1314,31 @@ export function applyOps(source, ops) {
       case 'transition': {
         const { clip } = clipOf(op.id)
         if (op.type === null || op.type === 'none') delete clip.transitionIn
-        else clip.transitionIn = { type: op.type ?? 'crossDissolve', dur: round(Math.max(minDur * 2, op.dur ?? 1)) }
+        else {
+          const type = op.type ?? 'crossDissolve'
+          if (!TRANSITIONS.includes(type)) throw new Error(`unknown transition ${type}. Use one of: ${TRANSITIONS.join(', ')}, or none to remove it`)
+          if (op.dur != null && !Number.isFinite(op.dur)) throw new Error('transition dur must be a finite length in seconds')
+          clip.transitionIn = { type, dur: round(Math.max(minDur * 2, op.dur ?? 1)) }
+        }
         log.push(op.type === null || op.type === 'none' ? `removed transition on ${op.id}` : `transition ${clip.transitionIn.type} (${clip.transitionIn.dur}s) into ${op.id}`)
         break
       }
       case 'effect': {
         const { clip } = clipOf(op.id)
         clip.effects ??= []
-        if (op.remove !== undefined) clip.effects.splice(op.remove, 1)
-        else if (op.index !== undefined) Object.assign(clip.effects[op.index].params, op.params ?? {}), op.enabled !== undefined && (clip.effects[op.index].enabled = op.enabled)
-        else clip.effects.push({ type: op.type, enabled: true, params: { ...(EFFECTS[op.type] ?? {}), ...(op.params ?? {}) } })
-        log.push(`effect ${op.type ?? op.index ?? op.remove} on ${op.id}`)
+        // remove and index count the clip's own effects from 0. null is not given, as tool calls send it.
+        const at = op.remove ?? op.index
+        if (at != null && !(Number.isInteger(at) && at >= 0 && at < clip.effects.length)) throw new Error(`${op.id} has no effect ${at}: it has ${clip.effects.length}, counted from 0`)
+        if (op.remove != null) clip.effects.splice(op.remove, 1)
+        else if (op.index != null) {
+          clip.effects[op.index].params = { ...clip.effects[op.index].params, ...(op.params ?? {}) }
+          if (op.enabled !== undefined) clip.effects[op.index].enabled = op.enabled
+        } else {
+          if (op.type == null) throw new Error('effect needs a type to add, or an index or remove for an effect the clip has')
+          if (!Object.hasOwn(EFFECTS, op.type)) throw new Error(`unknown effect ${op.type}. Use one of: ${Object.keys(EFFECTS).join(', ')}`)
+          clip.effects.push({ type: op.type, enabled: true, params: { ...EFFECTS[op.type], ...(op.params ?? {}) } })
+        }
+        log.push(`effect ${op.remove != null ? `${op.remove} removed` : op.type ?? op.index} on ${op.id}`)
         break
       }
       case 'keyframe': {
@@ -1353,16 +1408,18 @@ export function applyOps(source, ops) {
       case 'marker': {
         if (!Number.isFinite(op.t)) throw new Error('marker needs a finite time in t')
         const id = nextId(p, 'm')
-        p.markers.push({ id, t: snapToFrame(op.t, p.fps), label: op.label ?? '', color: op.color ?? MARKER_COLORS[0], note: op.note, kind: op.kind ?? 'marker', ...(op.dur ? { dur: op.dur } : {}) })
+        p.markers.push({ id, t: snapToFrame(Math.max(0, op.t), p.fps), label: op.label ?? '', color: op.color ?? MARKER_COLORS[0], note: op.note, kind: op.kind ?? 'marker', ...(op.dur ? { dur: op.dur } : {}) })
         p.markers.sort((a, b) => a.t - b.t)
         created.push(id)
         log.push(`marker ${id} "${op.label ?? ''}" at ${round(op.t, 3)}s`)
         break
       }
       case 'markers': {
-        for (const m of op.markers ?? []) {
+        if (op.markers != null && !Array.isArray(op.markers)) throw new Error('markers must be a list of {t, label}')
+        for (const [i, m] of (op.markers ?? []).entries()) {
+          if (!Number.isFinite(m?.t)) throw new Error(`markers[${i}] needs a finite time in t`)
           const id = nextId(p, 'm')
-          p.markers.push({ id, t: snapToFrame(m.t, p.fps), label: m.label ?? '', color: m.color ?? op.color ?? MARKER_COLORS[3], kind: m.kind ?? 'marker', ...(m.note ? { note: m.note } : {}), ...(m.dur ? { dur: m.dur } : {}) })
+          p.markers.push({ id, t: snapToFrame(Math.max(0, m.t), p.fps), label: m.label ?? '', color: m.color ?? op.color ?? MARKER_COLORS[3], kind: m.kind ?? 'marker', ...(m.note ? { note: m.note } : {}), ...(m.dur ? { dur: m.dur } : {}) })
           created.push(id)
         }
         p.markers.sort((a, b) => a.t - b.t)
@@ -1372,8 +1429,11 @@ export function applyOps(source, ops) {
       case 'update_marker': {
         const m = p.markers.find(x => x.id === op.id)
         if (!m) throw new Error(`no marker ${op.id}`)
-        deepMerge(m, op.set ?? {})
-        if (op.set?.t !== undefined) m.t = snapToFrame(op.set.t, p.fps)
+        // A null time is not given. Merging it would delete the time, and the marker would land on 0.
+        const { t, ...rest } = op.set ?? {}
+        if (t != null && !Number.isFinite(t)) throw new Error('marker time must be a finite number in set.t')
+        deepMerge(m, rest)
+        if (t != null) m.t = snapToFrame(Math.max(0, t), p.fps)
         p.markers.sort((a, b) => a.t - b.t)
         log.push(`updated marker ${op.id}`)
         break
@@ -1418,15 +1478,18 @@ export function applyOps(source, ops) {
         break
       }
       case 'project': {
-        const set = op.set ?? {}
+        const set = { ...(op.set ?? {}) }
         for (const k of ['width', 'height', 'fps']) {
-          if (Object.hasOwn(set, k) && set[k] !== null && (!Number.isFinite(set[k]) || set[k] <= 0)) throw new Error(`project.${k} must be a positive finite number`)
+          // A project always has a frame size and rate, so null is not given, never "remove it".
+          if (set[k] === null) delete set[k]
+          else if (Object.hasOwn(set, k) && (!Number.isFinite(set[k]) || set[k] <= 0)) throw new Error(`project.${k} must be a positive finite number`)
         }
         deepMerge(p, set)
         log.push(`project: ${Object.keys(set).join(', ')}`)
         break
       }
       case 'replace': {
+        if (!op.project || typeof op.project !== 'object' || Array.isArray(op.project)) throw new Error('replace needs a project: the whole project object')
         Object.keys(p).forEach(k => delete p[k])
         Object.assign(p, migrate(structuredClone(op.project)))
         log.push('replaced the project')
@@ -1619,8 +1682,8 @@ const SHAPE_DEFAULTS = {
 
 function applyMotionOp(p, op, ctx) {
   const { log, created, clipOf, minDur } = ctx
-  const videoTrack = dur => visualCreationTrack(p, op.track, true, { start: snapToFrame(Math.max(0, op.start ?? 0), p.fps), dur })
-  const timeOf = () => snapToFrame(Math.max(0, op.start ?? 0), p.fps)
+  const timeOf = () => creationStart(op.start, p.fps)
+  const videoTrack = dur => visualCreationTrack(p, op.track, true, { start: timeOf(), dur })
   switch (op.op) {
     // compositions (After Effects precomps, Final Cut compound clips)
     case 'add_comp': {
@@ -1668,9 +1731,10 @@ function applyMotionOp(p, op, ctx) {
       if (!comp) throw new Error(`no composition ${op.target}`)
       const here = p.compId ?? (p.__rootTracks ? Object.keys(p.comps).find(k => p.comps[k].tracks === p.tracks) : null)
       if (here && compContains(p, op.target, here)) throw new Error('a composition cannot contain itself')
-      const track = videoTrack(op.dur ?? compDuration(comp))
+      const dur = creationDur(op.dur, compDuration(comp), p.fps)
+      const track = videoTrack(dur)
       const id = nextId(p, 'c')
-      track.clips.push({ id, kind: 'comp', comp: op.target, start: timeOf(), dur: snapToFrame(op.dur ?? compDuration(comp), p.fps), in: 0, label: comp.name, ...(op.set ?? {}) })
+      track.clips.push({ id, kind: 'comp', comp: op.target, start: timeOf(), dur, in: 0, label: comp.name, ...(op.set ?? {}) })
       sortTrack(track)
       created.push(id)
       log.push(`placed composition ${op.target} as ${id}`)
@@ -1710,7 +1774,7 @@ function applyMotionOp(p, op, ctx) {
     // motion layers
     case 'add_shape': {
       const dur = op.dur ?? 5
-      if (!Number.isFinite(dur) || dur <= 0) throw new Error('shape duration must be a positive number')
+      if (!Number.isFinite(dur) || dur <= 0) throw new Error('shape duration must be a finite positive number')
       const type = op.shape?.type ?? 'rect'
       if (!Object.hasOwn(SHAPE_DEFAULTS, type)) throw new Error(`shape type must be one of ${Object.keys(SHAPE_DEFAULTS).join(', ')}`)
       const track = videoTrack(Math.max(minDur, dur))
@@ -1724,9 +1788,10 @@ function applyMotionOp(p, op, ctx) {
       return true
     }
     case 'add_null': {
-      const track = videoTrack(Math.max(minDur, op.dur ?? 10))
+      const dur = creationDur(op.dur, 10, p.fps)
+      const track = videoTrack(dur)
       const id = nextId(p, 'c')
-      track.clips.push({ id, kind: 'null', start: timeOf(), dur: snapToFrame(Math.max(minDur, op.dur ?? 10), p.fps), label: op.name ?? 'Null', ...structuredClone(op.set ?? {}) })
+      track.clips.push({ id, kind: 'null', start: timeOf(), dur, label: op.name ?? 'Null', ...structuredClone(op.set ?? {}) })
       sortTrack(track)
       created.push(id)
       log.push(`added null ${id}`)
@@ -1902,9 +1967,10 @@ function applyMotionOp(p, op, ctx) {
       const offsets = op.offsets ?? srcs.map(() => 0)
       const angles = srcs.map((src, i) => ({ src, offset: offsets[i] ?? 0, label: op.labels?.[i] ?? `Angle ${i + 1}` }))
       const dur = Math.min(...angles.map(a => (p.assets[a.src].duration ?? 10) - a.offset))
-      const track = videoTrack(Math.max(minDur, op.dur ?? dur))
+      const length = creationDur(op.dur, dur, p.fps)
+      const track = videoTrack(length)
       const id = nextId(p, 'c')
-      track.clips.push({ id, kind: 'multicam', angles, cuts: [{ t: 0, angle: 0 }], audioAngle: op.audioAngle ?? 0, start: timeOf(), dur: snapToFrame(Math.max(minDur, op.dur ?? dur), p.fps), in: 0, label: op.name ?? 'Multicam' })
+      track.clips.push({ id, kind: 'multicam', angles, cuts: [{ t: 0, angle: 0 }], audioAngle: op.audioAngle ?? 0, start: timeOf(), dur: length, in: 0, label: op.name ?? 'Multicam' })
       sortTrack(track)
       created.push(id)
       log.push(`multicam ${id} with ${angles.length} angles`)
@@ -1914,8 +1980,9 @@ function applyMotionOp(p, op, ctx) {
     case 'multicam_cut': {
       const { clip } = clipOf(op.id)
       if (clip.kind !== 'multicam') throw new Error(`${op.id} is not a multicam clip`)
+      needNumber(op.at, 'multicam_cut needs a finite time in at')
       const t = snapToFrame((op.local ? op.at : op.at - clip.start) + (clip.in ?? 0), p.fps)
-      if (op.angle < 0 || op.angle >= clip.angles.length) throw new Error(`angle must be 0–${clip.angles.length - 1}`)
+      if (!Number.isInteger(op.angle) || op.angle < 0 || op.angle >= clip.angles.length) throw new Error(`angle must be a whole number from 0 to ${clip.angles.length - 1}`)
       clip.cuts = [...clip.cuts.filter(c => Math.abs(c.t - t) > 1e-4), { t, angle: op.angle }].sort((a, b) => a.t - b.t)
       // Drop cuts that switch to the angle already showing.
       clip.cuts = clip.cuts.filter((c, i, all) => i === 0 || c.angle !== all[i - 1].angle)
@@ -1927,15 +1994,26 @@ function applyMotionOp(p, op, ctx) {
     case 'add_caption':
     case 'captions': {
       let track = p.tracks.find(t => t.kind === 'caption' && (!op.track || t.id === op.track))
+      // A new caption track takes the id the op names, so that id must be free.
+      const taken = track ? null : p.tracks.find(t => t.id === op.track)
+      if (taken) throw new Error(`${taken.id} is ${taken.kind === 'audio' ? 'an' : 'a'} ${taken.kind} track. Captions go on a caption track: leave track out, or name a new one such as C1`)
       if (!track) {
         track = { id: op.track ?? 'C1', kind: 'caption', name: 'Captions', burnIn: false, style: { font: 'Helvetica Neue', size: 52, color: '#ffffff', plate: '#000000aa', y: 0.88 }, clips: [] }
         p.tracks.push(track)
       }
       if (op.style) deepMerge(track.style, op.style)
       if (op.burnIn !== undefined) track.burnIn = Boolean(op.burnIn)
-      const items = op.op === 'add_caption' ? [{ t: op.start ?? 0, end: (op.start ?? 0) + (op.dur ?? 2), text: op.text ?? '' }] : op.items ?? []
+      const single = op.op === 'add_caption' ? creationStart(op.start, p.fps) : 0
+      const items = op.op === 'add_caption' ? [{ t: single, end: single + creationDur(op.dur, 2, p.fps), text: op.text ?? '' }] : op.items ?? []
+      if (!Array.isArray(items)) throw new Error('items must be a list of {t, end, text}')
+      for (const [i, it] of items.entries()) {
+        if (!Number.isFinite(it?.t)) throw new Error(`items[${i}] needs a finite time in t`)
+        if (it.end != null && !Number.isFinite(it.end)) throw new Error(`items[${i}].end must be a finite time`)
+      }
       if (op.replace) track.clips = []
-      for (const it of items) {
+      for (const given of items) {
+        // A caption that starts before 0 keeps its end and starts at 0.
+        const it = given.t < 0 ? { ...given, t: 0, end: given.end ?? given.t + 2 } : given
         const id = nextId(p, 'c')
         const start = snapToFrame(it.t, p.fps)
         const words = Array.isArray(it.words) ? it.words.map(w => ({ ...structuredClone(w), t: round(w.t - start), end: round(w.end - start) })) : undefined

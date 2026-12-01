@@ -364,5 +364,14 @@ try {
     server.once('exit', () => { clearTimeout(timeout); resolve() })
   })
   if (KEEP) console.log(`artifacts ${ROOT}`)
-  else fs.rmSync(ROOT, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+  else {
+    // The worker browser can outlive the server by a moment and write to its profile while the
+    // folder is being removed, so removal is tried again as a whole.
+    for (let attempt = 1; ; attempt++) {
+      try { fs.rmSync(ROOT, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); break } catch (error) {
+        if (attempt === 10 || error.code !== 'ENOTEMPTY') throw error
+        await new Promise(resolve => setTimeout(resolve, 300))
+      }
+    }
+  }
 }

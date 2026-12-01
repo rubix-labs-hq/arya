@@ -879,6 +879,14 @@ final class EditorSession: ObservableObject {
                 if redo { editor.undoManager?.redo() } else { editor.undoManager?.undo() }
                 return
             }
+            #elseif os(iOS)
+            // A hardware keyboard and the Mac Catalyst Edit menu reach this with a field focused.
+            if let field = EditorSession.focusedTextInput(), field is UITextField || field is UITextView {
+                if let manager = field.undoManager {
+                    if redo { if manager.canRedo { manager.redo() } } else if manager.canUndo { manager.undo() }
+                }
+                return
+            }
             #endif
             nativeEditor.undo(redo: redo); return
         }
@@ -894,8 +902,26 @@ final class EditorSession: ObservableObject {
         evaluate(script)
     }
 
+    #if os(iOS)
+    /// The text field or text view that has the keyboard in the key window.
+    static func focusedTextInput() -> UIResponder? {
+        func find(in view: UIView) -> UIResponder? {
+            if view.isFirstResponder { return view }
+            for subview in view.subviews {
+                if let found = find(in: subview) { return found }
+            }
+            return nil
+        }
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: { $0.isKeyWindow }),
+              let responder = find(in: window),
+              responder is UITextField || responder is UITextView || responder is UITextInput else { return nil }
+        return responder
+    }
+    #endif
+
+    /// Shows a page the way its workspace button does, so a hidden inspector opens for it.
     func showPage(_ page: String) {
-        if !useWebEditor, let panel = NativePanel(rawValue: page) { nativeEditor.panel = panel; return }
+        if !useWebEditor, let panel = NativePanel(rawValue: page) { nativeEditor.requestedWorkspace = panel; return }
         evaluate("window.reel && window.reel.set({ page: \(JSON.string(page).text) })")
     }
 

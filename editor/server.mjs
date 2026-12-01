@@ -1265,7 +1265,9 @@ const routes = {
     if (body.expectedVersion !== undefined && (!Number.isSafeInteger(body.expectedVersion) || body.expectedVersion < 0)) throw new Error('expectedVersion must be a nonnegative safe integer')
     const checkVersion = () => { if (body.expectedVersion !== undefined && body.expectedVersion !== version) throw new Error('The project changed. Review the current version before applying these edits.') }
     checkVersion()
-    const ops = body.ops ?? []
+    // A body with no ops list (the list under another name, or one op on its own) is a mistake,
+    // not an empty edit: it would answer success and record an undo step that changes nothing.
+    const ops = body.ops
     if (!Array.isArray(ops) || ops.some(o => o === null || typeof o !== 'object')) throw Object.assign(new Error('ops must be a list of edit objects'), { status: 400 })
     // Probe any media the ops reference that the project has not seen.
     const srcs = new Set(ops.flatMap(o => [o.src, o.set?.src, ...(Array.isArray(o.srcs) ? o.srcs : [])].filter(s => typeof s === 'string')))

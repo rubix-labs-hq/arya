@@ -144,6 +144,23 @@ final class BackendTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("reel.project.json"), encoding: .utf8), before)
     }
 
+    func testOpsMustBeAListOfEdits() async throws {
+        _ = try await call("POST", "/api/new", "{\"name\":\"x\"}")
+        let before = try String(contentsOf: root.appendingPathComponent("reel.project.json"), encoding: .utf8)
+        // A body with no list used to count as an empty edit and answer as if it had worked.
+        for body in ["{}", "{\"ops\":null}", "{\"ops\":{\"op\":\"marker\",\"t\":1}}", "{\"ops\":[null]}", "{\"ops\":[\"marker\"]}"] {
+            do {
+                _ = try await call("POST", "/api/ops", body)
+                XCTFail("accepted \(body)")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, "ops must be a list of edit objects", body)
+            }
+        }
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("reel.project.json"), encoding: .utf8), before)
+        // An empty list is still a legal edit that changes nothing.
+        _ = try await call("POST", "/api/ops", "{\"ops\":[]}")
+    }
+
     func testMalformedRequestCannotReplaceTheProject() async throws {
         _ = try await call("POST", "/api/new", "{\"name\":\"Keep this\"}")
         for body in ["[]", "null", "{broken"] {

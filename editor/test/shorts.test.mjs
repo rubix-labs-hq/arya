@@ -56,7 +56,7 @@ test('validation fails before invalid ops can mutate project and caption moves r
 })
 
 test('transcript passage lift preserves unrelated overlapping media on the selected track', () => {
-  const p = applyOps(base(), [{ op: 'add_clip', src: 'talk.mov', in: 10, dur: 10, start: 5 }, { op: 'add_clip', src: 'talk.mov', in: 40, dur: 3, start: 7 }]).project
+  const p = applyOps(base(), [{ op: 'add_clip', src: 'talk.mov', in: 10, dur: 10, start: 5 }, { op: 'add_clip', src: 'talk.mov', in: 40, dur: 3, start: 7, audioTrack: 'A1' }]).project
   const unrelated = structuredClone(p.tracks.find(t => t.id === 'V1').clips.find(c => c.in === 40))
   const { ops } = transcriptDeleteOps(p, { id: 'c1', ranges: [{ from: 12, to: 14 }] })
   const q = applyOps(p, ops).project

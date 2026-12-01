@@ -187,7 +187,7 @@ form?.addEventListener('submit',async event=>{
   const text=document.createElement('span');
   text.textContent=checkout.custom?`You selected $${result.dollars}. Set this amount at the provider's checkout before paying. `:`You selected $${result.dollars} as a one-time contribution. `;
   const anchor=document.createElement('a');anchor.href=checkout.url;anchor.rel='noopener noreferrer';anchor.textContent='Continue to secure checkout';
-  state.append(text,anchor);
+  state.replaceChildren(text,anchor);
 });
 if (form) form.querySelectorAll('[data-amount], input, [type=submit]').forEach(control => { control.disabled=false; });
 

@@ -95,7 +95,7 @@ test('a locked linked track keeps its clips and times during a ripple delete', (
 
 test('insert pushes every unlocked track, and ripple deleting the inserted clip restores the linked timeline', () => {
   const p = fixture()
-  p.assets['media/b.mp4'] = { kind: 'video', duration: 2, hasAudio: false, width: 1920, height: 1080 }
+  p.assets['media/b.mp4'] = { duration: 2, hasVideo: true, hasAudio: false, width: 1920, height: 1080 }
   const inserted = applyOps(p, [{ op: 'insert', src: 'media/b.mp4', track: 'V1', start: 6, dur: 2 }])
   // Insert also splits the music that spans the insert point, so `created` holds that tail too.
   const id = inserted.created.find(x => find(inserted.project, x).track === 'V1')

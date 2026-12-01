@@ -19,7 +19,7 @@ import { Icon } from './icons.js'
 const html = htm.bind(h)
 
 /** A number you can type or drag horizontally on the label to scrub. */
-export function Num({ label, ariaLabel, value, step = 1, min, max, unit = '', digits = 2, onChange, onCommit, keyframe, refId }) {
+export function Num({ label, ariaLabel, value, step = 1, min, max, unit = '', digits = 2, onChange, onCommit, onCancel, keyframe, refId }) {
   const [text, setText] = useState(null)
   const clamp = v => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v))
   const startScrub = e => {
@@ -37,7 +37,10 @@ export function Num({ label, ariaLabel, value, step = 1, min, max, unit = '', di
       removeEventListener('pointermove', move)
       removeEventListener('pointerup', up)
       removeEventListener('pointercancel', up)
+      // A scrub that ends where it began changes nothing, so a row showing the scrubbed value
+      // (onChange) is told to go back to the saved one.
       if (last !== v0) (onCommit ?? onChange)?.(last)
+      else onCancel?.()
     }
     addEventListener('pointermove', move)
     addEventListener('pointerup', up)
@@ -56,6 +59,8 @@ export function Num({ label, ariaLabel, value, step = 1, min, max, unit = '', di
             e.preventDefault()
             const v = clamp((Number(value) || 0) + (e.key === 'ArrowUp' ? step : -step) * (e.shiftKey ? 10 : 1))
             ;(onCommit ?? onChange)?.(v)
+            // The draft is the text from before the step. Left in place, blur would commit it and undo the step.
+            setText(null)
           }
         }}
         onBlur=${() => {
@@ -133,7 +138,7 @@ function Prop({ clip, prop, label, step, min, max, unit, digits, scale = 1 }) {
   }
 
   return html`<${Num} label=${label} value=${value} step=${step} min=${min} max=${max} unit=${unit} digits=${digits}
-    onChange=${v => setLive(v)} onCommit=${commit}
+    onChange=${v => setLive(v)} onCommit=${commit} onCancel=${() => setLive(null)}
     refId=${{ kind: 'property', id: `${clip.id}.${prop}`, label: `${clip.id} ${label}` }}
     keyframe=${html`<${KeyButton} clip=${clip} prop=${prop} label=${label} />`} />`
 }

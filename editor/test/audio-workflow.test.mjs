@@ -344,3 +344,21 @@ test('a backend edit after admission blocks placement but leaves the reusable Me
   assert.equal(r.assetRegistered, true); assert.ok(store.project.assets[r.path]); assert.equal(clip(store.project).src, c.src); assert.equal(clip(store.project).volume, 9)
   assert.equal(opCalls(env).length, 0)
 })
+
+// One locked track used to refuse the whole edit ("track A2 is locked"), so no clip changed.
+for (const label of ['Click-free cuts', 'Normalize to −14 LUFS']) test(`${label} with nothing selected leaves a locked track alone and still edits the others`, async t => {
+  const env = editor(t)
+  env.external([{ op: 'add_clip', kind: 'audio', src: 'main.wav', track: 'A2', start: 0, dur: 4 }, { op: 'update_track', id: 'A2', set: { locked: true } }])
+  env.measure = async () => ({ integrated: -20 })
+  const button = nodes(AudioPage()).find(n => n.type === 'button' && n.props.children === label)
+  assert(button, `The mixer must expose ${label}`)
+  await button.props.onClick()
+  await tick()
+  const tracks = Object.fromEntries(store.project.tracks.filter(tr => tr.kind === 'audio').map(tr => [tr.id, tr.clips[0]]))
+  assert.deepEqual(env.notices.filter(([, kind]) => kind === 'error'), [])
+  assert.equal(opCalls(env).length, 1)
+  const edited = opCalls(env)[0].body.ops.flatMap(op => op.id ?? op.ids)
+  assert.ok(edited.includes(tracks.A1.id) && !edited.includes(tracks.A2.id), `edited ${edited}`)
+  if (label === 'Click-free cuts') assert.deepEqual([tracks.A1.fadeIn, tracks.A2.fadeIn], [0.04, undefined])
+  else assert.deepEqual([tracks.A1.volume, tracks.A2.volume], [6, undefined])
+})

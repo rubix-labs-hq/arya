@@ -108,7 +108,8 @@ function Strip({ track, p, editing, onEdit }) {
 function normalize(target = -14) {
   const p = viewProject()
   const ids = store.selection.filter(id => !id.startsWith('tr:'))
-  const entries = p.tracks.flatMap(t => t.clips.filter(c => (ids.length ? ids.includes(c.id) : true) && sounds(p, c)).map(clip => ({ clip, track: t })))
+  // With nothing selected this means every clip that can change: a locked track would refuse the whole edit.
+  const entries = p.tracks.flatMap(t => t.clips.filter(c => (ids.length ? ids.includes(c.id) : !t.locked) && sounds(p, c)).map(clip => ({ clip, track: t })))
 
   return normalizeClips(entries, target)
 }
@@ -214,6 +215,11 @@ function MasterLoudness({ p }) {
   `
 }
 
+/** A 40 ms fade on each end of every sound clip, so cuts do not click. Locked tracks stay as they are. */
+export function clickFreeCutOps(p) {
+  return p.tracks.filter(t => t.kind === 'audio' && !t.locked).flatMap(t => t.clips.map(c => ({ op: 'update', id: c.id, set: { fadeIn: 0.04, fadeOut: 0.04 } })))
+}
+
 export function AudioPage() {
   const s = useStore()
   const layout = useLayout()
@@ -250,7 +256,7 @@ export function AudioPage() {
           </div>
           <h4>Fades</h4>
           <div class="row gap wrap">
-            <button class="ghost" onClick=${() => edit(p.tracks.filter(t => t.kind === 'audio').flatMap(t => t.clips.map(c => ({ op: 'update', id: c.id, set: { fadeIn: 0.04, fadeOut: 0.04 } }))), 'micro fades on every audio cut')}>Click-free cuts</button>
+            <button class="ghost" onClick=${() => edit(clickFreeCutOps(p), 'micro fades on every audio cut')}>Click-free cuts</button>
           </div>`}
         </section>
       </div>

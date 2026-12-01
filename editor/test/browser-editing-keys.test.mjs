@@ -413,3 +413,37 @@ test('O on the first frame sets no range and shows no error; O later keeps the i
   assert.deepEqual(later.calls, [{ op: 'range', in: 0, out: 2 }])
   assert.deepEqual(later.viewProject().range, { in: 0, out: 2 })
 })
+
+// The playhead rests on a clip's first frame at 00:00 and after a jump to a cut.
+for (const at of [0, 4]) test(`X, F and Option-F use the clip that starts at the playhead (${at} s)`, () => {
+  const id = at === 0 ? 'c1' : 'c2'
+  const mark = keyboard({ at })
+  mark.dispatch('x')
+  assert.deepEqual(mark.calls, [{ op: 'range', in: at, out: at + 4 }])
+  const match = keyboard({ at })
+  match.dispatch('f')
+  assert.deepEqual([match.state.viewerMode, match.state.source?.t], ['source', at])
+  const freeze = keyboard({ at })
+  freeze.dispatch('ƒ')
+  assert.deepEqual(freeze.calls, [{ op: 'freeze', id, at, dur: 2 }])
+  assert.deepEqual(freeze.viewProject().tracks[0].clips.filter(c => c.freeze !== undefined).map(c => c.start), [at])
+})
+
+test('a blade on a clip\'s first frame still cuts nothing', () => {
+  const c = keyboard({ at: 4 })
+  c.keys.runEditorCommand('split')
+  assert.equal(c.viewProject().tracks[0].clips.length, 3)
+  const selected = keyboard({ at: 4, selection: ['c2'] })
+  selected.keys.runEditorCommand('split')
+  assert.deepEqual(selected.calls, [])
+  assert.equal(selected.notices.length, 1)
+})
+
+for (const descendant of [false, true]) test(`an open menu keeps the keyboard from the timeline${descendant ? ' (focused item)' : ''}`, () => {
+  const c = keyboard({ selection: ['c1'], at: 1 }), target = controlTarget('[role="menu"]', descendant)
+  c.document.activeElement = target
+  for (const command of ['split', 'delete', 'cut', 'duplicate']) assert.equal(c.keys.runEditorCommand(command), 'input', command)
+  for (const [key, options] of [['m', {}], ['v', {}], ['b', { metaKey: true }], ['x', { metaKey: true }]]) c.dispatch(key, { target, ...options })
+  assert.deepEqual(c.calls, [])
+  assert.deepEqual(c.viewProject().markers, [])
+})

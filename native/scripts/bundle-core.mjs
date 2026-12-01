@@ -106,7 +106,10 @@ const BRIDGE = `
     /** Media paths the ops name (src, set.src) that the project has not imported yet. */
     unknownSources: (projectJSON, opsJSON) => {
       const p = JSON.parse(projectJSON)
-      const ops = JSON.parse(opsJSON) ?? []
+      const ops = JSON.parse(opsJSON)
+      // The same refusal POST /api/ops gives in editor/server.mjs: a body with no ops list is a
+      // mistake, not an empty edit.
+      if (!Array.isArray(ops) || ops.some(o => o === null || typeof o !== 'object')) throw new Error('ops must be a list of edit objects')
       const srcs = new Set(ops.flatMap(o => [o?.src, o?.set?.src].filter(s => typeof s === 'string' && s)))
       const supplied = new Set(ops.filter(o => o?.op === 'import').flatMap(o => Object.keys(o.assets ?? {})))
       return JSON.stringify([...srcs].filter(s => !p.assets?.[s] && !supplied.has(s)))

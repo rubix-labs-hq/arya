@@ -149,6 +149,11 @@ enum UIDocument {
     func close(_ completion: (Bool) -> Void) { completion(true) }
 }
 @MainActor final class ActivitySeam { func invalidate() {} }
+// close() refreshes the recent projects list. The fixture has none.
+enum ProjectBookmarks {
+    struct Recent {}
+    @MainActor static func refresh() -> [Recent] { [] }
+}
 enum NativeHandoff {
     @MainActor static func activity(folder: URL, name: String) -> ActivitySeam { ActivitySeam() }
 }
@@ -229,6 +234,7 @@ SESSION_SEAMS = r'''
     private var pageReady = false
     private var handoff: ActivitySeam?
     private(set) var reopened: [URL] = []
+    private(set) var recents: [ProjectBookmarks.Recent] = []
 
     // Test setup and UI open are seams. close and the recovery methods below are actual source.
     func install(_ backend: ReelBackend, folder: URL, admission: NativeDocumentAdmission) {
