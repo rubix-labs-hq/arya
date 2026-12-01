@@ -624,12 +624,13 @@ function mergeSpans(spans) {
 
 const halfFrame = p => p.fps > 0 ? 0.5 / p.fps : 0
 // A generated clip (color, adjustment) starts at or after 0 and lasts at least one frame.
+// null counts as not given: tool calls send it for optional fields.
 const creationStart = (start, fps) => {
-  if (start !== undefined && !Number.isFinite(start)) throw new Error('start must be a finite time')
+  if (start != null && !Number.isFinite(start)) throw new Error('start must be a finite time')
   return snapToFrame(Math.max(0, start ?? 0), fps)
 }
 const creationDur = (dur, fallback, fps) => {
-  if (dur !== undefined && !Number.isFinite(dur)) throw new Error('dur must be a finite length')
+  if (dur != null && !Number.isFinite(dur)) throw new Error('dur must be a finite length')
   return snapToFrame(Math.max(1 / fps, dur ?? fallback), fps)
 }
 
@@ -1199,7 +1200,7 @@ export function applyOps(source, ops) {
         // A slower clip pushes later clips on its tracks, so it never covers the next one. A faster clip
         // leaves a gap unless `ripple: true`; `ripple: false` keeps later clips and stops at the next clip.
         const before = clipOf(op.id).clip
-        if (op.speed !== undefined && !Number.isFinite(op.speed)) throw new Error('speed must be a finite number, such as 0.5 or 2')
+        if (op.speed != null && !Number.isFinite(op.speed)) throw new Error('speed must be a finite number, such as 0.5 or 2')
         const wasSpeed = before.speed ?? 1, wasReverse = !!before.reverse
         const plans = []
         withLinked(op.id, ({ track, clip }) => {

@@ -133,6 +133,14 @@ test('a reverse toggle needs no speed', () => {
   assert.equal(every(p)[0].dur, 10)
 })
 
+test('null on an optional field counts as not given', () => {
+  const p = applyOps(seed([{ op: 'append', src: 'still.mp4', track: 'V1', dur: 10 }]), [{ op: 'add_color', start: null, dur: null }, { op: 'adjustment', start: null, dur: null }, { op: 'speed', id: 'c1', speed: null, reverse: true }]).project
+  const made = every(p).filter(c => c.kind !== 'video')
+  assert.deepEqual(made.map(c => [c.kind, c.start, c.dur]).sort(), [['adjustment', 0, 5], ['color', 0, 3]])
+  const clip = every(p).find(c => c.id === 'c1')
+  assert.equal(clip.reverse, true); assert.equal(clip.dur, 10)
+})
+
 test('generated clips start at or after 0 and last a frame or more', () => {
   const p = applyOps(seed([]), [{ op: 'add_color', start: -3, dur: 0 }, { op: 'adjustment', start: -1, dur: -2 }]).project
   for (const c of every(p)) { assert.equal(c.start, 0); assert.ok(c.dur >= 1 / 30 - 1e-4, `${c.kind} ${c.dur}`) }
