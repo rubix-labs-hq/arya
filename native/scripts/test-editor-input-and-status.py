@@ -173,6 +173,7 @@ func require(_ value: Bool, _ message: String) { checks += 1; if !value { fatalE
         require(status("exported renders/Export.mp4 in 4.2s", who: "reel") == "Export finished: Export.mp4.", "Timed exports read plainly")
         let failed = status("job failed: Disk full while writing renders/Export.mp4", who: "reel")
         require(failed.contains("Disk full while writing renders/Export.mp4"), "Failures keep their detail")
+        require(status("job failed: cancelled", who: "reel") == "Cancelled.", "A cancelled job is not reported as a failure")
         let warning = status("The project opened, but its recovery snapshot failed: no space", who: "reel")
         require(warning == "The project opened, but its recovery snapshot failed: no space", "Warnings stay whole")
         let moved = status("moved c1 to 2.5s on V1")

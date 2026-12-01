@@ -126,6 +126,8 @@ enum NativeStatusText {
         case "reel.project.json changed on disk": return "The project file changed outside Arya. Arya loaded the new version."
         default: break
         }
+        // Cancelling a job ends it as failed with this reason. That is not a failure to report.
+        if line == "job failed: cancelled" { return "Cancelled." }
         if let parts = capture(#"^job failed: (.+)$"#) { return "A background job failed: \(parts[0])" }
         if let parts = capture(#"^exported (.+?)( in [0-9.]+s)?$"#) { return "Export finished: \(file(parts[0]))." }
         if let parts = capture(#"^([A-Za-z ]+) finished: (.+)$"#) { return "\(sentence(parts[0]).dropLast()) finished: \(file(parts[1]))." }
