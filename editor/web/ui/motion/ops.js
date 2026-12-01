@@ -83,7 +83,8 @@ export function maxClipNumber(p) {
   let max = 0
   const scan = id => {
     if (typeof id === 'string' && id.startsWith('c')) {
-      const n = Number(id.slice(1))
+      // parseInt, as core nextId does: the linked sound of c2 (c2a) also counts as 2.
+      const n = Number.parseInt(id.slice(1), 10)
       if (Number.isFinite(n)) max = Math.max(max, n)
     }
   }
@@ -105,7 +106,7 @@ export function nextCompId(p) {
   let max = 0
   const scan = id => {
     if (typeof id === 'string' && id.startsWith('k')) {
-      const n = Number(id.slice(1))
+      const n = Number.parseInt(id.slice(1), 10)
       if (Number.isFinite(n)) max = Math.max(max, n)
     }
   }

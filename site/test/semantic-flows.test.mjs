@@ -152,7 +152,7 @@ test('page copy, metadata and guide artwork follow release and public-source con
       assert.equal(pages.project.includes('Public source to follow'), !sourcePublic);
       assert.equal(pages.project.includes('Public source available'), sourcePublic);
       assert.equal(pages.home.includes('Not yet. Arya is in a private beta by invitation.'), !releaseReady);
-      assert.equal(pages.home.includes('Yes. Arya 0.3.0 for Mac is on the download page'), releaseReady);
+      assert.equal(pages.home.includes('Yes. Arya 0.3.0 for Mac is on the <a href="/download/">download page</a>'), releaseReady);
       // No checkout is configured. No page may quote a contribution amount.
       for (const [name, html] of Object.entries(pages)) {
         const text = html.replace(/<[^>]+>/g, ' ');

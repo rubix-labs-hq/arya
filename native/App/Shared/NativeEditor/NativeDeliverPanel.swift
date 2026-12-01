@@ -66,7 +66,7 @@ private struct NativeDeliveryHistoryView: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 VStack(alignment: .leading, spacing: 5) {
                     Text(row.string("output")).font(.caption.weight(.semibold)).lineLimit(2)
-                    Text(row.string("provenance") == "completed" ? "Completed export" : "Existing output · completion not recorded").font(.caption2).foregroundStyle(.secondary)
+                    Text(row.string("provenance") == "completed" ? "Completed export" : "Found in the exports folder. Arya has no record of it finishing.").font(.caption2).foregroundStyle(.secondary)
                     if !row.flag("available") { Text(row.string("problem")).font(.caption).foregroundStyle(NativeEditorStyle.warning) }
                     ViewThatFits(in: .horizontal) {
                         HStack { buttons(row) }
@@ -357,7 +357,10 @@ struct NativeDeliverPanel: View {
                         .font(.caption).foregroundStyle(NativeEditorStyle.muted)
                         .accessibilityIdentifier("deliver.proNote")
                 }
-                Button(starting ? "Starting export" : needsPro ? "Export with Arya Pro" : "Export video") { needsPro ? showPro() : export() }
+                if let blocked = NativeEditGuidance.exportBlocked(duration: model.duration, presetCount: presets.count) {
+                    Text(blocked).font(.caption).foregroundStyle(NativeEditorStyle.muted).accessibilityIdentifier("deliver.blocked")
+                }
+                Button(starting ? "Starting export" : needsPro ? "Export with Arya Pro" : NativeEditGuidance.exportTitle(preset: preset)) { needsPro ? showPro() : export() }
                     .buttonStyle(NativePrimaryButtonStyle(fill: true))
                     .disabled(starting || model.duration <= 0 || presets.isEmpty || outputError != nil)
                     .accessibilityIdentifier("deliver.export")

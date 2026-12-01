@@ -53,7 +53,8 @@ export function parseTimedTranscript(text, filename, duration) {
   const format = String(filename ?? '').split('.').at(-1).toLowerCase()
   let input, warnings = []
   if (format === 'json') {
-    const parsed = JSON.parse(text)
+    let parsed
+    try { parsed = JSON.parse(text) } catch { throw new Error('This file is not valid JSON. Choose a timed transcript saved as JSON, SRT or VTT.') }
     input = Array.isArray(parsed) ? parsed : parsed?.words
     if (!Array.isArray(input) || input.some(word => typeof word?.t !== 'number' || typeof word?.end !== 'number' || typeof word?.text !== 'string')) throw new Error('Timed JSON needs words with numeric t and end in source seconds and a text string')
   } else if (format === 'srt' || format === 'vtt') {

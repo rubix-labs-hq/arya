@@ -7,13 +7,20 @@ struct NativeRenderQueue: View {
         model.jobs.filter { $0.string("kind") == "export" }
             .sorted { $0.number("created") < $1.number("created") }
     }
+    // The direct Mac app queues exports. iPhone, iPad and the Mac App Store edition run one at a time.
+    #if os(iOS)
+    static let guidance = "One export runs at a time. Keep Arya open until it finishes. Changing the timeline or its media cancels it. Finished files stay in Saved exports."
+    static let emptyGuidance = "Choose your settings, then export."
+    #else
+    static let guidance = "Exports run in order. Keep the project open until they finish. Changing the timeline or its media cancels pending exports. Finished files stay in Saved exports."
+    static let emptyGuidance = "Choose your settings, then export to add a render."
+    #endif
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Render queue").font(.subheadline.weight(.semibold))
-            Text("Exports run in order. Keep the project open until they finish. Changing the timeline or its media cancels pending exports; completed files remain in Saved exports.")
-                .font(.caption).foregroundStyle(NativeEditorStyle.muted)
+            Text(Self.guidance).font(.caption).foregroundStyle(NativeEditorStyle.muted)
             if jobs.isEmpty {
-                Text("Choose your settings, then export to add a render.").font(.caption).foregroundStyle(NativeEditorStyle.muted)
+                Text(Self.emptyGuidance).font(.caption).foregroundStyle(NativeEditorStyle.muted)
             }
             ForEach(jobs, id: \.jobID) { job in
                 let spec = job.dictionary("spec")
@@ -36,6 +43,9 @@ struct NativeRenderQueue: View {
                         Spacer()
                         if active {
                             Button("Cancel") {
+                                #if os(iOS)
+                                NativeMobileExport.shared.userCancelled(job.string("id"))
+                                #endif
                                 model.perform { _ = try await model.call("/api/jobs/cancel", ["id": job.string("id")]) }
                             }.accessibilityLabel("Cancel \((name as NSString).lastPathComponent)")
                         }

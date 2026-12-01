@@ -33,6 +33,8 @@ test('checkout keeps preset URLs exact and custom amounts explicitly provider-se
 });
 test('all local links and assets resolve, fragments exist and all pages have landmarks',async()=>{
   const pages=new Map(await Promise.all(routes.map(async route=>[route,await readFile(join(root,route,'index.html'),'utf8')])));
+  // The 404 page carries the full navigation, so its links and fragments are checked too.
+  pages.set('404.html',await readFile(join(root,'404.html'),'utf8'));
   for(const [route,html] of pages){
     assert.equal((html.match(/<h1(?:\s|>)/g)||[]).length,1,route);
     for(const marker of ['<html lang="en"','<main id="main"','<header','<footer','<title>','name="description"','class="skip-link"'])assert.ok(html.includes(marker),`${route}: ${marker}`);
@@ -44,7 +46,7 @@ test('all local links and assets resolve, fragments exist and all pages have lan
       const [pathWithQuery,hash]=href.split('#');
       const [path,query]=pathWithQuery.split('?');
       if(path==='/editor/'){const mapped=JSON.parse(await readFile(join(root,'../editor/browser-public-files.json'),'utf8'));assert.ok(mapped.some(row=>row.target==='editor/index.html'),'hosted editor entry is not packaged');continue;}
-      let target=path?join(root,path.replace(/^\//,'')):join(root,route,'index.html');
+      let target=path?join(root,path.replace(/^\//,'')):route==='404.html'?join(root,route):join(root,route,'index.html');
       const info=await stat(target);if(info.isDirectory())target=join(target,'index.html');
       await stat(target);
       const version=new URLSearchParams(query).get('v');

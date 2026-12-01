@@ -54,7 +54,7 @@ export function pasteClips(p, op, nextId) {
     const track = matching && !matching.locked ? matching : strict ? null : p.tracks.find(t => t.kind === kind && !t.locked)
     if (!track) fail('choose an unlocked destination track for every clip')
     if (!Number.isFinite(raw.offset) || raw.offset < 0 || !Number.isFinite(raw.clip.dur) || raw.clip.dur < 1 / p.fps - .0001 || at + raw.offset + raw.clip.dur >= 1_000_000) fail('clip timing is invalid')
-    if (!['video', 'audio', 'image', 'title', 'shape', 'null', 'adjustment', 'comp', 'multicam', 'caption'].includes(raw.clip.kind)) fail('clip kind is invalid')
+    if (!['video', 'audio', 'image', 'title', 'shape', 'null', 'adjustment', 'color', 'comp', 'multicam', 'caption'].includes(raw.clip.kind)) fail('clip kind is invalid')
     if (strict) {
       const sources = [raw.clip.src, ...(raw.clip.angles ?? []).map(a => a.src)].filter(Boolean)
       if (sources.some(src => typeof src !== 'string' || !Object.hasOwn(p.assets, src))) fail('a copied media source was removed')

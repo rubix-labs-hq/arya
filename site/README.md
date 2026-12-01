@@ -11,7 +11,7 @@ npm run build
 npm test
 ```
 
-No package install is needed. Serve this directory as the document root with any local static server. All links use root paths, so opening the HTML directly as a file is not the supported preview method.
+The build needs no package install. The tests package the real repository, so run `npm ci --prefix editor` and `npm ci --prefix services/tips` from the repository root first. Serve this directory as the document root with any local static server. All links use root paths, so opening the HTML directly as a file is not the supported preview method.
 
 The generated HTML is checked in. Edit `scripts/build.mjs`, then regenerate it. CSS and browser behavior live in `assets/`. The site has no card form or visitor tracking. Optional tips open Stripe-hosted checkout; the server-only receiver lives in `../services/tips`. The beta access form is an unconnected placeholder used only when no release is available.
 
@@ -45,7 +45,7 @@ Update `macAppStoreRelease` whenever the Mac App Store version changes. It can c
 
 Contribution URLs have a separate allowlist. A preset checkout URL must represent that exact one-time USD amount at the provider. The custom destination must let the user explicitly choose the amount at the provider. The site never creates a payment, changes provider amounts by query string or claims payment success. Test the actual hosted checkout and receipt before configuring it.
 
-`publicSourceURL` holds the public repository URL once it is published. An approved HTTPS `contactURL` on `externalHosts` adds a footer support link. A configured `siteURL` adds canonical links and the link preview metadata, which points at `assets/brand/link-preview.png`. Neither field proves deployment or reachability. The six pages explain current product and release limits. Check those facts against the product before every release.
+`publicSourceURL` holds the public repository URL once it is published. An approved HTTPS `contactURL` on `externalHosts` adds a footer support link. A configured `siteURL` adds canonical links and the link preview metadata, which points at `assets/brand/link-preview.png`. Neither field proves deployment or reachability. The seven pages explain current product and release limits. Check those facts against the product before every release.
 
 The assistant section describes the top-bar button, change card and preview controls for each live 1.3 or later download separately. The direct Mac download follows `release`, and the iPhone and iPad apps follow `mobileRelease`. The desktop App Store edition has its own release schedule. The home page uses the reviewed local browser capture until the mobile gate admits the iPhone assistant capture in `native.next`.
 

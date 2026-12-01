@@ -20,9 +20,9 @@ const deleted=applyOps(before,[{op:'delete_track',id:'V2'}]).project
 assert.ok(!deleted.tracks.some(track=>track.id==='V2'));count++
 assert.deepEqual(before,snapshot,'Shared-core operation must retain the exact before state used by backend undo');count++
 assert.ok(deleted.tracks.some(track=>track.id==='V1')&&deleted.tracks.some(track=>track.id==='A2'),'Deleting video track must preserve other tracks');count++
-assert.throws(()=>applyOps(deleted,[{op:'delete_track',id:'V1'}]),/keep at least one track/);count++
+assert.throws(()=>applyOps(deleted,[{op:'delete_track',id:'V1'}]),/keep at least one video track/);count++
 const audioDeleted=applyOps(deleted,[{op:'delete_track',id:'A2'}]).project
-assert.throws(()=>applyOps(audioDeleted,[{op:'delete_track',id:'A1'}]),/keep at least one track/);count++
+assert.throws(()=>applyOps(audioDeleted,[{op:'delete_track',id:'A1'}]),/keep at least one audio track/);count++
 const composed=structuredClone(before)
 composed.comps={nested:{name:'Nested',tracks:structuredClone(before.tracks)}}
 const nested=applyOps(composed,[{op:'delete_track',id:'V2',comp:'nested'}]).project

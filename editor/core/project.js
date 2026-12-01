@@ -406,7 +406,8 @@ function nextId(p, prefix, reserved = []) {
   let max = 0
   const scan = id => {
     if (typeof id === 'string' && id.startsWith(prefix)) {
-      const n = Number(id.slice(prefix.length))
+      // parseInt, so the linked sound of c1 (c1a) also reserves 1 and a later clip cannot reuse it.
+      const n = Number.parseInt(id.slice(prefix.length), 10)
       if (Number.isFinite(n)) max = Math.max(max, n)
     }
   }
@@ -622,6 +623,16 @@ function mergeSpans(spans) {
 }
 
 const halfFrame = p => p.fps > 0 ? 0.5 / p.fps : 0
+// A generated clip (color, adjustment) starts at or after 0 and lasts at least one frame.
+// null counts as not given: tool calls send it for optional fields.
+const creationStart = (start, fps) => {
+  if (start != null && !Number.isFinite(start)) throw new Error('start must be a finite time')
+  return snapToFrame(Math.max(0, start ?? 0), fps)
+}
+const creationDur = (dur, fallback, fps) => {
+  if (dur != null && !Number.isFinite(dur)) throw new Error('dur must be a finite length')
+  return snapToFrame(Math.max(1 / fps, dur ?? fallback), fps)
+}
 
 /**
  * A range edge that falls less than half a frame inside a clip is moved onto that clip's edge.
@@ -892,16 +903,16 @@ export function applyOps(source, ops) {
       case 'add_color': {
         const track = visualCreationTrack(p, op.track)
         const id = nextId(p, 'c')
-        track.clips.push({ id, kind: 'color', color: op.color ?? '#202020', start: snapToFrame(op.start ?? 0, p.fps), dur: snapToFrame(op.dur ?? 3, p.fps), ...(op.set ?? {}) })
+        track.clips.push({ id, kind: 'color', color: op.color ?? '#202020', start: creationStart(op.start, p.fps), dur: creationDur(op.dur, 3, p.fps), ...(op.set ?? {}) })
         sortTrack(track)
         created.push(id)
         log.push(`added color ${id}`)
         break
       }
       case 'adjustment': {
-        const track = visualCreationTrack(p, op.track, true, { start: snapToFrame(op.start ?? 0, p.fps), dur: op.dur ?? 5 })
+        const track = visualCreationTrack(p, op.track, true, { start: creationStart(op.start, p.fps), dur: creationDur(op.dur, 5, p.fps) })
         const id = nextId(p, 'c')
-        track.clips.push({ id, kind: 'adjustment', label: 'Adjustment', start: snapToFrame(op.start ?? 0, p.fps), dur: snapToFrame(op.dur ?? 5, p.fps), ...(op.set ?? {}) })
+        track.clips.push({ id, kind: 'adjustment', label: 'Adjustment', start: creationStart(op.start, p.fps), dur: creationDur(op.dur, 5, p.fps), ...(op.set ?? {}) })
         sortTrack(track)
         created.push(id)
         log.push(`added adjustment layer ${id}`)
@@ -911,6 +922,11 @@ export function applyOps(source, ops) {
         const dotted = Object.keys(op.set ?? {}).find(key => key.includes('.'))
         if (dotted) throw new Error(`update.set field "${dotted}" must use nested objects, such as set:{title:{text:"New title"}}`)
         const ids = Array.isArray(op.ids) ? op.ids : [op.id]
+        for (const key of ['start', 'dur']) {
+          if (!Object.hasOwn(op.set ?? {}, key)) continue
+          if (!Number.isFinite(op.set[key])) throw new Error(`update.set.${key} must be a finite number`)
+          if (key === 'start' && op.set.start < 0) throw new Error('update.set.start cannot be before 0')
+        }
         for (const id of ids) {
           const { clip } = clipOf(id)
           deepMerge(clip, op.set ?? {})
@@ -923,6 +939,7 @@ export function applyOps(source, ops) {
       }
       case 'move': {
         const { track, clip } = clipOf(op.id)
+        if (!Number.isFinite(op.start)) throw new Error('move needs a finite start time')
         const delta = snapToFrame(Math.max(0, op.start), p.fps) - clip.start
         const movers = [{ track, clip }, ...(op.unlinked ? [] : linkedOf(p, clip).filter(o => !o.track.locked))]
         for (const m of movers) m.clip.start = round(Math.max(0, m.clip.start + delta))
@@ -952,6 +969,8 @@ export function applyOps(source, ops) {
         // Linked partners move their edge by the same amount, so split edits keep their offset.
         // `unlinked` trims only this clip (Linked selection off): that is how J and L cuts are made.
         const main = clipOf(op.id)
+        if (op.edge !== 'left' && op.edge !== 'right') throw new Error('trim needs edge "left" or "right"')
+        if (!Number.isFinite(op.to)) throw new Error('trim needs a finite time in to')
         const parts = [main, ...(op.unlinked ? [] : linkedOf(p, main.clip).filter(o => !o.track.locked))]
         const edgeOf = c => (op.edge === 'left' ? c.start : clipEnd(c))
         let delta = snapToFrame(op.to, p.fps) - edgeOf(main.clip)
@@ -1065,8 +1084,13 @@ export function applyOps(source, ops) {
           ? [clipOf(op.id), ...(op.unlinked ? [] : linkedOf(p, clipOf(op.id).clip).filter(o => !o.track.locked))]
           : p.tracks.filter(t => !t.locked && (!op.tracks || op.tracks.includes(t.id))).flatMap(track => track.clips.filter(c => c.start < at - 1e-6 && clipEnd(c) > at + 1e-6).map(clip => ({ track, clip })))
         const newLinks = new Map()
+        // Clip times keep 4 decimals and the cut 5, so a cut on a clip's first or last frame can
+        // sit a hair inside it. Cutting there would leave a clip with no length.
+        const tiny = halfFrame(p)
+        let cuts = 0
         for (const { track, clip } of targets) {
-          if (!(clip.start < at && clipEnd(clip) > at)) continue
+          if (!(at - clip.start >= tiny && clipEnd(clip) - at >= tiny)) continue
+          cuts++
           const id = nextId(p, 'c')
           const head = at - clip.start
           const tail = structuredClone(clip)
@@ -1092,7 +1116,7 @@ export function applyOps(source, ops) {
           created.push(id)
           log.push(`bladed ${clip.id} at ${at}s → ${id}`)
         }
-        if (targets.length === 0) log.push(`nothing to cut at ${at}s`)
+        if (cuts === 0) log.push(`nothing to cut at ${at}s`)
         break
       }
       case 'delete':
@@ -1122,7 +1146,7 @@ export function applyOps(source, ops) {
       }
       case 'delete_range': {
         if (!Number.isFinite(op.from) || !Number.isFinite(op.to)) throw new Error('delete_range needs finite from and to times')
-        const from = snapToFrame(op.from, p.fps)
+        const from = snapToFrame(Math.max(0, op.from), p.fps)
         const to = snapToFrame(op.to, p.fps)
         if (!(to > from)) { log.push(`removed empty range at ${round(from, 3)}s`); break }
         const split = { reserved: [], links: new Map() }
@@ -1176,13 +1200,14 @@ export function applyOps(source, ops) {
         // A slower clip pushes later clips on its tracks, so it never covers the next one. A faster clip
         // leaves a gap unless `ripple: true`; `ripple: false` keeps later clips and stops at the next clip.
         const before = clipOf(op.id).clip
+        if (op.speed != null && !Number.isFinite(op.speed)) throw new Error('speed must be a finite number, such as 0.5 or 2')
         const wasSpeed = before.speed ?? 1, wasReverse = !!before.reverse
         const plans = []
         withLinked(op.id, ({ track, clip }) => {
           const old = clip.speed ?? 1
           const oldEnd = clipEnd(clip)
           const oldDur = clip.dur
-          const speed = Math.max(0.05, Math.min(20, op.speed))
+          const speed = Math.max(0.05, Math.min(20, op.speed ?? old))
           clip.dur = round((clip.dur * old) / speed)
           clip.speed = speed
           if (op.reverse !== undefined) clip.reverse = op.reverse || undefined
@@ -1209,16 +1234,23 @@ export function applyOps(source, ops) {
         if (clip.kind !== 'video') throw new Error('freeze frames need a video clip')
         const hold = op.dur ?? 2
         if (!Number.isFinite(hold) || hold < minDur) throw new Error('freeze duration must be positive')
+        const tiny = halfFrame(p)
+        if (at < clip.start - tiny || at > clipEnd(clip) + tiny) throw new Error(`freeze time ${at}s is outside clip ${clip.id}`)
         const held = sourceTime(p, clip, at)
         const src = clip.src, grade = clip.grade ? structuredClone(clip.grade) : undefined
         const { x, y, scale } = clip
+        // A hold on a clip's first or last frame is not a cut (split skips it). It goes before or
+        // after the whole clip, at the clip's own edge, so nothing overlaps when that edge is off the frame grid.
+        const place = at - clip.start < tiny ? clip.start : clipEnd(clip) - at < tiny ? round(clipEnd(clip)) : at
         // Split in place against the active scope so freezing works identically inside nested compositions.
         applyOne({ op: 'split', id: clip.id, at })
         const id = nextId(p, 'c')
-        const frame = { id, kind: 'video', src, start: at, dur: hold, in: held, freeze: held, mute: true, label: 'Freeze', ...(grade ? { grade } : {}), x, y, scale }
+        const frame = { id, kind: 'video', src, start: place, dur: hold, in: held, freeze: held, mute: true, label: 'Freeze', ...(grade ? { grade } : {}), x, y, scale }
         const t2 = trackOf(p, track.id)
         // The hold is an insert: everything from the freeze point on, linked audio included, moves later together.
-        for (const tt of p.tracks) if (!tt.locked) shiftAfter(tt, at, hold)
+        // Half a frame early, so a clip that starts on this frame (a freeze on a clip's first frame,
+        // which is not split) moves with the rest instead of staying under the hold.
+        for (const tt of p.tracks) if (!tt.locked) shiftAfter(tt, Math.min(at, place) - tiny, hold)
         t2.clips.push(frame)
         sortTrack(t2)
         created.push(id)
@@ -1256,6 +1288,8 @@ export function applyOps(source, ops) {
       }
       case 'keyframe': {
         const ids = Array.isArray(op.ids) ? op.ids : [op.id]
+        // Without a time every key would compare as "at this time" and be replaced.
+        if (!Number.isFinite(op.at)) throw new Error('keyframe needs a finite time in at')
         for (const id of ids) {
           const { clip } = clipOf(id)
           const local = round(op.local ? op.at : op.at - clip.start)
@@ -1288,6 +1322,9 @@ export function applyOps(source, ops) {
         break
       }
       case 'add_track': {
+        // A track with no kind, or an unknown one, is a track no view lists. Duplicating a composition
+        // adds its caption tracks here.
+        if (!['video', 'audio', 'caption'].includes(op.kind)) throw new Error('add_track needs kind "video" or "audio"')
         const prefix = op.kind === 'audio' ? 'A' : 'V'
         let n = 1
         while (p.tracks.some(t => t.id === `${prefix}${n}`)) n++
@@ -1307,12 +1344,14 @@ export function applyOps(source, ops) {
       }
       case 'delete_track': {
         const track = trackOf(p, op.id)
-        if (p.tracks.filter(t => t.kind === track.kind).length <= 1) throw new Error('keep at least one track of each kind')
+        // A caption track is made on demand, so the last one can go. Picture and sound keep one each.
+        if (['video', 'audio'].includes(track.kind) && p.tracks.filter(t => t.kind === track.kind).length <= 1) throw new Error(`keep at least one ${track.kind} track`)
         p.tracks = p.tracks.filter(t => t !== track)
         log.push(`deleted track ${op.id}`)
         break
       }
       case 'marker': {
+        if (!Number.isFinite(op.t)) throw new Error('marker needs a finite time in t')
         const id = nextId(p, 'm')
         p.markers.push({ id, t: snapToFrame(op.t, p.fps), label: op.label ?? '', color: op.color ?? MARKER_COLORS[0], note: op.note, kind: op.kind ?? 'marker', ...(op.dur ? { dur: op.dur } : {}) })
         p.markers.sort((a, b) => a.t - b.t)

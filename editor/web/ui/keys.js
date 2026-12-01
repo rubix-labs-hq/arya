@@ -302,7 +302,8 @@ export function installKeys() {
           edit({ op: 'range', in: time.t, out: Math.max(time.t + 1 / fps, p.range?.out ?? duration(p)) })
           break
         case 'o':
-          edit({ op: 'range', in: Math.min(p.range?.in ?? 0, time.t - 1 / fps), out: time.t })
+          // An out point on the first frame leaves no room for a range, so it does nothing.
+          if (time.t >= 1 / fps - 1e-6) edit({ op: 'range', in: Math.max(0, Math.min(p.range?.in ?? 0, time.t - 1 / fps)), out: time.t })
           break
         case 'x':
           if (e.altKey) edit({ op: 'range', in: null })

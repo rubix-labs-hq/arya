@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, symlink, access } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createRequire } from 'node:module'
 import { preparePublicOutput } from '../scripts/prepare-public.mjs'
 
 async function fixture(t) {
@@ -79,6 +80,15 @@ test('the current repository packages with complete module and asset mappings', 
   t.after(() => rm(root, { recursive: true, force: true }))
   const result = await preparePublicOutput({ outputRoot: join(root, 'output') })
   assert.ok(result.fileCount > 169); assert.equal(result.files.some(row => row.target === 'editor/index.html'), true)
+  // The tip receiver is deployed as this bundle, so it has to be packaged and has to load.
+  const bundle = join(root, 'output/.vercel/output/functions/api/tips/webhook.func')
+  const settings = JSON.parse(await readFile(join(bundle, '.vc-config.json'), 'utf8'))
+  assert.equal(settings.handler, 'index.js')
+  const receiver = createRequire(import.meta.url)(join(bundle, 'index.js'))
+  assert.equal(typeof receiver, 'function'); assert.equal(typeof receiver.createHandler, 'function')
+  const reply = {}
+  await receiver.createHandler({ secret: 'test-only' })({ method: 'GET', headers: {} }, { setHeader() {}, writeHead(status) { reply.status = status }, end() {} })
+  assert.equal(reply.status, 405)
 })
 
 test('the hosted editor loads every stylesheet the local editor loads', async () => {

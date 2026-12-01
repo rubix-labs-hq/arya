@@ -19,6 +19,11 @@ final class NativeMobileExport: ObservableObject {
     private var registered: Set<String> = []
     private var fallbackJobs: [String: ReelBackend] = [:]
     private var workerUsesGPU = false
+    /// Jobs the person cancelled from the Render queue. Their stored request is discarded.
+    private var userCancels: Set<String> = []
+    /// Jobs Arya stopped itself (background, expired time). Their stored request stays resumable.
+    private var systemStops: Set<String> = []
+    private var workerJob: String?
     private var backgroundObserver: NSObjectProtocol?
     #if DEBUG
     var forceForegroundForTesting = false
@@ -140,6 +145,12 @@ final class NativeMobileExport: ObservableObject {
         clear(); message = "Queued export discarded."
     }
 
+    /// The Render queue calls this before it cancels a job, so a cancelled export is not kept
+    /// as a pending one that blocks the next export until it is discarded.
+    func userCancelled(_ id: String) {
+        if fallbackJobs[id] != nil || workerJob == id { userCancels.insert(id) }
+    }
+
     @available(iOS 26, *)
     private func registerContinuation(_ id: String) throws {
         guard !registered.contains(id) else { return }
@@ -158,7 +169,7 @@ final class NativeMobileExport: ObservableObject {
     private func run(_ request: Request, task: BGTask?) async {
         var backend: ReelBackend?, owned = false, scoped: URL?, jobID: String?, success = false
         workerUsesGPU = task != nil
-        defer { worker = nil; workerUsesGPU = false; running = false; task?.setTaskCompleted(success: success); if let jobID { fallbackJobs[jobID] = nil } }
+        defer { worker = nil; workerUsesGPU = false; workerJob = nil; running = false; task?.setTaskCompleted(success: success); if let jobID { fallbackJobs[jobID] = nil; userCancels.remove(jobID); systemStops.remove(jobID) } }
         do {
             if task == nil, !canRunExport { throw ReelBackend.APIError("Return to Arya to resume a GPU export.") }
             var stale = false
@@ -182,6 +193,7 @@ final class NativeMobileExport: ObservableObject {
             jobID = started.string("id")
             if session?.backend === backend { session?.nativeEditor.registerExportFeedback(started) }
             guard let jobID, !jobID.isEmpty else { throw ReelBackend.APIError("The export did not return a job.") }
+            workerJob = jobID
             if task == nil, !canRunExport { throw CancellationError() }
             if task == nil { fallbackJobs[jobID] = backend }
             message = "Exporting in Arya"
@@ -198,8 +210,11 @@ final class NativeMobileExport: ObservableObject {
             if !success { throw ReelBackend.APIError("Export timed out. Resume it from Deliver.") }
         } catch {
             if let backend, let jobID { _ = try? await backend.handle(method: "POST", path: "/api/jobs/cancel", body: JSON(any: ["id": jobID]).text) }
-            message = error is CancellationError ? "Background time expired. Resume the export from Deliver." : error.localizedDescription
-            schedulePreflight()
+            if let jobID, userCancels.contains(jobID), self.request?.id == request.id { clear(); message = "Export cancelled." }
+            else {
+                message = error is CancellationError ? "Background time expired. Resume the export from Deliver." : error.localizedDescription
+                schedulePreflight()
+            }
         }
         if owned { await backend?.stop() }
         scoped?.stopAccessingSecurityScopedResource()
@@ -246,22 +261,30 @@ final class NativeMobileExport: ObservableObject {
         #if !targetEnvironment(macCatalyst)
         leases[id] = UIApplication.shared.beginBackgroundTask(withName: "Arya export") {
             Task { @MainActor in
+                self.systemStops.insert(id)
                 _ = try? await backend.handle(method: "POST", path: "/api/jobs/cancel", body: JSON(any: ["id": id]).text)
-                self.endLease(id); self.message = "Background time expired. Start the export again while Arya is active."
+                self.endLease(id); self.message = "Background time expired. Resume the export from Deliver."
             }
         }
         #endif
         Task {
-            var completed = false
+            var completed = false, ended = false
             // Wait as long as the job runs. The background-task expiration handler above cancels
             // the job if the system ends Arya's time.
             while true {
                 guard let json = try? await backend.handle(method: "GET", path: nativeQuery("/api/jobs/wait", ["id": id, "timeout": "1000"]), body: nil),
                       let job = try? JSON.parse(json.text) as? [String: Any] else { break }
                 if job.string("state") == "done" { if session?.backend === backend { session?.nativeEditor.confirmExportFeedback(job) }; completed = true; if request?.id == requestID { clear(); message = "Export saved to \(job.string("output"))" }; break }
-                if !["queued", "running"].contains(job.string("state")) { break }
+                if !["queued", "running"].contains(job.string("state")) { ended = !job.string("state").isEmpty; break }
             }
             if !completed { _ = try? await backend.handle(method: "POST", path: "/api/jobs/cancel", body: JSON(any: ["id": id]).text) }
+            // A cancel from the Render queue ends the export for good. Any other stop keeps the
+            // request, so Deliver can resume it, and says so instead of "Exporting in Arya."
+            let byUser = userCancels.remove(id) != nil, bySystem = systemStops.remove(id) != nil
+            if !completed, request?.id == requestID {
+                if byUser { clear(); message = "Export cancelled." }
+                else if ended, !bySystem { message = "The export did not finish. Resume or discard it in Deliver." }
+            }
             fallbackJobs[id] = nil
             running = false
             endLease(id)
@@ -272,6 +295,7 @@ final class NativeMobileExport: ObservableObject {
         guard !fallbackJobs.isEmpty else { return }
         if !workerUsesGPU { worker?.cancel() }
         for (id, backend) in fallbackJobs {
+            systemStops.insert(id)
             Task {
                 _ = try? await backend.handle(method: "POST", path: "/api/jobs/cancel", body: JSON(any: ["id": id]).text)
                 endLease(id)

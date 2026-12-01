@@ -194,6 +194,14 @@ test('the actual server edit handler saves and applies LUT components without a 
   c.undo(); assert.equal(c.get().project.tracks[0].clips[1].nodes, undefined)
   c.redo(); assert.deepEqual(c.get().project, after)
 })
+test('the actual server handler answers 400 for ops that are not a list of edits', async t => {
+  const f = files(t)
+  for (const ops of [{ op: 'marker', t: 1 }, 'marker', [null], ['marker']]) {
+    const c = routeController(scene(), f.inspect)
+    await assert.rejects(c.action({ ops }), error => error.status === 400 && /ops must be a list of edit objects/.test(error.message))
+    assert.equal(c.get().commits.length, 0)
+  }
+})
 test('the actual server handler refuses a changed file before committing', async t => {
   const f = files(t); let calls = 0
   const c = routeController(scene(), value => { if (++calls === 2) fs.writeFileSync(path.join(f.root, lut), '# changed\n' + cube); return f.inspect(value) })

@@ -51,6 +51,12 @@ jobs:
       - name: Verify website build and behavior contracts
         run: |
           npm run build --prefix site
+          # The deploy packages the committed pages, so a generator change must come with its rebuilt pages.
+          if [ -n "$(git status --porcelain -- site)" ]; then
+            echo "::error::The committed website pages are stale. Run 'npm run build --prefix site' and commit the result."
+            git status --short -- site
+            exit 1
+          fi
           npm test --prefix site
       - name: Verify repository audit boundaries
         run: |

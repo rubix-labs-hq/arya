@@ -1266,6 +1266,7 @@ const routes = {
     const checkVersion = () => { if (body.expectedVersion !== undefined && body.expectedVersion !== version) throw new Error('The project changed. Review the current version before applying these edits.') }
     checkVersion()
     const ops = body.ops ?? []
+    if (!Array.isArray(ops) || ops.some(o => o === null || typeof o !== 'object')) throw Object.assign(new Error('ops must be a list of edit objects'), { status: 400 })
     // Probe any media the ops reference that the project has not seen.
     const srcs = new Set(ops.flatMap(o => [o.src, o.set?.src, ...(Array.isArray(o.srcs) ? o.srcs : [])].filter(s => typeof s === 'string')))
     const assets = {}
