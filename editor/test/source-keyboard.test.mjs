@@ -178,7 +178,8 @@ for (const entry of ['Keyboard', 'SourceViewer']) {
     for (const nested of [false, true]) test(`${entry} linked ${mode} captures unlocked audio destination in ${nested ? 'nested' : 'main'} composition`, () => {
       const p = audioFixture({ nested }), view = compView(p, nested ? Object.keys(p.comps)[0] : null); view.tracks.find(t => t.id === 'A1').locked = true
       const before = structuredClone(p), c = audioController(entry, p, { src: 'media/source.mp4', in: 2, out: 5 }, nested); c.place(mode)
-      assert.equal(c.calls[0].op.audioTrack, 'A2'); assert.equal(c.calls[0].options.expectedVersion, 7)
+      // Append names no audio track: the core picks the first unlocked one with room, checked below.
+      assert.equal(c.calls[0].op.audioTrack, mode === 'append' ? undefined : 'A2'); assert.equal(c.calls[0].options.expectedVersion, 7)
       const result = compView(c.state.project, c.state.openComp), video = result.tracks.flatMap(t => t.clips).find(c => c.kind === 'video' && c.src === 'media/source.mp4'), audio = result.tracks.find(t => t.id === 'A2').clips.find(c => c.src === 'media/source.mp4')
       assert.ok(video && audio); assert.ok(video.link); assert.equal(video.link, audio.link); assert.deepEqual([video.start, video.in, video.dur], [audio.start, audio.in, audio.dur])
       assert.deepEqual(result.tracks.find(t => t.id === 'A1'), view.tracks.find(t => t.id === 'A1'))

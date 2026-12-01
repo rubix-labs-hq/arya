@@ -36,7 +36,9 @@ export function sourcePlacementPlan(project, source, mode, time) {
     const audioTracks = project.tracks.filter(track => track.kind === 'audio')
     const audio = (mode === 'connect' ? audioTracks.slice(1) : audioTracks).find(track => !track.locked)
     if (!audio) throw new Error(mode === 'connect' ? 'Connect needs an unlocked upper audio track to preserve the primary audio bed.' : 'Choose an unlocked audio track before placing video with sound.')
-    operation.audioTrack = audio.id
+    // Append names no audio track. The core puts the sound on the first unlocked one with room, so
+    // it never lands on top of music already there. The other edits make their own room.
+    if (mode !== 'append') operation.audioTrack = audio.id
   }
   return operation
 }

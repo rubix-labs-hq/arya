@@ -1790,8 +1790,9 @@ private enum NativeCaptionWordUpdate {
     }
 
     private func apply() {
-        guard let nextStart = Double(start.trimmingCharacters(in: NativeCaptionWordUpdate.whitespace)),
-              let nextEnd = Double(end.trimmingCharacters(in: NativeCaptionWordUpdate.whitespace)), nextStart.isFinite, nextEnd.isFinite else {
+        // A decimal comma is how much of the world types 1.5.
+        guard let nextStart = Double(start.trimmingCharacters(in: NativeCaptionWordUpdate.whitespace).replacingOccurrences(of: ",", with: ".")),
+              let nextEnd = Double(end.trimmingCharacters(in: NativeCaptionWordUpdate.whitespace).replacingOccurrences(of: ",", with: ".")), nextStart.isFinite, nextEnd.isFinite else {
             error = "Enter finite numbers for the word start and end."; return
         }
         var patch: [String: Any] = [:]

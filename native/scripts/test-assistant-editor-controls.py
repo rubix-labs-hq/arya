@@ -131,7 +131,7 @@ print("Passed \\(checks) assistant navigation checks.")
     run(source, 'navigation')
     assert '@Published var requestedWorkspace: NativePanel?' in model
     assert 'requestedWorkspace = nil' in block(model, '    func reset() {')
-    assert '.onChange(of: model.requestedWorkspace)' in view and 'showRequestedWorkspace(compact: compact)' in view
+    assert '.onChange(of: model.requestedWorkspace, initial: true)' in view and 'showRequestedWorkspace(compact: compact)' in view
 
 
 def keyboard():

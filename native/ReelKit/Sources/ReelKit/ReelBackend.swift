@@ -1484,8 +1484,8 @@ public actor ReelBackend {
         guard let project else { throw APIError("No project yet: create one first") }
         if let expected = b["expectedVersion"] as? Int, expected != version { throw APIError("The project changed. Refresh it and retry this import.") }
         var inputs = try expectedLUTInputs(b)
-        var ops = try core.field(bodyText, "ops")
-        if ops == "null" { ops = "[]" }
+        // A body with no ops list is refused by unknownSources below, as editor/server.mjs does.
+        let ops = try core.field(bodyText, "ops")
         // Probe any media the ops reference that the project has not seen.
         var assets: [(String, JSON)] = []
         for src in try core.unknownSources(project: project, ops: ops) {

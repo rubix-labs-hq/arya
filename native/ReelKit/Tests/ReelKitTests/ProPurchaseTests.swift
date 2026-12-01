@@ -408,6 +408,21 @@ final class ProPurchaseTests: XCTestCase {
         store.restoreResult = .failure(ProStoreError.network)
         await controller.restore()
         XCTAssertEqual(controller.status, .failed(ProMessage.network))
+        // A restore that fails is not a failed purchase, and closing the sign-in is not a cancelled one.
+        store.restoreResult = .failure(ProStoreError.failed)
+        await controller.restore()
+        XCTAssertEqual(controller.status, .failed(ProMessage.restoreFailed))
+        XCTAssertEqual(controller.status.message, "The App Store could not restore purchases. Try again later.")
+        struct Unknown: Error {}
+        store.restoreResult = .failure(Unknown())
+        await controller.restore()
+        XCTAssertEqual(controller.status, .failed(ProMessage.restoreFailed))
+        for error in [ProStoreError.cancelled as Error, CancellationError()] {
+            store.restoreResult = .failure(error)
+            await controller.restore()
+            XCTAssertEqual(controller.status, .idle)
+            XCTAssertNil(controller.status.message)
+        }
     }
 
     // MARK: Early supporters

@@ -83,11 +83,14 @@ function unlockedUnderPlayhead(p) {
   return p.tracks.filter(t => !t.locked).flatMap(t => t.clips.filter(c => c.start < time.t && clipEnd(c) > time.t)).map(c => c.id)
 }
 
+// The clip showing at the playhead, so a clip counts from its first frame (where the playhead
+// rests at 00:00 and after a jump to a cut). A blade needs the strict test above: it cannot cut there.
 function clipsUnderPlayhead(p) {
-  return p.tracks.flatMap(t => t.clips.filter(c => c.start < time.t && clipEnd(c) > time.t))
+  return p.tracks.flatMap(t => t.clips.filter(c => c.start <= time.t && clipEnd(c) > time.t))
 }
 
-const COMMAND_INPUTS = 'input, textarea, select, [contenteditable], [role="dialog"], [role="alertdialog"], dialog'
+// An open menu owns the keyboard like a dialog does: M or ⌘B on a focused menu item must not edit the timeline under it.
+const COMMAND_INPUTS = 'input, textarea, select, [contenteditable], [role="dialog"], [role="alertdialog"], dialog, [role="menu"]'
 
 // A focused button, link or tab keeps the keys that operate it, and Delete and Backspace never
 // remove clips from there. Every other shortcut still works after a click, so the person never has

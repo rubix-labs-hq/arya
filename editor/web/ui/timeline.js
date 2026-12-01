@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import htm from 'htm'
 import { applyOps, clipEnd, duration, hasAudio, snapToFrame, timecode, MARKER_COLORS } from '/core/project.js'
 import { addRef, api, edit, onTime, set, store, subscribe, time, toast, useStore, useTime, viewProject } from './store.js'
-import { magneticOps, mediaDropPosition, primaryTrack } from './magnetic.js'
+import { magneticOps, mediaDropAudioTrack, mediaDropPosition, primaryTrack } from './magnetic.js'
 import { player } from './engine-host.js'
 import { registry } from './registry.js'
 import { mediaDisplayName } from './media-label.js'
@@ -798,7 +798,8 @@ export function Timeline() {
     }
     if (d.kind === 'marker') {
       if (store.root !== d.root || store.version !== d.version || (store.openComp ?? null) !== d.comp) { state.preview = null; redraw(); return }
-      d.to = snap(d.project, d.marker.t + (x - d.x0) / store.zoom, new Set()).t
+      // Dragged over the track headers, the pointer is before 00:00. The marker stops there.
+      d.to = Math.max(0, snap(d.project, d.marker.t + (x - d.x0) / store.zoom, new Set()).t)
       state.preview = applyOps(d.project, [{ op: 'update_marker', id: d.marker.id, set: { t: d.to } }]).project
       redraw()
 
@@ -916,7 +917,9 @@ export function Timeline() {
       const magnetic = store.magnetic && track === primaryTrack(p)
       const op = { op: magnetic ? 'add_clip' : e.altKey ? 'insert' : 'overwrite', src: item.src, track: track.id, start: at, ...(item.in !== undefined ? { in: item.in, out: item.out } : {}) }
       if (asset.hasAudio && asset.hasVideo && !asset.still) {
-        const audioTrack = p.tracks.find(t => t.kind === 'audio' && !t.locked)
+        // A magnetic drop opens the storyline, so its sound goes where there is room once it has and
+        // never lands on top of music. Insert and overwrite make their own room on the first track.
+        const audioTrack = magnetic ? mediaDropAudioTrack(p, track, at, item.in !== undefined ? item.out - item.in : asset.duration) : p.tracks.find(t => t.kind === 'audio' && !t.locked)
         if (!audioTrack) return toast('Choose an unlocked audio track for the source audio.', 'error')
         op.audioTrack = audioTrack.id
       }
@@ -1056,11 +1059,13 @@ export function clipMenu(p, hit, t) {
       },
       { sep: true },
       { label: 'Copy', hint: '⌘C', run: () => copySelection(p) },
-      { label: 'Delete (leave gap)', hint: store.magnetic ? '' : '⌫', run: () => edit({ op: 'lift', ids: unlockedIds, ...(store.linked ? {} : { unlinked: true }) }) },
+      // Both leave the selection empty, as the Delete key does: the clips it named are gone.
+      { label: 'Delete (leave gap)', hint: store.magnetic ? '' : '⌫', run: () => { edit({ op: 'lift', ids: unlockedIds, ...(store.linked ? {} : { unlinked: true }) }); set({ selection: [] }) } },
       { label: 'Ripple delete', hint: '⇧⌫', danger: true, run: () => {
         const op = { op: 'ripple_delete', ids: unlockedIds, ...(store.linked ? {} : { unlinked: true }) }
         edit(store.magnetic && primaryTrack(p)?.clips.some(c => unlockedIds.includes(c.id))
           ? magneticOps(p, [op], { linked: store.linked, applyOps, project: store.project }) : op)
+        set({ selection: [] })
       } },
     )
   } else if (hit.zone === 'transition') {

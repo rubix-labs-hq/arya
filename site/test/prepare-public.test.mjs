@@ -38,6 +38,10 @@ test('static package contains only explicit files and separates editor CSP from 
   assert.equal(config.routes[3].src, '/assets/(.*)')
   assert.equal(config.routes[3].continue, true)
   assert.equal(config.routes[3].headers['Cache-Control'], 'public, max-age=3600, stale-while-revalidate=86400')
+  // /editor loads the page with every relative file pointing at the site root, so it goes to /editor/ first.
+  const files = config.routes.findIndex(route => route.handle === 'filesystem')
+  assert.deepEqual(config.routes[files - 1], { src: '^/editor$', status: 308, headers: { Location: '/editor/' } })
+  assert.equal(config.routes.filter(route => route.status === 308).length, 1)
   for (const path of ['editor/server.mjs', '.env', 'receipt.json']) await assert.rejects(access(join(f.output, '.vercel/output/static', path)))
 })
 test('search indexing follows the site config and always excludes the editor', async t => {

@@ -534,7 +534,7 @@ td{color:var(--soft)}
   .figure-shorts{width:min(64%,240px)}
   /* Links in list items get a 44px box. Links in running text get it from padding, which leaves the line spacing alone */
   .article li a:not(.button):not(.text-link){display:inline-flex;align-items:center;min-height:44px;min-width:44px;vertical-align:middle}
-  .article p a:not(.button):not(.text-link),.download-details a,.credit a,.chapter-figure figcaption a,.chapter-head p a,.closing-support a,.pages-note a,.hero .lead a{padding-block:13px}
+  .article p a:not(.button):not(.text-link),.faq-list p a,.download-details a,.credit a,.chapter-figure figcaption a,.chapter-head p a,.closing-support a,.pages-note a,.hero .lead a{padding-block:13px}
   table{font-size:15px}
   tbody th{white-space:normal}
   .editions-section .table-wrap,.switching .table-wrap{border-bottom:0}

@@ -406,6 +406,9 @@ struct NativeNumberRow: View {
     private func save() {
         defer { onEditingEnded?() }
         guard draft.isFinite else { draft = value; return }
+        // An untouched field saves nothing. Clamping first would rewrite a value saved outside
+        // this row's range, such as a rotation past 180, as soon as the field lost focus.
+        guard abs(draft - value) > 0.00001 else { return }
         if let range { draft = min(range.upperBound, max(range.lowerBound, draft)) }
         guard abs(draft - value) > 0.00001 else { return }
         #if os(iOS)

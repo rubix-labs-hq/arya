@@ -19,6 +19,15 @@ export function mediaDropPosition(p, kind, hovered, at, magnetic) {
   return { track, at: clips[index]?.start ?? (clips.length ? clips.at(-1).start + clips.at(-1).dur : 0) }
 }
 
+// The audio track for the sound of a clip dropped on the storyline at `at`: the first unlocked one
+// with room once the storyline has opened. Shots from `at` on move right with their linked sound,
+// so only other sound is in the way: music, a detached clip, an L cut that runs past the cut.
+export function mediaDropAudioTrack(p, primary, at, length) {
+  const open = p.tracks.filter(t => t.kind === 'audio' && !t.locked)
+  const rippling = new Set(primary.clips.filter(c => c.link && c.start >= at - 1e-6).map(c => c.link))
+  return open.find(t => !t.clips.some(c => !rippling.has(c.link) && c.start < at + length - 1e-6 && c.start + c.dur > at + 1e-6)) ?? open[0]
+}
+
 // Input ops describe the ordinary edit. A move/duplicate supplies the insertion time in the
 // original timeline so moving a shot right cannot change which neighbours the pointer chose.
 export function magneticOps(p, ops, { at, linked = true, applyOps, project = p }) {

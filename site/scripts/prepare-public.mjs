@@ -88,6 +88,8 @@ export async function preparePublicOutput({ repoRoot = defaultRoot, outputRoot =
     { src: '/((?!editor(?:/|$)).*)', headers: { 'Content-Security-Policy': marketing }, continue: true },
     { src: '/editor(?:/.*)?', headers: { 'Content-Security-Policy': editor, 'X-Robots-Tag': 'noindex, nofollow' }, continue: true },
     { src: '/assets/(.*)', headers: { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400' }, continue: true },
+    // Without the slash the editor page loads but its relative styles and scripts resolve against the site root.
+    { src: '^/editor$', status: 308, headers: { Location: '/editor/' } },
     { handle: 'filesystem' }, { src: '/.*', dest: '/404.html', status: 404 },
   ]
   await mkdir(output)

@@ -53,7 +53,7 @@ Beta access: until a form service is chosen, `requestAccessURL` stays `null` and
 
 Search indexing follows `indexing` in `config.json`. It is `true` now, so `robots.txt` excludes `/editor/` and `/api/` and the build writes `sitemap.xml`. With `indexing` false or no `siteURL`, `robots.txt` blocks everything and no sitemap is written. Before changing `siteURL`, confirm the canonical metadata, the raster social preview and the dated privacy policy still match. The included SVG social artwork has outlined type and a 1200 by 630 PNG export. The identity board, app-icon concept and installer artwork live beside it in `assets/brand/`. Do not claim it is a validated preview for every social platform.
 
-`_headers` provides a static-host header template. Confirm that the selected host actually applies it. Keep scripts, fonts and configuration on the same origin. No HSTS policy is supplied before a real HTTPS domain exists.
+Response headers come from `scripts/prepare-public.mjs`, which writes them into the Vercel build config: one content security policy for the site pages, a separate one for `/editor/`, `nosniff`, a referrer policy and a permissions policy. `site/test/prepare-public.test.mjs` checks them. Keep scripts, fonts and configuration on the same origin. Vercel adds the HSTS header.
 
 ## Assets and licenses
 
