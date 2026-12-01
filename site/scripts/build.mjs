@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolve, join } from 'node:path';
-import { safeDestination, releaseDestination, mobileReleaseDestination } from '../assets/config.mjs';
+import { safeDestination, releaseDestination, mobileReleaseDestination, appStoreCampaignURL } from '../assets/config.mjs';
 import { sceneArtwork, orbitArtwork, pageVignette } from './visuals.mjs';
 import { productHome, atLeastMinor, primaryAction, proCopy, storeScope } from './product-home.mjs';
 import { structuredMetadata, writeDiscoveryFiles } from './discovery.mjs';
@@ -57,7 +57,7 @@ const mobileSection = `<section class="edition" aria-labelledby="mobile">
 <h2 id="mobile">App Store</h2>
 <p class="edition-meta">${mobilePlatforms}${mobileReady ? ` · Version ${esc(mobileVersion)}` : ''}</p>
 <p>${mobileReady ? (pro ? `${scope.store} ${proCopy.direct}` : 'Free to edit and export. Optional tips support development.') : (mobileVersion ? `Version ${esc(mobileVersion)}${mobileBuild} is waiting for App Review. It will be free to download once approved.` : 'Public downloads are coming later.')}</p>
-<div id="mobile-action">${mobileReady ? button(esc(mobileURL), 'Download on the App Store', 'secondary') : ''}</div>
+<div id="mobile-action">${mobileReady ? button(esc(appStoreCampaignURL(mobileURL, 'site-download')), 'Download on the App Store', 'secondary') : ''}</div>
 ${storeDetails || macStoreLine ? `<div class="edition-more">${storeDetails}
 ${macStoreLine}</div>` : ''}
 </section>`;

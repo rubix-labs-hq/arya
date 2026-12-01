@@ -27,6 +27,8 @@ A Mac download requires `ready`, `notarized`, version, SHA-256 and an HTTPS URL 
 
 Arya Pro copy for the App Store edition follows `mobileRelease.pro`. It appears only when that field is the JSON boolean `true` and the App Store release is live (`mobileRelease.ready` and a valid App Store URL). Any other value keeps the tip-era copy, byte for byte. Set it to `true` only after the App Store version that sells Arya Pro (1.2.0) is live, then run `npm run build`. The Pro sentences live in `proCopy` in `scripts/product-home.mjs`. They never state a price, because prices vary by storefront. Check the privacy policy date when you flip it, because the privacy page text changes.
 
+App Store links: once `mobileRelease` is live, the Home and Download pages carry the Smart App Banner tag `<meta name="apple-itunes-app" content="app-id=6826357116">`, and each "Download on the App Store" button adds its own campaign token (`ct=site-home-hero`, `site-home-platforms`, `site-home-closing`, `site-download`) through `appStoreCampaignURL` in `assets/config.mjs`, so App Store Connect can attribute installs to each button. No provider token (`pt`) is added yet. Apple's campaign links pair `ct` with the provider token, so App Analytics may not attribute these clicks until `pt` is added in that helper. Structured data and `config.json` keep the plain App Store URL.
+
 Each release channel is stated by itself. `release` is the direct Mac download, `mobileRelease` is the iPhone and iPad app, and the optional `macAppStoreRelease` object records what is live on the Mac App Store, which passes App Review on its own schedule:
 
 ```json
