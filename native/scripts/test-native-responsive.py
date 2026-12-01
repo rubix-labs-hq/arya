@@ -137,6 +137,6 @@ with tempfile.TemporaryDirectory(prefix='arya-native-responsive-') as directory:
     deliver = (repo/'native/App/Shared/NativeEditor/NativeDeliverPanel.swift').read_text()
     drawing = (repo/'native/App/Shared/NativeEditor/NativeDrawingOverlay.swift').read_text()
     main.write_text((repo/'native/scripts/ui-geometry-tests.swift').read_text())
-    helpers.write_text('import Foundation\n' + block(deliver, 'enum NativeExportDimensions {') + '\n' + block(drawing, 'enum NativeCanvasCoordinates {') + '\n' + block(view, 'enum NativeWorkspaceLayout {'))
+    helpers.write_text('import Foundation\n' + block(deliver, 'enum NativeExportDimensions {') + '\n' + block(drawing, 'enum NativeCanvasCoordinates {') + '\n' + block(view, 'enum NativeWorkspaceLayout {') + '\n' + block((repo/'native/App/Shared/NativeEditor/NativeEditorModel.swift').read_text(), 'enum NativeEditGuidance {'))
     subprocess.run(['swiftc', '-j1', '-module-cache-path', str(temp/'cache'), str(helpers), str(main), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

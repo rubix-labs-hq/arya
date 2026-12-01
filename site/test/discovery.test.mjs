@@ -8,6 +8,16 @@ import { structuredMetadata, writeDiscoveryFiles } from '../scripts/discovery.mj
 const root = new URL('../', import.meta.url);
 const config = JSON.parse(await readFile(new URL('config.json', root), 'utf8'));
 
+test('llms.txt sends contact questions to Help, not to the tips page', async () => {
+  for (const name of ['llms.txt', 'llms-full.txt']) {
+    const text = await readFile(new URL(name, root), 'utf8');
+    const support = text.split('\n').filter(line => line.includes('/support/'));
+    assert.ok(support.length > 0, name);
+    for (const line of support) assert.doesNotMatch(line, /contact/i, `${name}: ${line}`);
+    assert.match(text, /\/help\/.*issue reporting/, name);
+  }
+});
+
 test('generated share metadata and structured data identify the canonical page', async () => {
   for (const route of ['', 'download/', 'install/', 'support/', 'privacy/', 'project/']) {
     const html = await readFile(new URL(`${route}index.html`, root), 'utf8');

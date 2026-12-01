@@ -42,6 +42,21 @@ test('home states the limits next to the claims they qualify', async () => {
   ]) assert.ok(home.includes(required), required);
 });
 
+test('EDL export is credited to the Mac app as well as the local browser editor', async () => {
+  // NativeDeliverPanel offers "CMX 3600 EDL" and README.md lists it for the Mac app.
+  const home = await page('');
+  assert.match(home, /FCPXML and OTIO, CMX 3600 EDL export, ProRes 4444/);
+  assert.match(home, /CMX 3600 EDL from the Mac app or the local browser editor/);
+  for (const route of ['', 'project', 'help', 'install', 'download']) assert.doesNotMatch(await page(route), /EDL[^.]{0,40}from the local browser editor/, route);
+});
+
+test('the home FAQ links the pages it tells the reader to open', async () => {
+  const html = await readFile(join(root, 'index.html'), 'utf8');
+  const faq = html.slice(html.indexOf('id="faq"'), html.indexOf('</section>', html.indexOf('id="faq"')));
+  assert.match(faq, /Read the <a href="\/privacy\/">privacy policy<\/a> for details\./);
+  assert.match(faq, /is on the <a href="\/download\/">download page<\/a>/);
+});
+
 test('every image of the film carries or sits beside its credit', async () => {
   const figures = JSON.parse(await readFile(join(root, 'assets/product/figures.json'), 'utf8'));
   assert.match(figures.shorts.caption, /Tears of Steel, \(CC\) Blender Foundation, CC BY 3\.0\./);

@@ -118,6 +118,8 @@ struct FixtureError: Error { let message: String }
     var leases: [String: UIBackgroundTaskIdentifier] = [:]
     var message = ""
     var clears = 0
+    var userCancels: Set<String> = []
+    var systemStops: Set<String> = []
     func clear() { request = nil; clears += 1 }
     MONITOR_BODY
     LEASE_BODY
@@ -147,6 +149,9 @@ struct FixtureError: Error { let message: String }
                 try expect(backend.polls == 1, "Terminal/error/unknown response must stop polling")
                 try expect(backend.cancelIDs == [backend.id], "Noncompletion must cancel only its owned job")
                 try expect(owner.clears == 0 && owner.request?.id == "request", "Failure must preserve resumable request")
+                let said = state == "failed" || state == "cancelled" || state == "unknown"
+                try expect(owner.message == (said ? "The export did not finish. Resume or discard it in Deliver." : ""), "A job that ended by itself says how to continue; a lost lookup says nothing new")
+                try expect(owner.userCancels.isEmpty && owner.systemStops.isEmpty, "Stop records are released")
                 try expect(UIApplication.shared.ended.filter { $0 == lease }.count == 1, "Lease must end exactly once")
             } catch { backend.releaseForCleanup(); try? await finish(owner, backend); throw error }
             cases += 1
@@ -177,7 +182,36 @@ struct FixtureError: Error { let message: String }
                 try await finish(owner, backend)
                 try expect(!backend.cancelIDs.isEmpty && backend.cancelIDs.allSatisfy { $0 == backend.id }, "Expiration cancels only its owned queued job")
                 try expect(owner.clears == 0 && owner.request?.id == "request", "Explicit cancellation preserves the resumable request")
+                try expect(owner.message == "Background time expired. Resume the export from Deliver.", "Expiration names the action that works, and the monitor keeps that message")
+                try expect(owner.systemStops.isEmpty, "The expiration record is released")
                 try expect(UIApplication.shared.ended.filter { $0 == lease }.count == 1, "Expiration and monitor cleanup must end one lease")
+            } catch { backend.releaseForCleanup(); try? await finish(owner, backend); throw error }
+            cases += 1
+        }
+        do {
+            // The Render queue's Cancel: the request is discarded, so the next export can start.
+            let backend = ReelBackend(id: "user-cancel", replies: []); backend.holdQueued = true
+            let owner = MonitorOwner(); owner.request = .init(id: "request"); owner.start(backend, requestID: "request")
+            let lease = owner.leases[backend.id]!
+            do {
+                try await until("Queued monitor exited before the person cancelled") { backend.polls >= 2 || !owner.running }
+                owner.userCancels.insert(backend.id)
+                _ = try await backend.handle(method: "POST", path: "/api/jobs/cancel", body: JSON(any: ["id": backend.id]).text)
+                try await finish(owner, backend)
+                try expect(owner.clears == 1 && owner.request == nil, "A cancel from the Render queue discards the stored request")
+                try expect(owner.message == "Export cancelled.", "The person is told the export was cancelled")
+                try expect(owner.userCancels.isEmpty, "The cancel record is released")
+                try expect(UIApplication.shared.ended.filter { $0 == lease }.count == 1, "A cancelled export ends its lease once")
+            } catch { backend.releaseForCleanup(); try? await finish(owner, backend); throw error }
+            cases += 1
+        }
+        do {
+            // A cancel that belongs to an older request must not discard its replacement.
+            let backend = ReelBackend(id: "user-cancel-replaced", replies: ["failed"])
+            let owner = MonitorOwner(); owner.request = .init(id: "successor"); owner.userCancels.insert(backend.id); owner.start(backend, requestID: "old-request")
+            do {
+                try await finish(owner, backend)
+                try expect(owner.clears == 0 && owner.request?.id == "successor" && owner.message.isEmpty, "An old cancelled job leaves the replacement request alone")
             } catch { backend.releaseForCleanup(); try? await finish(owner, backend); throw error }
             cases += 1
         }

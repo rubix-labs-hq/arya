@@ -87,7 +87,9 @@ function KeyedNum({ common, value, onCommit, clip, prop }) {
   const name = common.label ?? prop
   const dot = html`<span class="kf"><button class=${`kf-dot ${here ? 'on' : animated ? 'some' : ''}`} disabled=${!inside}
     aria-label=${here ? `Remove ${name} keyframe at playhead` : `Add ${name} keyframe at playhead`}
-    title=${here ? 'Remove keyframe' : 'Keyframe at playhead'} onClick=${() => edit({ op: 'keyframe', id: clip.id, prop, at, value: shown, remove: Boolean(here) })}>${here ? '◆' : '◇'}</button></span>`
+    title=${here ? 'Remove keyframe' : 'Keyframe at playhead'} onClick=${() => edit(here
+      ? { op: 'keyframe', id: clip.id, prop, at: here[0], local: true, remove: true }
+      : { op: 'keyframe', id: clip.id, prop, at, value: shown })}>${here ? '◆' : '◇'}</button></span>`
 
   return html`<${Num} ...${common} value=${shown} onCommit=${commit} keyframe=${dot} />`
 }

@@ -2434,7 +2434,7 @@ private struct NativeTimelineToolbar: View {
                     .accessibilityAddTraits(snapping ? [.isSelected] : [])
                 Button { model.magneticTimeline.toggle() } label: { Label("Magnetic", systemImage: NativeTimelineWords.magneticSymbol) }
                     .buttonStyle(NativeToolbarButtonStyle(selected: model.magneticTimeline))
-                    .help("Magnetic timeline — automatically close gaps on primary storyline")
+                    .help("Magnetic timeline. Edits on the lowest video track close their gaps.")
                     .accessibilityLabel("Magnetic timeline").accessibilityValue(model.magneticTimeline ? "On" : "Off")
                     .accessibilityIdentifier("timeline.magnetic")
                 Button { model.skimmingEnabled.toggle() } label: { Label("Skim", systemImage: NativeTimelineWords.skimSymbol) }

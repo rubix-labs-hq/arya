@@ -154,11 +154,12 @@ From the repository root:
 
 ```bash
 npm ci --prefix editor
+npm ci --prefix services/tips
 npm run --prefix editor prepare:persistence
 npm run --prefix editor check:persistence
 ```
 
-The preparation step builds the project file writer for arm64 and x86_64, signs it ad hoc and records its hash. Saves fail closed if the helper is missing or changed. Other operating systems do not have a supported writer yet.
+The second install is for the website's optional tip receiver. The website tests package it. The preparation step builds the project file writer for arm64 and x86_64, signs it ad hoc and records its hash. Saves fail closed if the helper is missing or changed. Other operating systems do not have a supported writer yet.
 
 ### Run the browser editor
 
@@ -203,7 +204,8 @@ npm run --prefix editor renderer:regressions
 npm run --prefix editor processing:smoke
 npm run --prefix editor golden
 
-# Website
+# Website and its optional tip receiver
+npm test --prefix services/tips
 npm test --prefix site
 
 # Third-party notices
@@ -263,7 +265,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 ## Contributing, support and security
 
 - [Contributing guide](CONTRIBUTING.md)
-- [Support](SUPPORT.md): use [GitHub Issues](https://github.com/rubix-labs-hq/arya/issues) for bugs and questions.
+- [Support](SUPPORT.md): use [GitHub Issues](https://github.com/rubix-labs-hq/arya/issues) for bugs and feature requests, and [GitHub Discussions](https://github.com/rubix-labs-hq/arya/discussions) for questions.
 - [Security policy](SECURITY.md): report vulnerabilities privately through [GitHub](https://github.com/rubix-labs-hq/arya/security/advisories/new).
 - [Code of conduct](CODE_OF_CONDUCT.md)
 - [Data guide](https://editwitharya.app/privacy/)

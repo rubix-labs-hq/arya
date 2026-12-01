@@ -59,7 +59,8 @@ export function Num({ label, ariaLabel, value, step = 1, min, max, unit = '', di
           }
         }}
         onBlur=${() => {
-          if (text !== null && text !== shown) {
+          // An emptied field keeps its value. Number('') is 0, which would hide a clip scaled to 0.
+          if (text !== null && text !== shown && text.trim() !== '') {
             const v = Number(text)
             if (Number.isFinite(v)) (onCommit ?? onChange)?.(clamp(v))
           }
@@ -88,7 +89,10 @@ function KeyButton({ clip, prop, label }) {
       <button class="kf-nav" aria-label=${`Previous ${name} keyframe`} title="Previous keyframe" disabled=${!prev} onClick=${() => prev && player.seek(clip.start + prev[0])}>‹</button>
       <button class=${`kf-dot ${here ? 'on' : keys.length ? 'some' : ''}`} disabled=${!inside} title=${here ? 'Remove keyframe' : 'Add keyframe at playhead'}
         aria-label=${here ? `Remove ${name} keyframe at playhead` : `Add ${name} keyframe at playhead`}
-        onClick=${() => edit({ op: 'keyframe', id: clip.id, prop, at: t, value: valueAt(p, clip, prop, local), remove: Boolean(here) })}>${here ? '◆' : '◇'}</button>
+        onClick=${() => edit(here
+          // Remove the key by its own time. The playhead can sit a few milliseconds off it after a pause.
+          ? { op: 'keyframe', id: clip.id, prop, at: here[0], local: true, remove: true }
+          : { op: 'keyframe', id: clip.id, prop, at: t, value: valueAt(p, clip, prop, local) })}>${here ? '◆' : '◇'}</button>
       <button class="kf-nav" aria-label=${`Next ${name} keyframe`} title="Next keyframe" disabled=${!next} onClick=${() => next && player.seek(clip.start + next[0])}>›</button>
     </span>
   `

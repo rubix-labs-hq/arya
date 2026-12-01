@@ -402,3 +402,14 @@ test('with Linked selection on, an unselected partner nearer zero stops the nudg
   assert.ok(Math.abs(after('c2') - after('c2a') - 4.1) < 1e-6, 'the offset between video and audio is kept')
   assert.equal(after('c2a'), 0)
 })
+
+test('O on the first frame sets no range and shows no error; O later keeps the in point at or after 0', () => {
+  const first = keyboard({ at: 0 })
+  first.dispatch('o')
+  assert.deepEqual(first.calls, [])
+  assert.deepEqual(first.notices, [])
+  const later = keyboard({ at: 2 })
+  later.dispatch('o')
+  assert.deepEqual(later.calls, [{ op: 'range', in: 0, out: 2 }])
+  assert.deepEqual(later.viewProject().range, { in: 0, out: 2 })
+})

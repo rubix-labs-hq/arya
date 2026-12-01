@@ -54,7 +54,7 @@ export async function writeDiscoveryFiles(root, config) {
     ['Installation and setup', '/install/', 'Installation, optional assistant connections, updates and rollback.'],
     ['Project status', '/project/', 'Supported features, limits and source links.'],
     ['Help', '/help/', 'Import, playback, backups, export and issue reporting.'],
-    ['Support and tips', '/support/', pro ? `Contact options and optional one-time website tips. Arya Pro is bought ${scope.macPro ? 'in the App Store edition' : 'in the iPhone and iPad apps'}, not on this page.` : 'Contact options and optional one-time support.'],
+    ['Support and tips', '/support/', pro ? `Optional one-time website tips. Arya Pro is bought ${scope.macPro ? 'in the App Store edition' : 'in the iPhone and iPad apps'}, not on this page.` : 'Optional one-time support.'],
     ['Privacy', '/privacy/', 'Local storage, optional services and payment processing.'],
   ].map(([name, path, detail]) => `- [${name}](${url(path)}): ${detail}`).join('\n');
   await writeFile(join(root, 'llms.txt'), `${summary}## Official pages\n\n${links}\n\n${source ? `## Source\n\n- [Source code](${source}): MIT-licensed repository and issue tracker.\n\n` : ''}## Full reference\n\n- [Detailed product reference](${url('/llms-full.txt')})\n`);

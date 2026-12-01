@@ -91,6 +91,20 @@ for height in [400.0, 600, 900] {
     expect(height - 44 - range.upperBound >= 180, "Resizing the timeline must retain usable viewer controls and picture height.")
 }
 
+// Presses that have nothing to do still answer.
+expect(NativeEditGuidance.clips(1) == "1 clip" && NativeEditGuidance.clips(2) == "2 clips" && NativeEditGuidance.clips(0) == "0 clips", "A clip count must read as 1 clip or n clips.")
+expect(NativeEditGuidance.history(redo: false, before: 7, after: 7) == "Nothing to undo.", "Undo with no history must say so.")
+expect(NativeEditGuidance.history(redo: true, before: 7, after: 7) == "Nothing to redo.", "Redo with no history must say so.")
+expect(NativeEditGuidance.history(redo: false, before: 7, after: 8) == nil, "A real undo changes the version and adds no notice.")
+expect(NativeEditGuidance.history(redo: false, before: 7, after: nil) == nil, "A reply without a version adds no notice.")
+expect(NativeEditGuidance.noUnlockedTrack(audio: true).contains("audio track") && NativeEditGuidance.noUnlockedTrack(audio: false).contains("video track"), "A refused placement names the track kind it needs.")
+expect(NativeEditGuidance.exportBlocked(duration: 0, presetCount: 3) == "Add a clip to the timeline to export.", "An empty timeline explains the disabled Export button.")
+expect(NativeEditGuidance.exportBlocked(duration: .nan, presetCount: 3) != nil, "A timeline without a length cannot export.")
+expect(NativeEditGuidance.exportBlocked(duration: 5, presetCount: 0) == "Loading export settings.", "Missing presets explain the disabled Export button.")
+expect(NativeEditGuidance.exportBlocked(duration: 5, presetCount: 3) == nil, "A timeline with clips and presets can export.")
+expect(NativeEditGuidance.exportTitle(preset: "h264") == "Export video" && NativeEditGuidance.exportTitle(preset: "audio-wav") == "Export audio"
+       && NativeEditGuidance.exportTitle(preset: "gif") == "Export GIF" && NativeEditGuidance.exportTitle(preset: "png-seq") == "Export PNG sequence", "The Export button names what it makes.")
+
 if failures.isEmpty {
     print("Passed \(assertions) native UI geometry and export assertions.")
 } else {

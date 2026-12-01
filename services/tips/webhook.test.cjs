@@ -75,3 +75,41 @@ test('missing configuration, unsupported methods and oversized bodies fail safel
     assert.equal(logs.length, 0);
   });
 });
+
+// A request with no Content-Length (chunked), handed straight to the handler so the test
+// does not depend on how a socket closes after an early reply.
+async function direct(chunks, { fail = false } = {}) {
+  const logs = [], reply = {};
+  const req = { method: 'POST', headers: { 'stripe-signature': 'bad' },
+    async *[Symbol.asyncIterator]() { for (const chunk of chunks) yield chunk; if (fail) throw new Error('socket closed'); } };
+  const res = { setHeader() {}, writeHead(status) { reply.status = status; }, end(body) { reply.body = JSON.parse(body); } };
+  await createHandler({ secret, liveMode: true, log: line => logs.push(line) })(req, res);
+  return { ...reply, logs };
+}
+
+test('a body sent without a declared length is still capped while it streams', async () => {
+  const quarter = Buffer.alloc(128 * 1024, 'x');
+  const over = await direct([quarter, quarter, quarter, quarter, 'x']);
+  assert.equal(over.status, 413); assert.deepEqual(over.body, { error: 'payload_too_large' });
+  // Exactly at the cap the body is read in full, then refused for its signature.
+  const atCap = await direct([quarter, quarter, quarter, quarter]);
+  assert.equal(atCap.status, 400); assert.deepEqual(atCap.body, { error: 'invalid_signature' });
+  assert.equal(over.logs.length + atCap.logs.length, 0);
+});
+
+test('a body that breaks off while it streams is refused without a log line', async () => {
+  const broken = await direct(['{"id":'], { fail: true });
+  assert.equal(broken.status, 400); assert.deepEqual(broken.body, { error: 'invalid_body' });
+  assert.equal(broken.logs.length, 0);
+});
+
+test('signed events of another type or purpose are acknowledged and never logged as a tip', async () => {
+  await fixture(async (url, logs) => {
+    assert.equal((await send(url, event('payment_intent.succeeded'))).status, 200);
+    const otherPurpose = event(); otherPurpose.data.object.metadata.purpose = 'other';
+    assert.equal((await send(url, otherPurpose)).status, 200);
+    const noMetadata = event(); delete noMetadata.data.object.metadata;
+    assert.equal((await send(url, noMetadata)).status, 200);
+    assert.equal(logs.length, 0);
+  });
+});

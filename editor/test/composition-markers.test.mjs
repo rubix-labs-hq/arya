@@ -177,6 +177,14 @@ test('Motion ID predictions include composition marker reservations as core IDs 
   const p = fixture(); p.comps.k2.markers.push({ id: 'c97', t: 3, label: '' }, { id: 'k91', t: 3, label: '' })
   assert.equal(maxClipNumber(p), 97); assert.equal(nextCompId(p), 'k92')
 })
+test('Motion duplicate predicts the ids core makes when the highest clip number is on a linked sound clip', () => {
+  // The picture c98 was deleted and its sound c98a kept. Core counts c98a as 98, so the copies start at c99.
+  const p = fixture(); p.tracks.find(t => t.kind === 'audio').clips.push({ id: 'c98a', kind: 'audio', src: Object.keys(p.assets)[0], start: 40, dur: 1, in: 0 })
+  assert.equal(maxClipNumber(p), 98)
+  const plan = duplicateCompOps(p, 'k2'), q = run(p, plan.ops)
+  const ids = [...q.tracks, ...Object.values(q.comps).flatMap(k => k.tracks)].flatMap(t => t.clips.map(c => c.id))
+  assert.equal(new Set(ids).size, ids.length)
+})
 test('composition library accepts migrated empty markers and preserves/remaps marked dependencies', () => {
   let p = run(fixture(), [{ op: 'library_save', category: 'composition', name: 'Local markers', source: { composition: 'k2' } }])
   const saved = structuredClone(p.library.items[0]), before = structuredClone(p.markers)

@@ -81,6 +81,32 @@ struct NativeHapticPolicy {
 }
 // END HAPTIC POLICY
 
+/// Status lines for presses that had nothing to do or cannot run yet, so no press goes unanswered.
+enum NativeEditGuidance {
+    static let preparingAudio = "Preparing audio preview"
+    static func clips(_ count: Int) -> String { count == 1 ? "1 clip" : "\(count) clips" }
+    /// Undo and redo answer with the unchanged version when their history is empty.
+    static func history(redo: Bool, before: Int, after: Int?) -> String? {
+        after == before ? (redo ? "Nothing to redo." : "Nothing to undo.") : nil
+    }
+    static func noUnlockedTrack(audio: Bool) -> String {
+        audio ? "Add an unlocked audio track before placing sound." : "Add an unlocked video track before placing this."
+    }
+    /// Why Export is unavailable, or nil when it can run.
+    static func exportBlocked(duration: Double, presetCount: Int) -> String? {
+        if presetCount == 0 { return "Loading export settings." }
+        if !(duration > 0) { return "Add a clip to the timeline to export." }
+        return nil
+    }
+    /// The Export button names what it makes: sound, a GIF, stills or video.
+    static func exportTitle(preset: String) -> String {
+        if preset.hasPrefix("audio-") { return "Export audio" }
+        if preset == "gif" { return "Export GIF" }
+        if preset == "png-seq" { return "Export PNG sequence" }
+        return "Export video"
+    }
+}
+
 /// Turns the shared core's activity log lines into editor status text without internal IDs.
 /// Edit confirmations read as plain sentences. Failures, warnings and unknown lines keep their detail.
 enum NativeStatusText {
@@ -1258,6 +1284,7 @@ final class NativeEditorModel: ObservableObject {
         perform {
             let context = self.generation, sourceComposition = self.composition, before = self.project?.fields, previousVersion = self.version
             let reply = try await self.call(redo ? "/api/redo" : "/api/undo", [:])
+            if self.generation == context, let nothing = NativeEditGuidance.history(redo: redo, before: previousVersion, after: reply["version"] as? Int) { self.status = nothing; return }
             if self.generation == context, self.composition == sourceComposition { self.emitHaptic(NativeHapticPolicy.committedEdit(before: before, previousVersion: previousVersion, reply: reply)) }
         }
     }
@@ -1311,7 +1338,7 @@ final class NativeEditorModel: ObservableObject {
             let value = try NativeTimelineClipboard(fields: capture.fields, root: capture.root, backend: capture.backend,
                                                     context: capture.context, version: capture.version, composition: capture.composition, selected: ids, cut: cut)
             timelineClipboard = value
-            guard cut else { status = "Copied \(value.count) clips"; return }
+            guard cut else { status = "Copied \(NativeEditGuidance.clips(value.count))"; return }
             clipboardEditing = true
             let taskID = UUID(); clipboardTaskID = taskID
             perform {
@@ -1323,7 +1350,7 @@ final class NativeEditorModel: ObservableObject {
                       self.folder?.standardizedFileURL.path == capture.root, self.composition == capture.composition else { return }
                 guard reply["version"] as? Int == capture.version + 1, self.version == capture.version + 1,
                       self.selectedIDs == capture.selection.subtracting(Set(value.clipIDs)), !self.showingSource else { return }
-                self.emitHaptic(.commit); self.status = "Cut \(value.count) clips"
+                self.emitHaptic(.commit); self.status = "Cut \(NativeEditGuidance.clips(value.count))"
             }
         } catch { status = error.localizedDescription }
     }
@@ -1355,7 +1382,7 @@ final class NativeEditorModel: ObservableObject {
                 }
                 guard self.clipboardReplyOwnsUI(capture), self.version == capture.version + 1 else { return }
                 self.select(ids: Set(created), primary: created.first)
-                self.emitHaptic(.commit); self.status = "Pasted \(value.count) clips"
+                self.emitHaptic(.commit); self.status = "Pasted \(NativeEditGuidance.clips(value.count))"
             }
         } catch { status = error.localizedDescription }
     }
@@ -1405,7 +1432,7 @@ final class NativeEditorModel: ObservableObject {
     }
     func add(_ asset: NativeAsset) {
         let track = tracks.first { $0.kind == (asset.kind == "audio" ? "audio" : "video") && !$0.locked }
-        guard let track else { return }
+        guard let track else { status = NativeEditGuidance.noUnlockedTrack(audio: asset.kind == "audio"); return }
         edit(["op": "add_clip", "src": asset.id, "track": track.id, "start": time], feedback: true)
     }
     // BEGIN TIMELINE DROPS
@@ -1833,8 +1860,11 @@ final class NativeEditorModel: ObservableObject {
         audioPreparationSeconds = []; audioPreviewHistorySeconds = []
         #endif
         playTask = Task {
+            // Pause, an edit or a composition switch can end this task before sound starts. Clear the
+            // notice then, unless a newer Play already owns it.
+            defer { if status == NativeEditGuidance.preparingAudio, !(Task.isCancelled && playing) { status = "" } }
             do {
-                status = "Preparing audio preview"
+                status = NativeEditGuidance.preparingAudio
                 let from = time, firstEnd = min(duration, from + chunkLength)
                 let audio = try await prepareAudio(backend, from: from, to: firstEnd, comp: selectedComp)
                 guard !Task.isCancelled, generation == token, session.backend === backend, self.folder == root, composition == selectedComp,
