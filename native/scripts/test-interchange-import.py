@@ -379,6 +379,7 @@ console.log('Passed post-import production editBatch request through shared appl
 // The tip and review prompt ledgers are covered by SupportPromptTests and ReviewPromptTests; this check only type-checks their callers.
 @MainActor enum NativeSupportPromptLedger { static func successfulExport() -> Bool { false } }
 @MainActor enum NativeReviewPromptLedger {
+    static func successfulExport() { }
     static func canRequest(supportPromptActive: Bool) -> Bool { false }
     static func recordRequest() { }
 }

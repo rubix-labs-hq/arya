@@ -55,13 +55,24 @@ enum NativeReviewPromptLedger {
         #endif
     }
 
+    /// Identifies this process launch, so the session that made the first export never asks.
+    static let session = UUID().uuidString
+
+    /// Call once for each export the person started that finished with a file.
+    static func successfulExport(now: Date = Date(), defaults: UserDefaults = .standard) {
+        guard !NativeSupportPromptLedger.suppressed else { return }
+        var state = ReviewPromptPolicy.decode(defaults.data(forKey: key))
+        ReviewPromptPolicy.recordSuccessfulExport(&state, now: now, session: session)
+        if let data = ReviewPromptPolicy.encode(state) { defaults.set(data, forKey: key) }
+    }
+
     static func canRequest(supportPromptActive: Bool, now: Date = Date(),
                            defaults: UserDefaults = .standard, bundle: Bundle = .main) -> Bool {
         guard !NativeSupportPromptLedger.suppressed else { return false }
         let version = (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
         let state = ReviewPromptPolicy.decode(defaults.data(forKey: key))
         return ReviewPromptPolicy.canRequest(
-            state: state, now: now, version: version,
+            state: state, now: now, version: version, session: session,
             channelAvailable: channelAvailable, supportPromptActive: supportPromptActive
         )
     }

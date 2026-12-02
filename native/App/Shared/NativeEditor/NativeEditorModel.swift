@@ -1033,6 +1033,8 @@ final class NativeEditorModel: ObservableObject {
         let kind = hapticPolicy.exportUpdate(job)
         emitHaptic(kind)
         guard kind == .success else { return }
+        // Every successful export counts toward the rating prompt's minimum use, even when the tip card takes this one.
+        NativeReviewPromptLedger.successfulExport()
         // The tip card waits a moment so the export message is read first.
         let showSupport = NativeSupportPromptLedger.successfulExport()
         if showSupport {

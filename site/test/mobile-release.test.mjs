@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { mobileReleaseDestination } from '../assets/config.mjs';
+import { mobileReleaseDestination, appStoreCampaignURL } from '../assets/config.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const shipped = JSON.parse(await readFile(join(root, 'config.json'), 'utf8'));
@@ -146,8 +146,15 @@ test('validated live mobile release enables the conditional App Store CTA and up
   assert.ok(!pages.home.includes('iPhone and iPad builds are coming later.'));
   const download = pages.download;
   assert.match(download, /App Store<\/h2>\s*<p class="edition-meta">iPhone and iPad · Version 1\.0\.5<\/p>\s*<p>Free to edit and export/);
-  assert.ok(download.includes('<div id="mobile-action"><a class="button secondary" href="https://apps.apple.com/app/id6826357116">Download on the App Store</a></div>'));
+  assert.ok(download.includes('<div id="mobile-action"><a class="button secondary" href="https://apps.apple.com/app/id6826357116?ct=site-download">Download on the App Store</a></div>'));
   assert.ok(!download.includes('is waiting for App Review'));
+  // Each App Store button carries its own campaign token; no provider token is set yet.
+  for (const token of ['site-home-hero', 'site-home-platforms', 'site-home-closing']) {
+    assert.ok(pages.home.includes(`href="https://apps.apple.com/app/id6826357116?ct=${token}"`), token);
+  }
+  assert.doesNotMatch(pages.home + download, /[?&]pt=/);
+  // The Smart App Banner keeps the plain app ID.
+  assert.ok(download.includes('<meta name="apple-itunes-app" content="app-id=6826357116">'));
 
   // /project/ iPhone and iPad row reflects availability and does not claim builds are coming later
   assert.ok(pages.project.includes('Arya 1.0.5 is available on the App Store as a free download.'));
@@ -191,4 +198,12 @@ test('invalid mobile release readiness or malformed App Store URL fails build cl
     assert.notEqual(result.status, 0);
     assert.ok(result.stderr.includes('A ready mobile release requires'));
   }
+});
+
+test('App Store campaign links add one ct token and reject unsafe tokens', () => {
+  const base = 'https://apps.apple.com/us/app/arya-video-editor/id6826357116';
+  assert.equal(appStoreCampaignURL(base, 'site-home-hero'), `${base}?ct=site-home-hero`);
+  assert.equal(appStoreCampaignURL(`${base}?ct=old`, 'site-download'), `${base}?ct=site-download`);
+  assert.equal(appStoreCampaignURL(null, 'site-download'), null);
+  for (const bad of ['', 'Site', 'a&pt=1', 'x'.repeat(41)]) assert.throws(() => appStoreCampaignURL(base, bad));
 });
