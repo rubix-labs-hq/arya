@@ -442,10 +442,14 @@ struct NativeEditorView: View {
             .animation(reduceMotion ? nil : .spring(duration: 0.35), value: model.supportPromptVisible)
             #if os(iOS)
             .onChange(of: model.reviewRequestToken) { _, _ in
-                guard scenePhase == .active,
+                let trigger = model.reviewRequestTrigger
+                // The export path may land while the phone Deliver sheet is still open; the
+                // session path waits for the editor itself to be calm with no sheet up.
+                let calm = trigger == .export || (model.calmForReview && !libraryVisible && !settingsVisible)
+                guard scenePhase == .active, calm,
                       !model.supportPromptVisible,
                       !model.hasPendingSupportPrompt,
-                      NativeReviewPromptLedger.canRequest(supportPromptActive: false) else { return }
+                      NativeReviewPromptLedger.canRequest(trigger, supportPromptActive: false) else { return }
                 NativeReviewPromptLedger.recordRequest()
                 requestReview()
             }

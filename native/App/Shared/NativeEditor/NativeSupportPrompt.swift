@@ -55,24 +55,49 @@ enum NativeReviewPromptLedger {
         #endif
     }
 
-    /// Identifies this process launch, so the session that made the first export never asks.
-    static let session = UUID().uuidString
+    /// Facts about this launch that are never saved. The random ID identifies one process launch.
+    static var current = ReviewPromptSession(id: UUID().uuidString)
+    static var session: String { current.id }
+    /// Set after this launch is counted as meaningful, so later edits skip the saved state.
+    private(set) static var meaningfulThisSession = false
 
     /// Call once for each export the person started that finished with a file.
     static func successfulExport(now: Date = Date(), defaults: UserDefaults = .standard) {
         guard !NativeSupportPromptLedger.suppressed else { return }
+        ReviewPromptPolicy.exportFinished(&current, succeeded: true)
         var state = ReviewPromptPolicy.decode(defaults.data(forKey: key))
         ReviewPromptPolicy.recordSuccessfulExport(&state, now: now, session: session)
         if let data = ReviewPromptPolicy.encode(state) { defaults.set(data, forKey: key) }
     }
 
-    static func canRequest(supportPromptActive: Bool, now: Date = Date(),
+    /// Call when an export the person started failed or was cancelled.
+    static func failedExport() {
+        ReviewPromptPolicy.exportFinished(&current, succeeded: false)
+    }
+
+    /// Call after a committed timeline edit by the person while the timeline holds media.
+    /// Counts this launch once; later calls in the same launch do nothing.
+    static func meaningfulEdit(defaults: UserDefaults = .standard) {
+        guard !meaningfulThisSession, !NativeSupportPromptLedger.suppressed else { return }
+        meaningfulThisSession = true
+        var state = ReviewPromptPolicy.decode(defaults.data(forKey: key))
+        guard ReviewPromptPolicy.recordMeaningfulSession(&state, session: session) else { return }
+        if let data = ReviewPromptPolicy.encode(state) { defaults.set(data, forKey: key) }
+    }
+
+    /// The Arya Pro paywall appeared. No review request while it is on screen.
+    static func paywallOpened() { ReviewPromptPolicy.paywallOpened(&current) }
+
+    /// The Arya Pro paywall closed. Without a purchase, no review request for the rest of this launch.
+    static func paywallClosed(purchased: Bool) { ReviewPromptPolicy.paywallClosed(&current, purchased: purchased) }
+
+    static func canRequest(_ trigger: ReviewPromptTrigger, supportPromptActive: Bool, now: Date = Date(),
                            defaults: UserDefaults = .standard, bundle: Bundle = .main) -> Bool {
         guard !NativeSupportPromptLedger.suppressed else { return false }
         let version = (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
         let state = ReviewPromptPolicy.decode(defaults.data(forKey: key))
         return ReviewPromptPolicy.canRequest(
-            state: state, now: now, version: version, session: session,
+            state: state, now: now, version: version, session: current, trigger: trigger,
             channelAvailable: channelAvailable, supportPromptActive: supportPromptActive
         )
     }

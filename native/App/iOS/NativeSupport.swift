@@ -369,6 +369,8 @@ struct NativeProView: View {
     @State private var recordedView = false
     @State private var checkingBeforePurchase = false
     @State private var viewActive = false
+    /// Pro access when this screen opened, so closing it can tell whether a purchase happened.
+    @State private var proWhenOpened = false
 
     static let termsURL = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     static let privacyURL = URL(string: "https://editwitharya.app/privacy/")!
@@ -430,10 +432,17 @@ struct NativeProView: View {
             preferAvailablePlan()
             Task { await store.reload() }
         }
-        .onAppear { viewActive = true }
+        .onAppear {
+            viewActive = true
+            proWhenOpened = store.access.isPro
+            // No App Store rating request while the paywall is on screen.
+            NativeReviewPromptLedger.paywallOpened()
+        }
         .onDisappear {
             viewActive = false
             store.clearStatus()
+            // Closing without buying means no rating request for the rest of this launch.
+            NativeReviewPromptLedger.paywallClosed(purchased: !proWhenOpened && store.access.isPro)
         }
     }
 

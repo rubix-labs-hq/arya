@@ -95,6 +95,8 @@ def main():
     EDIT_METHODS
 }
 '''
+    # Committed edits also feed the rating prompt's meaningful-session signal, covered by ReviewPromptTests.
+    edit_methods += '\n    func noteCommittedEdit(before: [String: Any]?, previousVersion: Int, reply: [String: Any]) { }\n'
     fixture = fixture.replace('    EDIT_METHODS', edit_methods)
     checks = r'''
 func require(_ yes: Bool, _ text: String) { if !yes { fatalError(text) } }
@@ -363,7 +365,9 @@ console.log('Passed post-import production editBatch request through shared appl
     @Published var supportPromptVisible = false
     private var supportPromptTask: Task<Void, Never>?
     @Published var reviewRequestToken = 0
+    private(set) var reviewRequestTrigger: ReviewPromptTrigger = .export
     private var reviewPromptTask: Task<Void, Never>?
+    private var sessionReviewTask: Task<Void, Never>?
 '''
         # The Deliver panel registers export jobs for completion feedback through the production model methods.
         model_helpers += '\n'.join(block(model_implementation, marker) for marker in ['func registerExportFeedback(', 'func confirmExportFeedback(']) + '\n'
@@ -380,9 +384,13 @@ console.log('Passed post-import production editBatch request through shared appl
 @MainActor enum NativeSupportPromptLedger { static func successfulExport() -> Bool { false } }
 @MainActor enum NativeReviewPromptLedger {
     static func successfulExport() { }
-    static func canRequest(supportPromptActive: Bool) -> Bool { false }
+    static func failedExport() { }
+    static func paywallOpened() { }
+    static func paywallClosed(purchased: Bool) { }
+    static func canRequest(_ trigger: ReviewPromptTrigger, supportPromptActive: Bool) -> Bool { false }
     static func recordRequest() { }
 }
+enum ReviewPromptTrigger { case export, meaningfulSession }
 struct NativeSupportPromptCard: View {
     @ObservedObject var model: NativeEditorModel
     var compact: Bool
