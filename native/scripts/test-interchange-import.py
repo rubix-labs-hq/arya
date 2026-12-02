@@ -385,6 +385,8 @@ console.log('Passed post-import production editBatch request through shared appl
 @MainActor enum NativeReviewPromptLedger {
     static func successfulExport() { }
     static func failedExport() { }
+    static func paywallOpened() { }
+    static func paywallClosed(purchased: Bool) { }
     static func canRequest(_ trigger: ReviewPromptTrigger, supportPromptActive: Bool) -> Bool { false }
     static func recordRequest() { }
 }
