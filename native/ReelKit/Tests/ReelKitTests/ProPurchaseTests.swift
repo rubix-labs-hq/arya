@@ -217,9 +217,12 @@ final class ProPurchaseTests: XCTestCase {
     }
 
     func testTermsStateTheFullRenewalPriceAndTrialOnlyWhenEligible() {
-        XCTAssertEqual(Self.catalog[2].terms, "3,49 € per month. Renews automatically unless you cancel at least 24 hours before the period ends.")
-        XCTAssertEqual(Self.catalog[1].terms, "Free for 1 week, then 21,99 € per year. Renews automatically unless you cancel at least 24 hours before the period ends.")
+        XCTAssertEqual(Self.catalog[2].terms, "3,49 € per month. Renews automatically unless you cancel at least 24 hours before the period ends. Manage or cancel anytime in your Apple Account's subscription settings.")
+        XCTAssertEqual(Self.catalog[1].terms, "Free for 1 week, then 21,99 € per year. Renews automatically unless you cancel at least 24 hours before the trial ends. Manage or cancel anytime in your Apple Account's subscription settings.")
         XCTAssertEqual(Self.catalog[0].terms, "54,99 €, one payment. Lifetime never renews.")
+        XCTAssertEqual(Self.catalog[1].trialSummary, "1 week free, then 21,99 € per year")
+        XCTAssertNil(Self.catalog[2].trialSummary)
+        XCTAssertNil(Self.catalog[0].trialSummary)
     }
 
     func testEmptyOrFailedLoadSaysEditingStaysFreeAndCanRetry() async {
@@ -504,5 +507,140 @@ final class ProPurchaseTests: XCTestCase {
         XCTAssertEqual(ProExportRule.fittedWidth(canvasWidth: 1080, canvasHeight: 1920, longEdge: 3840, shortEdge: 2160), 2160)
         XCTAssertEqual(ProExportRule.fittedWidth(canvasWidth: 1080, canvasHeight: 1080, longEdge: 1920, shortEdge: 1080), 1080)
         XCTAssertNil(ProExportRule.fittedWidth(canvasWidth: 0, canvasHeight: 1080, longEdge: 1920, shortEdge: 1080))
+    }
+
+    // MARK: Paywall order, trial copy and funnel events
+
+    private final class EventLog: ProFunnelRecorder {
+        var events: [ProFunnelEvent] = []
+        func record(_ event: ProFunnelEvent) { events.append(event) }
+    }
+
+    func testPaywallLeadsWithLifetimeThenYearlyThenMonthly() {
+        let shuffled = [Self.catalog[2], Self.catalog[0], Self.catalog[1]]
+        XCTAssertEqual(ProPaywall.ordered(shuffled).map(\.plan), [.lifetime, .yearly, .monthly])
+        XCTAssertEqual(ProPaywall.ordered([Self.catalog[2], Self.catalog[1]]).map(\.plan), [.yearly, .monthly])
+        // Product IDs and the order Arya asks the App Store for stay as they were.
+        XCTAssertEqual(ProPlan.allCases, [.monthly, .yearly, .lifetime])
+    }
+
+    func testPaywallSelectsLifetimeFirstAndKeepsAChoiceThatIsStillOffered() {
+        XCTAssertEqual(ProPaywall.selection(current: nil, offered: [.monthly, .yearly, .lifetime]), .lifetime)
+        XCTAssertEqual(ProPaywall.selection(current: .monthly, offered: [.monthly, .yearly, .lifetime]), .monthly)
+        // A monthly subscriber is offered Yearly and Lifetime only.
+        XCTAssertEqual(ProPaywall.selection(current: .monthly, offered: [.yearly, .lifetime]), .lifetime)
+        XCTAssertEqual(ProPaywall.selection(current: .lifetime, offered: [.yearly, .monthly]), .yearly)
+        XCTAssertNil(ProPaywall.selection(current: .lifetime, offered: []))
+    }
+
+    func testTrialCopyComesFromTheLiveOfferAndEligibility() {
+        let week = ProIntroOffer(isFreeTrial: true, value: 1, unit: .week)
+        let sevenDays = ProIntroOffer(isFreeTrial: true, value: 7, unit: .day)
+        XCTAssertEqual(ProTrial.length(offer: week, eligible: true), "7 days")
+        XCTAssertEqual(ProTrial.length(offer: sevenDays, eligible: true), "7 days", "One week and seven days read the same")
+        XCTAssertEqual(ProTrial.length(offer: ProIntroOffer(isFreeTrial: true, value: 1, unit: .month), eligible: true), "1 month")
+        XCTAssertEqual(ProTrial.length(offer: ProIntroOffer(isFreeTrial: true, value: 1, unit: .day), eligible: true), "1 day")
+        XCTAssertNil(ProTrial.length(offer: week, eligible: false), "Someone who used the trial sees no trial")
+        XCTAssertNil(ProTrial.length(offer: nil, eligible: true), "No intro offer, no trial")
+        XCTAssertNil(ProTrial.length(offer: ProIntroOffer(isFreeTrial: false, value: 1, unit: .week), eligible: true),
+                     "A paid introductory price is not a free trial")
+
+        let eligible = ProProduct(plan: .yearly, displayName: "Yearly", displayPrice: "$19.99", period: "year",
+                                  freeTrial: ProTrial.length(offer: week, eligible: true))
+        XCTAssertEqual(eligible.trialSummary, "7 days free, then $19.99 per year")
+        XCTAssertTrue(eligible.terms.hasPrefix("Free for 7 days, then $19.99 per year. Renews automatically unless you cancel at least 24 hours before the trial ends."))
+        let used = ProProduct(plan: .yearly, displayName: "Yearly", displayPrice: "$19.99", period: "year",
+                              freeTrial: ProTrial.length(offer: week, eligible: false))
+        XCTAssertNil(used.trialSummary)
+        XCTAssertFalse(used.terms.localizedCaseInsensitiveContains("free"))
+        XCTAssertTrue(used.terms.hasPrefix("$19.99 per year. Renews automatically"))
+    }
+
+    func testFunnelEventNamesAndLogLinesCarryOnlyNamePlanAndReason() {
+        XCTAssertEqual(ProFunnelEvent.paywallView.logLine, "pro_funnel event=paywall_view")
+        XCTAssertEqual(ProFunnelEvent.planTap(.lifetime).logLine, "pro_funnel event=plan_tap plan=lifetime")
+        XCTAssertEqual(ProFunnelEvent.purchaseSuccess(.yearly).logLine, "pro_funnel event=purchase_success plan=yearly")
+        XCTAssertEqual(ProFunnelEvent.purchaseFail(.monthly, .network).logLine, "pro_funnel event=purchase_fail plan=monthly reason=network")
+        XCTAssertEqual(ProFunnelEvent.purchaseCancel(.yearly).logLine, "pro_funnel event=purchase_cancel plan=yearly")
+        XCTAssertEqual(ProFunnelEvent.restoreSuccess.logLine, "pro_funnel event=restore_success")
+    }
+
+    func testPurchaseSuccessIsRecordedOnlyForAVerifiedUnlock() async {
+        let (controller, store) = await loaded(), log = FinishLog(), events = EventLog()
+        controller.funnel = events
+        await controller.purchase(.lifetime) { _ in
+            store.access = .lifetime
+            return .verified(self.transaction(20, .lifetime, log: log))
+        }
+        XCTAssertEqual(events.events, [.purchaseSuccess(.lifetime)])
+
+        let (refused, _) = await loaded(), refusedEvents = EventLog()
+        refused.funnel = refusedEvents
+        await refused.purchase(.monthly) { _ in .verified(self.transaction(21, .monthly, revoked: true, log: log)) }
+        XCTAssertEqual(refusedEvents.events, [.purchaseFail(.monthly, .notUnlocked)])
+    }
+
+    func testCancelFailAndPendingAreRecordedSeparately() async {
+        let (controller, _) = await loaded(), log = FinishLog(), events = EventLog()
+        controller.funnel = events
+        await controller.purchase(.yearly) { _ in .userCancelled }
+        await controller.purchase(.yearly) { _ in throw ProStoreError.cancelled }
+        await controller.purchase(.yearly) { _ in .unverified(self.transaction(22, .yearly, log: log)) }
+        await controller.purchase(.monthly) { _ in throw ProStoreError.network }
+        await controller.purchase(.monthly) { _ in throw ProStoreError.failed }
+        await controller.purchase(.monthly) { _ in throw Unexpected() }
+        await controller.purchase(.monthly) { _ in throw CancellationError() }
+        await controller.purchase(.yearly) { _ in .pending }
+        XCTAssertEqual(events.events, [
+            .purchaseCancel(.yearly), .purchaseCancel(.yearly),
+            .purchaseFail(.yearly, .unverified),
+            .purchaseFail(.monthly, .network), .purchaseFail(.monthly, .storeError), .purchaseFail(.monthly, .storeError),
+        ], "A stopped task and a pending purchase record nothing")
+    }
+
+    func testRefusedPurchasesRecordAFailWithACoarseReason() async {
+        let store = FakeStore()
+        store.canMakePayments = false
+        let (restricted, _) = await loaded(store), events = EventLog()
+        restricted.funnel = events
+        await restricted.purchase(.yearly) { _ in .pending }
+        let (missing, _) = await loaded(FakeStore([.success([Self.catalog[2]])]))
+        missing.funnel = events
+        await missing.purchase(.lifetime) { _ in .pending }
+        XCTAssertEqual(events.events, [.purchaseFail(.yearly, .notAllowed), .purchaseFail(.lifetime, .productUnavailable)])
+    }
+
+    func testApprovedAskToBuyRecordsOneSuccessAndOtherUpdatesRecordNothing() async {
+        let (controller, store) = await loaded(), log = FinishLog(), events = EventLog()
+        controller.funnel = events
+        store.access = .subscribed(.monthly)
+        await controller.handle(.verified(transaction(30, .monthly, log: log)))
+        XCTAssertEqual(events.events, [], "A renewal or another device's purchase is not a paywall purchase")
+        store.access = .free
+        await controller.purchase(.yearly) { _ in .pending }
+        store.access = .subscribed(.yearly)
+        await controller.handle(.verified(transaction(31, .yearly, log: log)))
+        await controller.handle(.verified(transaction(31, .yearly, log: log)))
+        XCTAssertEqual(events.events, [.purchaseSuccess(.yearly)])
+    }
+
+    func testRestoreSuccessOnlyWhenAPurchaseComesBack() async {
+        let (controller, store) = await loaded(), events = EventLog()
+        controller.funnel = events
+        store.restoreResult = .success(.free)
+        await controller.restore()
+        XCTAssertEqual(controller.status, .nothingToRestore)
+        store.restoreResult = .success(.earlySupporter)
+        await controller.restore()
+        XCTAssertEqual(controller.status, .unlocked)
+        XCTAssertEqual(events.events, [], "Early-supporter access is not a restored purchase")
+        store.restoreResult = .failure(ProStoreError.network)
+        await controller.restore()
+        XCTAssertEqual(events.events, [])
+        store.restoreResult = .success(.lifetime)
+        await controller.restore()
+        XCTAssertEqual(events.events, [.restoreSuccess])
+        await controller.restore()
+        XCTAssertEqual(events.events, [.restoreSuccess], "Restoring what is already active restores nothing")
     }
 }

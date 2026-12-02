@@ -21,10 +21,13 @@ final class StoreKitProClient: ProStoreClient {
             guard let plan = ProPlan(productID: product.id),
                   product.type == (plan == .lifetime ? .nonConsumable : .autoRenewable) else { continue }
             loaded[product.id] = product
+            // The trial text comes from the live offer and this Apple Account's eligibility, so
+            // someone who already used the trial sees the normal price with no trial claim.
             var trial: String?
-            if let subscription = product.subscription, let offer = subscription.introductoryOffer,
-               offer.paymentMode == .freeTrial, await subscription.isEligibleForIntroOffer {
-                trial = Self.describe(offer.period, singular: true)
+            if let subscription = product.subscription, let offer = subscription.introductoryOffer {
+                let intro = ProIntroOffer(isFreeTrial: offer.paymentMode == .freeTrial,
+                                          value: offer.period.value, unit: Self.unit(offer.period.unit))
+                trial = ProTrial.length(offer: intro, eligible: await subscription.isEligibleForIntroOffer)
             }
             result.append(ProProduct(plan: plan, displayName: product.displayName, displayPrice: product.displayPrice,
                                      period: product.subscription.map { Self.describe($0.subscriptionPeriod, singular: false) },
@@ -45,7 +48,17 @@ final class StoreKitProClient: ProStoreClient {
         }
     }
 
-    /// "month" and "year" for a renewal period; "1 week" or "7 days" for a trial.
+    nonisolated static func unit(_ unit: Product.SubscriptionPeriod.Unit) -> ProIntroOffer.Unit {
+        switch unit {
+        case .day: return .day
+        case .week: return .week
+        case .month: return .month
+        case .year: return .year
+        @unknown default: return .day
+        }
+    }
+
+    /// "month" and "year" for a renewal period; "3 months" for longer periods.
     nonisolated static func describe(_ period: Product.SubscriptionPeriod, singular: Bool) -> String {
         let unit: String
         switch period.unit {
@@ -225,6 +238,8 @@ final class NativeProStore: ObservableObject {
     @Published private(set) var pendingIntent: PendingProPurchaseIntent?
     private let client = StoreKitProClient()
     private let controller: ProPurchaseController
+    /// Funnel events stay on this device in the unified log. Arya has no analytics service.
+    private let funnel = ProFunnelLog()
     private var foreground: NSObjectProtocol?
     private var periodic: Task<Void, Never>?
     private var intentListener: Task<Void, Never>?
@@ -233,6 +248,7 @@ final class NativeProStore: ObservableObject {
 
     private init() {
         controller = ProPurchaseController(client: client)
+        controller.funnel = funnel
         controller.onChange = { [weak self] in
             guard let self else { return }
             self.catalog = self.controller.catalog
@@ -311,6 +327,7 @@ final class NativeProStore: ObservableObject {
     }
 
     func clearStatus() { controller.clearStatus() }
+    func record(_ event: ProFunnelEvent) { funnel.record(event) }
     func refreshAccess() async {
         await controller.refreshAccess()
         entitlementsLoaded = true
@@ -348,7 +365,8 @@ struct NativeProView: View {
     /// Optional continuation invoked when the user taps "Export now" right after unlocking Pro.
     var onUnlocked: (() -> Void)? = nil
     @Environment(\.purchase) private var purchase
-    @State private var selected: ProPlan = .yearly
+    @State private var selected: ProPlan = ProPaywall.order[0]
+    @State private var recordedView = false
     @State private var checkingBeforePurchase = false
     @State private var viewActive = false
 
@@ -401,9 +419,13 @@ struct NativeProView: View {
             if !store.entitlementsLoaded { await store.refreshAccess() }
             await store.reload()
             preferAvailablePlan()
+            recordViewIfOffered()
         }
         .task(id: pendingIntentTrigger) { await handlePendingIntent() }
-        .onChange(of: store.catalog) { _, _ in preferAvailablePlan() }
+        .onChange(of: store.catalog) { _, _ in
+            preferAvailablePlan()
+            recordViewIfOffered()
+        }
         .onChange(of: store.access) { _, _ in
             preferAvailablePlan()
             Task { await store.reload() }
@@ -533,7 +555,7 @@ struct NativeProView: View {
                     .accessibilityIdentifier("pro.retry")
             }
         case .ready(let allProducts):
-            let offered = allProducts.filter { shouldOffer($0.plan) }
+            let offered = ProPaywall.ordered(allProducts).filter { shouldOffer($0.plan) }
             if !offered.isEmpty {
                 let savings = ProPricing.savingsPercent(
                     monthly: allProducts.first(where: { $0.plan == .monthly }),
@@ -590,6 +612,11 @@ struct NativeProView: View {
                         .font(.footnote).foregroundStyle(NativeEditorStyle.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("pro.terms")
+                    if product.plan.renews {
+                        Link("Manage subscriptions", destination: Self.manageURL)
+                            .font(.footnote.weight(.semibold))
+                            .frame(minHeight: 44)
+                    }
                     if !store.canMakePayments {
                         Text(ProMessage.notAllowed).font(.footnote).foregroundStyle(NativeEditorStyle.muted)
                     }
@@ -601,7 +628,10 @@ struct NativeProView: View {
     private func planRow(_ product: ProProduct, savingsPercent: Int?) -> some View {
         let chosen = product.plan == selected
         let monthlyEq = product.plan == .yearly ? ProPricing.monthlyEquivalent(for: product) : nil
-        return Button { selected = product.plan } label: {
+        return Button {
+            selected = product.plan
+            store.record(.planTap(product.plan))
+        } label: {
             HStack(spacing: 12) {
                 Image(systemName: chosen ? "largecircle.fill.circle" : "circle")
                     .foregroundStyle(chosen ? NativeEditorStyle.accent : NativeEditorStyle.muted)
@@ -609,14 +639,21 @@ struct NativeProView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text(Self.title(product.plan)).font(.headline).foregroundStyle(NativeEditorStyle.text)
-                        if product.plan == .yearly {
-                            badge(savingsPercent.map { "Save \($0)%" } ?? "Best value")
+                        if product.plan == .lifetime {
+                            badge("Own it")
+                        } else if product.plan == .yearly, let savingsPercent {
+                            badge("Save \(savingsPercent)%")
                         }
                     }
-                    if let trial = product.freeTrial {
-                        Text("\(trial) free").font(.subheadline).foregroundStyle(NativeEditorStyle.accent)
+                    // Shown on the row itself, whichever plan is selected, so the trial is never hidden.
+                    if let trialSummary = product.trialSummary {
+                        Text(trialSummary)
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(NativeEditorStyle.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("pro.trialSummary")
                     } else if product.plan == .lifetime {
-                        Text("Pay once · never renews").font(.subheadline).foregroundStyle(NativeEditorStyle.muted)
+                        Text("One-time payment · yours to keep · never renews").font(.subheadline).foregroundStyle(NativeEditorStyle.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if let monthlyEq {
                         Text("\(monthlyEq)/mo, billed yearly")
@@ -636,13 +673,13 @@ struct NativeProView: View {
         }
         .buttonStyle(.plain)
         .disabled(checkingBeforePurchase || store.isBusy)
-        .accessibilityLabel("\(Self.title(product.plan)), \(product.period.map { "\(product.displayPrice) per \($0)" } ?? "\(product.displayPrice), one payment")\(product.freeTrial.map { ", \($0) free" } ?? "")")
+        .accessibilityLabel("\(Self.title(product.plan)), \(product.trialSummary ?? product.period.map { "\(product.displayPrice) per \($0)" } ?? "\(product.displayPrice), one payment")")
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("pro.plan.\(product.plan.rawValue)")
     }
 
     static func ctaTitle(for product: ProProduct) -> String {
-        if let trial = product.freeTrial { return "Start \(trial) free" }
+        if let trial = product.freeTrial { return "Try free for \(trial)" }
         switch product.plan {
         case .yearly: return "Subscribe yearly"
         case .monthly: return "Subscribe monthly"
@@ -660,6 +697,11 @@ struct NativeProView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Button("Restore Purchases") { Task { await store.restore() } }
+                .buttonStyle(.bordered)
+                .frame(minHeight: 44)
+                .disabled(store.status == .restoring)
+                .accessibilityIdentifier("pro.restore")
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 18) { footerLinks }
                 VStack(alignment: .leading, spacing: 4) { footerLinks }
@@ -672,10 +714,6 @@ struct NativeProView: View {
     }
 
     @ViewBuilder private var footerLinks: some View {
-        Button("Restore Purchases") { Task { await store.restore() } }
-            .frame(minHeight: 44)
-            .disabled(store.status == .restoring)
-            .accessibilityIdentifier("pro.restore")
         Link("Terms of Use", destination: Self.termsURL)
             .frame(minHeight: 44)
         Link("Privacy Policy", destination: Self.privacyURL)
@@ -691,11 +729,17 @@ struct NativeProView: View {
     }
 
     private func preferAvailablePlan() {
-        guard case .ready(let products) = store.catalog else { return }
-        let offered = products.filter { shouldOffer($0.plan) }
-        guard !offered.contains(where: { $0.plan == selected }),
-              let first = offered.first(where: { $0.plan == .yearly }) ?? offered.first else { return }
-        selected = first.plan
+        guard case .ready(let products) = store.catalog,
+              let plan = ProPaywall.selection(current: selected, offered: products.map(\.plan).filter(shouldOffer)) else { return }
+        selected = plan
+    }
+
+    /// paywall_view, once per time this screen opens, and only when it offers a plan to buy.
+    private func recordViewIfOffered() {
+        guard !recordedView, viewActive, store.entitlementsLoaded, store.access != .lifetime,
+              case .ready(let products) = store.catalog, products.contains(where: { shouldOffer($0.plan) }) else { return }
+        recordedView = true
+        store.record(.paywallView)
     }
 
     private func handlePendingIntent() async {
