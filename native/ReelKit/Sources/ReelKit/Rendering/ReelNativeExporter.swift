@@ -172,10 +172,14 @@ extension ReelMetalRenderer {
                 }
                 writer.endSession(atSourceTime: CMTime(seconds: Double(frames) / fps, preferredTimescale: 600000))
                 _ = try folder.output(part.path)
+                // A task cancelled before this point runs onCancel first, and finishWriting on a
+                // cancelled writer raises an Objective-C exception that ends the app.
+                let finish = NativeWriterFinishGate { writer.cancelWriting() }
                 try await withTaskCancellationHandler {
+                    guard finish.begin() else { throw CancellationError() }
                     await writer.finishWriting()
                     try Task.checkCancellation()
-                } onCancel: { writer.cancelWriting() }
+                } onCancel: { finish.cancel() }
                 guard writer.status == .completed else { throw writer.error ?? ReelRenderingError("native export did not finish") }
             } catch { writer.cancelWriting(); throw error }
         }
@@ -195,6 +199,34 @@ extension ReelMetalRenderer {
 
     func safeOutput(_ path: String) throws -> URL {
         try folder.output(path)
+    }
+}
+
+/// Orders finishWriting against a cancellation that arrives at the same time. Whichever comes
+/// first wins: cancel before begin cancels the writer and begin returns false; cancel after
+/// begin leaves the writer to finish, and the caller's cancellation check throws afterwards.
+final class NativeWriterFinishGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var finishing = false
+    private let cancelWriter: () -> Void
+
+    init(cancelWriter: @escaping () -> Void) { self.cancelWriter = cancelWriter }
+
+    func begin() -> Bool {
+        lock.withLock {
+            guard !cancelled else { return false }
+            finishing = true
+            return true
+        }
+    }
+
+    func cancel() {
+        let cancelNow = lock.withLock {
+            cancelled = true
+            return !finishing
+        }
+        if cancelNow { cancelWriter() }
     }
 }
 
