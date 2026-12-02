@@ -1303,8 +1303,10 @@ final class NativeEditorModel: ObservableObject {
             }
             let context = self.generation, before = self.project?.fields, previousVersion = self.version
             let reply = try await self.call("/api/ops", request)
+            if feedback, self.generation == context, self.composition == sourceComposition {
+                self.emitHaptic(NativeHapticPolicy.committedEdit(before: before, previousVersion: previousVersion, reply: reply))
+            }
             if self.generation == context, self.composition == sourceComposition {
-                if feedback { self.emitHaptic(NativeHapticPolicy.committedEdit(before: before, previousVersion: previousVersion, reply: reply)) }
                 self.noteCommittedEdit(before: before, previousVersion: previousVersion, reply: reply)
             }
         }
