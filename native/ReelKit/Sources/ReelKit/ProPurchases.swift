@@ -53,10 +53,20 @@ public struct ProProduct: Equatable, Sendable {
     /// The full price line Apple requires next to the purchase button.
     public var terms: String {
         guard let period else { return "\(displayPrice), one payment. Lifetime never renews." }
-        let renewal = "\(displayPrice) per \(period). Renews automatically unless you cancel at least 24 hours before the period ends."
-        guard let freeTrial else { return renewal }
-        return "Free for \(freeTrial), then \(renewal)"
+        guard let freeTrial else {
+            return "\(displayPrice) per \(period). Renews automatically unless you cancel at least 24 hours before the period ends. \(Self.manage)"
+        }
+        return "Free for \(freeTrial), then \(displayPrice) per \(period). Renews automatically unless you cancel at least 24 hours before the trial ends. \(Self.manage)"
     }
+
+    /// Short trial line for the plan row, for example "7 days free, then <price> per year". Nil without a trial.
+    public var trialSummary: String? {
+        guard let freeTrial, let period else { return nil }
+        return "\(freeTrial) free, then \(displayPrice) per \(period)"
+    }
+
+    /// Where to cancel, worded so it holds on iPhone, iPad and Mac.
+    public static let manage = "Manage or cancel anytime in your Apple Account's subscription settings."
 }
 
 /// Derived display helpers calculated strictly from StoreKit product prices.
@@ -96,6 +106,14 @@ public enum ProAccess: Equatable, Sendable {
     case lifetime
 
     public var isPro: Bool { self != .free }
+
+    /// True for access that came from an App Store purchase: Lifetime or a subscription.
+    public var isPurchased: Bool {
+        switch self {
+        case .lifetime, .subscribed: return true
+        case .free, .earlySupporter: return false
+        }
+    }
 
     public var summary: String {
         switch self {
@@ -215,6 +233,8 @@ public final class ProPurchaseController {
     /// Called after every entitlement read, changed or not, so the export gate always matches
     /// the App Store answer, including when a cached unlock from an earlier launch has lapsed.
     public var onAccessChange: ((ProAccess) -> Void)?
+    /// Receives purchase and restore funnel events. Nil records nothing.
+    public var funnel: ProFunnelRecorder?
 
     private let client: ProStoreClient
     private var handled: Set<UInt64> = []
@@ -334,10 +354,16 @@ public final class ProPurchaseController {
     @discardableResult
     public func purchase(_ plan: ProPlan, requireCatalog: Bool = true, using perform: Purchase) async -> Bool {
         guard !isBusy else { return false }
-        guard client.canMakePayments else { status = .failed(ProMessage.notAllowed); return false }
+        guard client.canMakePayments else {
+            status = .failed(ProMessage.notAllowed)
+            funnel?.record(.purchaseFail(plan, .notAllowed))
+            return false
+        }
         if requireCatalog {
             guard case .ready(let products) = catalog, products.contains(where: { $0.plan == plan }) else {
-                status = .failed(ProMessage.productUnavailable); return false
+                status = .failed(ProMessage.productUnavailable)
+                funnel?.record(.purchaseFail(plan, .productUnavailable))
+                return false
             }
         }
         operationInFlight = true
@@ -347,22 +373,29 @@ public final class ProPurchaseController {
             switch try await perform(plan.productID) {
             case .verified(let transaction):
                 await accept(transaction, fromPurchase: true)
+                funnel?.record(status == .unlocked ? .purchaseSuccess(plan) : .purchaseFail(plan, .notUnlocked))
             case .unverified:
                 // Not unlocked and not finished. A transient verification failure is
                 // delivered again at the next launch, and a valid one is then finished.
                 status = .failed(ProMessage.unverified)
+                funnel?.record(.purchaseFail(plan, .unverified))
             case .pending:
+                // Ask to Buy or a payment check. Recorded as a success only if it is approved later.
                 pendingApprovalPlan = plan
                 status = .pending(plan)
             case .userCancelled:
                 status = .cancelled
+                funnel?.record(.purchaseCancel(plan))
             }
         } catch let error as ProStoreError {
             status = Self.status(for: error)
+            funnel?.record(error == .cancelled ? .purchaseCancel(plan) : .purchaseFail(plan, Self.failReason(for: error)))
         } catch is CancellationError {
+            // The task stopped, for example because the screen closed; the person did not choose to cancel.
             status = .cancelled
         } catch {
             status = .failed(ProMessage.failed)
+            funnel?.record(.purchaseFail(plan, .storeError))
         }
         return true
     }
@@ -373,10 +406,13 @@ public final class ProPurchaseController {
         operationInFlight = true
         defer { operationInFlight = false }
         status = .restoring
+        let before = access
         do {
             try await client.restore()
             await refreshAccess()
             status = access.isPro ? .unlocked : .nothingToRestore
+            // Early-supporter access is not a purchase, and access that was already active was not restored.
+            if access.isPurchased, access != before { funnel?.record(.restoreSuccess) }
         } catch let error as ProStoreError {
             // Closing the Apple Account sign-in is not a cancelled purchase, so it says nothing.
             switch error {
@@ -433,6 +469,16 @@ public final class ProPurchaseController {
                   ProPlan(productID: transaction.productID) == pendingPlan {
             pendingApprovalPlan = nil
             if !operationInFlight { status = .unlocked }
+            funnel?.record(.purchaseSuccess(pendingPlan))
+        }
+    }
+
+    private static func failReason(for error: ProStoreError) -> ProFailReason {
+        switch error {
+        case .notAllowed: return .notAllowed
+        case .network: return .network
+        case .productUnavailable: return .productUnavailable
+        case .cancelled, .failed: return .storeError
         }
     }
 
