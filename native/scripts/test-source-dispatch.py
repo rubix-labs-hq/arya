@@ -26,6 +26,8 @@ struct NativeProject { let fields: [String: Any] }
     var project: NativeProject?
     var haptics: [NativeHapticKind?] = []
     func emitHaptic(_ kind: NativeHapticKind?) { haptics.append(kind) }
+    // The rating prompt policy is covered by ReviewPromptTests.
+    func noteCommittedEdit(before: [String: Any]?, previousVersion: Int, reply: [String: Any]) { }
     var pending: [@MainActor () async throws -> Void] = []
     var requests: [[String: Any]] = []
     func perform(_ action: @escaping @MainActor () async throws -> Void) { pending.append(action) }
