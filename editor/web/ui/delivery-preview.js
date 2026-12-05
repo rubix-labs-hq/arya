@@ -5,12 +5,22 @@ import htm from 'htm'
 
 const html = htm.bind(h)
 export function DeliveryPreview({ state, close }) {
-  const dialog = useRef(null), media = useRef(null)
+  const dialog = useRef(null), media = useRef(null), trapRef = useRef(null)
   const [details, setDetails] = useState(null), [error, setError] = useState('')
   useEffect(() => {
     const previous = document.activeElement
     dialog.current?.querySelector('button')?.focus()
+    const onDocKey = event => {
+      const el = dialog.current
+      if (event.defaultPrevented || !el?.getClientRects?.().length) return
+      if (el.contains?.(event.target)) return
+      const modals = [...(document.querySelectorAll?.('[aria-modal="true"]') ?? [])].filter(n => n.getClientRects?.().length)
+      if (modals.length && modals.at(-1) !== el) return
+      trapRef.current?.(event)
+    }
+    document.addEventListener?.('keydown', onDocKey)
     return () => {
+      document.removeEventListener?.('keydown', onDocKey)
       if (previous?.isConnected) previous.focus()
     }
   }, [])
@@ -23,11 +33,16 @@ export function DeliveryPreview({ state, close }) {
     event.stopPropagation()
     if (event.key === 'Escape') { event.preventDefault(); close(); return }
     if (event.key !== 'Tab') return
-    const controls = [...dialog.current.querySelectorAll('button:not(:disabled),video[controls],audio[controls]')].filter(element => element.getClientRects().length)
+    const el = dialog.current
+    if (!el) return
+    const controls = [...el.querySelectorAll('button:not(:disabled),video[controls],audio[controls]')].filter(element => element.getClientRects().length)
     const first = controls[0], last = controls.at(-1)
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
+    const outside = el.contains ? (!el.contains(document.activeElement) || document.activeElement === el) : false
+    if (!first) { event.preventDefault(); el.focus?.(); return }
+    if (event.shiftKey && (document.activeElement === first || outside)) { event.preventDefault(); last?.focus() }
+    else if (!event.shiftKey && (document.activeElement === last || outside)) { event.preventDefault(); first?.focus() }
   }
+  trapRef.current = trap
   const receipt = state.receipt
   const loaded = event => { const element = event.currentTarget; setDetails({ duration: element.duration, width: element.videoWidth, height: element.videoHeight }) }
   const failed = () => setError('This browser could not play the saved file. Download it and inspect it in another player. The export remains saved.')

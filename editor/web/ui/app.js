@@ -126,8 +126,34 @@ const sideColumnShared = (chatOpen, width = globalThis.innerWidth) => chatOpen =
 // An action that reveals the inspector, such as Denoise or reframe, also selects its tab in the shared column.
 onInspectorReveal(() => { if (sideColumnShared(store.chatOpen)) set({ sideTab: 'inspector' }) })
 
+const SIDE_TABS = [['assistant', 'Assistant', 'editor-assistant'], ['inspector', 'Inspector', 'edit-panel-inspector']]
+function focusSideTab(id) {
+  if (typeof cancelAnimationFrame === 'function' && globalThis.__aryaSideTabFrame) cancelAnimationFrame(globalThis.__aryaSideTabFrame)
+  const run = () => {
+    globalThis.__aryaSideTabFrame = 0
+    const doc = globalThis.document
+    if (!doc || store.page !== 'edit' || !store.chatOpen) return
+    if ((store.sideTab === 'inspector' ? 'inspector' : 'assistant') !== id) return
+    if ([...(doc.querySelectorAll?.('[aria-modal="true"]') ?? [])].some(el => el.getClientRects?.().length)) return
+    ;[...(doc.querySelectorAll?.(`.side-tabs [role="tab"][data-side-tab="${id}"][aria-selected="true"]`) ?? [])].find(el => el.getClientRects?.().length)?.focus()
+  }
+  if (typeof requestAnimationFrame === 'function') globalThis.__aryaSideTabFrame = requestAnimationFrame(run)
+  else queueMicrotask(run)
+}
+function activateSideTab(id) {
+  set({ sideTab: id })
+  focusSideTab(id)
+}
+function sideTabKey(event, current) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault(); event.stopPropagation()
+  const index = SIDE_TABS.findIndex(([id]) => id === current)
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? SIDE_TABS.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + SIDE_TABS.length) % SIDE_TABS.length
+  activateSideTab(SIDE_TABS[next][0])
+}
+
 function SideTabs({ tab }) {
-  return html`<div class="side-tabs" role="tablist" aria-label="Side panel">${[['assistant', 'Assistant'], ['inspector', 'Inspector']].map(([id, label]) => html`<button type="button" role="tab" aria-selected=${tab === id} class=${tab === id ? 'on' : ''} onClick=${() => set({ sideTab: id })}>${label}</button>`)}</div>`
+  return html`<div class="side-tabs" role="tablist" aria-label="Side panel">${SIDE_TABS.map(([id, label, panel]) => html`<button type="button" role="tab" data-side-tab=${id} aria-selected=${tab === id} aria-controls=${panel} tabIndex=${tab === id ? 0 : -1} class=${tab === id ? 'on' : ''} onClick=${() => activateSideTab(id)} onKeyDown=${e => sideTabKey(e, id)}>${label}</button>`)}</div>`
 }
 
 function EditPage() {
@@ -251,12 +277,7 @@ function Welcome() {
 }
 
 function KeysSheet() {
-  const close = useRef(null), list = useRef(null)
-  useEffect(() => {
-    const opener = document.activeElement
-    close.current?.focus()
-    return () => { if (opener?.getClientRects().length) opener.focus() }
-  }, [])
+  const dialog = useRef(null), close = useRef(null), list = useRef(null)
   const keyboard = event => {
     if (event.key === 'Escape' || event.key === '?') {
       event.preventDefault()
@@ -267,13 +288,31 @@ function KeysSheet() {
     event.stopPropagation()
     if (event.key === 'Tab') {
       event.preventDefault()
-      if (document.activeElement === close.current) list.current?.focus()
+      const outside = !dialog.current?.contains(document.activeElement) || document.activeElement === dialog.current
+      if (outside) (event.shiftKey ? list.current : close.current)?.focus()
+      else if (document.activeElement === close.current) list.current?.focus()
       else close.current?.focus()
     }
   }
+  useEffect(() => {
+    const opener = document.activeElement
+    close.current?.focus()
+    const onDocKey = event => {
+      const el = dialog.current
+      if (event.defaultPrevented || !el?.getClientRects?.().length || el.contains(event.target)) return
+      const modals = [...document.querySelectorAll('[aria-modal="true"]')].filter(n => n.getClientRects().length)
+      if (modals.length && modals.at(-1) !== el) return
+      keyboard(event)
+    }
+    document.addEventListener('keydown', onDocKey)
+    return () => {
+      document.removeEventListener('keydown', onDocKey)
+      if (opener?.getClientRects().length) opener.focus()
+    }
+  }, [])
   return html`
     <div class="modal-back" onClick=${() => set({ showKeys: false })}>
-      <section class="modal keys" role="dialog" aria-modal="true" aria-labelledby="keyboard-title" onClick=${e => e.stopPropagation()} onKeyDown=${keyboard}>
+      <section class="modal keys" role="dialog" aria-modal="true" aria-labelledby="keyboard-title" tabIndex="-1" ref=${dialog} onClick=${e => e.stopPropagation()} onKeyDown=${keyboard}>
         <header><h3 id="keyboard-title">Keyboard shortcuts</h3><button ref=${close} class="ghost" aria-label="Close keyboard shortcuts" onClick=${() => set({ showKeys: false })}><${Icon} name="close" /></button></header>
         <ul class="keys-grid" tabIndex="0" aria-label="Shortcut list" ref=${list}>${SHORTCUTS.map(([key, description]) => html`<li><kbd>${key}</kbd><span>${description}</span></li>`)}</ul>
       </section>

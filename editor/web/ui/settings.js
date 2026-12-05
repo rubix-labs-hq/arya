@@ -38,7 +38,7 @@ export function Settings() {
   const editRouting = changes => { markEdited(); setRouting(value => ({ ...value, ...changes })) }
   const [busy, setBusy] = useState(''), [notice, setNotice] = useState(''), [conflict, setConflict] = useState(null)
   const savedSnapshot = status => JSON.stringify({ root: store.root ?? '', host: store.caps?.host ?? '', routingSupported: status?.routingSupported === true, preferences: routingPreferences(status) })
-  const dialog = useRef(null), mounted = useRef(true), edited = useRef(false), revision = useRef(0), saving = useRef(false), actions = useRef(0), baseline = useRef(s.assistantStatus ? savedSnapshot(s.assistantStatus) : null)
+  const dialog = useRef(null), trapRef = useRef(null), mounted = useRef(true), edited = useRef(false), revision = useRef(0), saving = useRef(false), actions = useRef(0), baseline = useRef(s.assistantStatus ? savedSnapshot(s.assistantStatus) : null)
   const renderedRevision = revision.current
   const close = () => set({ settingsOpen: false, settingsOtherWays: false })
   // Closing with ✕, Escape or the backdrop never drops an unsaved draft silently. The footer
@@ -57,7 +57,20 @@ export function Settings() {
     const previous = document.activeElement
     dialog.current.querySelector('button')?.focus()
     refreshAssistantStatus().catch(() => {})
-    return () => { mounted.current = false; previous?.focus?.() }
+    const onDocKey = event => {
+      const el = dialog.current
+      if (event.defaultPrevented || !el?.getClientRects?.().length) return
+      if (el.contains?.(event.target)) return
+      const modals = [...(document.querySelectorAll?.('[aria-modal="true"]') ?? [])].filter(n => n.getClientRects?.().length)
+      if (modals.length && modals.at(-1) !== el) return
+      trapRef.current?.(event)
+    }
+    document.addEventListener?.('keydown', onDocKey)
+    return () => {
+      mounted.current = false
+      document.removeEventListener?.('keydown', onDocKey)
+      if (previous?.isConnected !== false) previous?.focus?.()
+    }
   }, [])
   const run = async (name, action) => {
     actions.current++
@@ -203,16 +216,21 @@ export function Settings() {
             ${(s.assistantStatus?.providers ?? []).filter(account => account.id !== provider && ['claude-code', 'codex', 'antigravity'].includes(account.id) && account.installed === true && account.authenticated === false).map(account => html`<div class="settings-actions"><p class="settings-note">${providerName(account.id)} is installed but signed out. Its account is separate from your other providers.${native ? " Open the Arya app's Settings → Assistant to review sign-in on the companion host." : account.canLogin !== true ? ' Sign in with its official CLI on the host, then refresh status here.' : ' Complete its official sign-in, then refresh status here. Signing in does not switch the editing provider or enable models.'}</p>${!native && account.canLogin === true ? html`<button class="ghost" disabled=${Boolean(busy) || active} onClick=${() => { if (!actions.current && !assistantActivity(store.claude).active) return loginProvider(account.id) }}>Sign in to ${providerName(account.id)}</button>` : null}</div>`)}
             </details>`
   const trap = event => {
+    const el = dialog.current
+    if (!el) return
     event.stopPropagation()
-    if (event.key === 'Escape') { event.preventDefault(); requestClose() }
+    if (event.key === 'Escape') { event.preventDefault(); requestClose(); return }
     if (event.key !== 'Tab') return
-    const elements = [...dialog.current.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]')].filter(el => el.getClientRects().length)
+    const elements = [...el.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]')].filter(item => item.getClientRects().length)
     const first = elements[0], last = elements.at(-1)
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
+    const outside = el.contains ? (!el.contains(document.activeElement) || document.activeElement === el) : false
+    if (!first) { event.preventDefault(); el.focus?.(); return }
+    if (event.shiftKey && (document.activeElement === first || outside)) { event.preventDefault(); last?.focus() }
+    else if (!event.shiftKey && (document.activeElement === last || outside)) { event.preventDefault(); first?.focus() }
   }
+  trapRef.current = trap
   return html`<div class="modal-back settings-back" onClick=${event => { if (event.target === event.currentTarget) requestClose() }}>
-    <section class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref=${dialog} onKeyDown=${trap}>
+    <section class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabIndex="-1" ref=${dialog} onKeyDown=${trap}>
       <header class="settings-head"><div><h2 id="settings-title">Settings</h2><p>Accounts and workspace preferences</p></div><button class="ghost settings-close" aria-label="Close settings" onClick=${requestClose}>✕</button></header>
       <div class="settings-layout">
         <nav class="settings-nav" aria-label="Settings sections">${[{ id: 'assistant', label: 'AI and accounts' }, { id: 'workspace', label: 'Workspace' }, ...registry.settings, ...(s.supportURL ? [{ id: 'support', label: 'Support Arya' }] : [])].map(item => html`<button aria-current=${section === item.id ? 'page' : undefined} class=${section === item.id ? 'on' : ''} onClick=${() => setSection(item.id)}>${item.label}</button>`)}</nav>
