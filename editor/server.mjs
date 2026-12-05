@@ -564,21 +564,33 @@ async function filmstripCache(asset, rel, high) {
   return { abs, key, dir, meta: guardedOutput(ROOT, path.join(dir, 'strip.json')), jpeg: guardedOutput(ROOT, path.join(dir, 'strip.jpg')) }
 }
 
+// A cached filmstrip record, or null when there is none to use. A crash, a full disk or a sync
+// tool can leave strip.json empty, cut short or without its picture. Each of those is a cache
+// miss, so the strip is made again instead of failing for this clip until the cache is cleared.
+function readCachedFilmstrip(meta, jpeg) {
+  try {
+    if (!fs.existsSync(meta) || !fs.existsSync(jpeg)) return null
+    const data = JSON.parse(fs.readFileSync(meta, 'utf8'))
+    return data && typeof data === 'object' && !Array.isArray(data) && typeof data.url === 'string' ? data : null
+  } catch { return null }
+}
+
 // A filmstrip that is already in the cache is answered without a processing slot. Null means it
 // has to be made (or the request is wrong, which the queued path reports).
 async function cachedFilmstrip(rel, high = false) {
   const asset = project?.assets[rel]
   if (!asset) return null
   try {
-    const { meta } = await filmstripCache(asset, rel, high)
-    return fs.existsSync(meta) ? JSON.parse(fs.readFileSync(meta, 'utf8')) : null
+    const { meta, jpeg } = await filmstripCache(asset, rel, high)
+    return readCachedFilmstrip(meta, jpeg)
   } catch { return null }
 }
 
 async function filmstrip(rel, high = false) {
   const asset = project?.assets[rel] ?? (await probe(rel))
   const { abs, key, dir, meta, jpeg } = await filmstripCache(asset, rel, high)
-  if (fs.existsSync(meta)) return JSON.parse(fs.readFileSync(meta, 'utf8'))
+  const cached = readCachedFilmstrip(meta, jpeg)
+  if (cached) return cached
 
   return once(`strip:${key}`, async () => {
     fs.mkdirSync(guardedOutput(ROOT, dir), { recursive: true })
