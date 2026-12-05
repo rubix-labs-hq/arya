@@ -207,3 +207,41 @@ test('a missing source that is not a preview copy keeps its own error', t => {
   fs.rmSync(path.join(other.root, 'media/proxy.mp4')); fs.mkdirSync(path.join(other.root, 'media/proxy.mp4'))
   assert.throws(() => captureExportSources(other.root, other.project), /not a regular file/)
 })
+
+// An export reads only what the timeline uses. A file in Media that no clip uses, or an original
+// kept only so a denoise, deshake or retime can be undone, must not block or slow every export.
+test('a missing file that no clip uses does not block export', async t => {
+  const { root, project } = fixture(t)
+  project.assets['media/old-take.mov'] = { hasVideo: true }
+  const captured = captureExportSources(root, project)
+  assert.deepEqual(captured.records.map(r => r.value).sort(), ['media/audio.wav', 'media/grade.cube', 'media/proxy.mp4', 'media/video.mp4'])
+  const cohort = await prepareExportCohort(root, captured)
+  await cohort.assertCurrent(); cohort.cleanup()
+})
+
+test('a file that no clip uses is not copied, and its unfinished preview copy does not block export', t => {
+  const { root, project } = fixture(t)
+  fs.writeFileSync(path.join(root, 'media/unused.mov'), Buffer.alloc(1024 * 1024))
+  project.assets['media/unused.mov'] = { hasVideo: true, proxy: '.reel/proxies/unused.mp4' }
+  const captured = captureExportSources(root, project)
+  assert.ok(!captured.records.some(r => r.value === 'media/unused.mov' || r.value === '.reel/proxies/unused.mp4'))
+  // A preview copy still being made for media on the timeline is still reported as not ready.
+  project.tracks[0].clips.push({ src: 'media/unused.mov' })
+  assert.throws(() => captureExportSources(root, project), error => error.code === 'ARYA_PROXY_PENDING')
+})
+
+for (const kept of ['noiseReduction', 'deshake', 'retime']) test(`a deleted original kept for undoing ${kept} does not block export`, t => {
+  const { root, project } = fixture(t)
+  project.tracks[0].clips[0][kept] = { src: 'media/original-before-processing.mov', in: 0 }
+  const captured = captureExportSources(root, project)
+  assert.ok(!captured.records.some(r => r.value === 'media/original-before-processing.mov'))
+})
+
+test('a missing file that a clip uses still refuses export', t => {
+  const { root, project } = fixture(t)
+  project.tracks[0].clips.push({ src: 'media/missing.mov' })
+  assert.throws(() => captureExportSources(root, project), /ENOENT/)
+  project.tracks[0].clips.pop()
+  project.comps.nested.tracks[0].clips.push({ kind: 'multicam', angles: [{ src: 'media/missing-angle.mov' }] })
+  assert.throws(() => captureExportSources(root, project), /ENOENT/)
+})

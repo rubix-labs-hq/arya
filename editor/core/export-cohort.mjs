@@ -36,16 +36,27 @@ function checkDirectories(root, records) {
   }
 }
 
+// Denoise, deshake and optical-flow retime point the clip at a processed copy and keep the original
+// here only so the step can be undone. The render never reads it.
+const RETAINED_ORIGINALS = new Set(['noiseReduction', 'deshake', 'retime'])
+
+// The files a render can read: every path the timeline and its compositions name, and the preview
+// copy of each of those media files. Media that no clip uses is left out, so a file deleted from
+// Media or a preview copy still being made for unused media does not block the export.
 export function exportSourceReferences(project) {
-  const paths = new Set(Object.entries(project.assets ?? {}).flatMap(([src, asset]) => [src, asset?.proxy].filter(value => typeof value === 'string' && value)))
+  const paths = new Set()
   const visit = value => {
     if (!value || typeof value !== 'object') return
     for (const [key, item] of Object.entries(value)) {
       if ((key === 'src' || key === 'proxy' || key === 'lut') && typeof item === 'string' && item) paths.add(item)
-      else visit(item)
+      else if (!RETAINED_ORIGINALS.has(key)) visit(item)
     }
   }
   visit(project.tracks); visit(project.comps)
+  for (const src of [...paths]) {
+    const proxy = Object.hasOwn(project.assets ?? {}, src) ? project.assets[src]?.proxy : null
+    if (typeof proxy === 'string' && proxy) paths.add(proxy)
+  }
   if (paths.size > 10000) throw new Error('Too many export sources')
   return [...paths]
 }
