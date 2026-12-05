@@ -9,10 +9,11 @@ import { fileURLToPath } from 'node:url'
 
 import { figmaToOps } from '../core/figma.js'
 import { newProject } from '../core/project.js'
+import { harnessPort } from './harness-port.mjs'
 
 const EDITOR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const ROOT = fs.mkdtempSync('/private/tmp/reel-renderer-regressions-')
-const PORT = 5030 + Math.floor(Math.random() * 100)
+const PORT = harnessPort(5030, 100)
 const BASE = `http://127.0.0.1:${PORT}`
 const WIDTH = 256
 const HEIGHT = 128
@@ -305,16 +306,17 @@ server.stdout.on('data', chunk => { log += chunk })
 server.stderr.on('data', chunk => { log += chunk })
 let failed = 0
 try {
-  let ready = false
+  let ready = false, lastError = ''
   for (let i = 0; i < 100; i++) {
     if (server.exitCode !== null) throw new Error(`server exited ${server.exitCode}\n${log}`)
     try {
       const res = await fetch(`${BASE}/api/state`)
       if (res.ok) { ready = true; break }
-    } catch {}
+      lastError = `HTTP ${res.status}`
+    } catch (error) { lastError = error.cause?.message ?? error.message }
     await new Promise(resolve => setTimeout(resolve, 50))
   }
-  assert.ok(ready, `server did not start\n${log}`)
+  assert.ok(ready, `server did not start (last request to ${BASE}: ${lastError})\n${log}`)
   for (const [name, run] of Object.entries(cases)) {
     if (SELECT && name !== SELECT) continue
     try {
