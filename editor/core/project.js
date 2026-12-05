@@ -228,6 +228,16 @@ export function sourceTime(p, c, t) {
   return Math.max(0, Math.min(len - 0.001, s))
 }
 
+/**
+ * Multicam time at clip-local time `local`: the second on the angles' shared clock before each
+ * angle's offset. Cuts are stored in it. A reversed clip reads it backwards, as its sound does.
+ */
+export function multicamTime(c, local) {
+  const speed = Number.isFinite(c.speed) && c.speed > 0 ? c.speed : 1
+
+  return (c.in ?? 0) + (c.reverse ? c.dur - local : local) * speed
+}
+
 // ---------------------------------------------------------------- keyframes and easing
 
 function cubicBezier(x1, y1, x2, y2) {

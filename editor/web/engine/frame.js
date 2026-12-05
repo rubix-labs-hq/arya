@@ -3,7 +3,7 @@
 // clip's node graph, applies transform (anchor, parenting), masks, track mattes and
 // effects, and blends layer by layer. See docs/format.md section 1.8 for the order.
 
-import { clipEnd, compDuration, compView, findClip, nodeOrder, opacityAt, sourceTime, valueAt } from '/core/project.js'
+import { clipEnd, compDuration, compView, findClip, multicamTime, nodeOrder, opacityAt, sourceTime, valueAt } from '/core/project.js'
 import { hexToRgb, orientSource } from './compositor.js'
 import { mediaUrl } from './media.js'
 import { maskCanvas, resolvedShape, shapeCanvas } from './shapes.js'
@@ -119,7 +119,7 @@ export function neededVideos(root, t, view = root, path = '', depth = 0, out = [
       if (!c) continue
       if (c.kind === 'video') out.push({ key: mediaKey(c, path), url: mediaUrl(root, c.src), srcTime: sourceTime(view, c, t), fps: root.assets[c.src]?.fps || view.fps, clip: c })
       else if (c.kind === 'multicam') {
-        const mt = (c.in ?? 0) + (t - c.start) * (c.speed ?? 1)
+        const mt = multicamTime(c, t - c.start)
         const a = angleAt(c, mt)
         const angle = c.angles[a]
         const len = root.assets[angle.src]?.duration ?? Infinity
@@ -294,7 +294,7 @@ function sourceFor(ctx, view, c, t, path, depth) {
     let key = mediaKey(c, path)
     let src = c.src
     if (c.kind === 'multicam') {
-      const a = angleAt(c, (c.in ?? 0) + local * (c.speed ?? 1))
+      const a = angleAt(c, multicamTime(c, local))
       key = mediaKey(c, path, `#a${a}`)
       src = c.angles[a].src
     }

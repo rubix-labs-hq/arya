@@ -1,5 +1,5 @@
 // Native frame instructions resolved with the shared project timing and expressions.
-import { clipEnd, compDuration, compView, nodeOrder, opacityAt, sourceTime, valueAt } from './project.js'
+import { clipEnd, compDuration, compView, multicamTime, nodeOrder, opacityAt, sourceTime, valueAt } from './project.js'
 import { gradeUniforms } from './render-grade.js'
 import { captionTitle } from './caption-render.js'
 
@@ -225,8 +225,7 @@ export function framePlan(root, t, comp = null, depth = 0) {
     let src = c.src
     let st = sourceTime(view, c, t)
     if (c.kind === 'multicam') {
-      const speed = Number.isFinite(c.speed) && c.speed > 0 ? c.speed : 1
-      const mt = c.reverse ? (c.in ?? 0) + (c.dur - local) * speed : (c.in ?? 0) + local * speed
+      const mt = multicamTime(c, local)
       const angle = Array.isArray(c.angles) && c.angles.length ? c.angles[angleAt(c, mt)] : null
       if (angle) {
         src = angle.src
