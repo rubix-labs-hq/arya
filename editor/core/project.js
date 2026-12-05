@@ -1124,7 +1124,7 @@ export function applyOps(source, ops) {
         const room = slipping.map(clip => [-clip.in, Math.max(0, sourceLength(p, clip) - clip.dur * (clip.speed ?? 1)) - clip.in])
         const delta = slipping.length === 1 ? Math.max(room[0][0], Math.min(room[0][1], op.delta)) : clampDelta(op.delta, room)
         for (const clip of slipping) clip.in = round(clip.in + delta)
-        log.push(`slipped ${op.id} by ${round(op.delta, 3)}s`)
+        log.push(`slipped ${op.id} by ${round(delta, 3)}s`)
         break
       }
       case 'slide': {

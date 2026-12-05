@@ -57,7 +57,9 @@ test('slipping an L cut toward the end of its media stops the picture and sound 
 
 test('a partial slip of a J cut moves both partners by the same amount', () => {
   const p = jCut(1.5)
-  const slipped = applyOps(p, [{ op: 'slip', id: 'c1', delta: -1 }]).project
+  const { project: slipped, log } = applyOps(p, [{ op: 'slip', id: 'c1', delta: -1 }])
+  // The edit history names the slip that was made, not the one asked for.
+  assert.deepEqual(log, ['slipped c1 by -0.5s'])
   assert.equal(find(slipped, 'c1a').in, 0)
   assert.equal(find(slipped, 'c1').in, 1)
   assert.equal(at(slipped, 'c1', 7), at(slipped, 'c1a', 7))

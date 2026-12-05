@@ -253,3 +253,9 @@ test('files that are not copied for an export are still protected from being wri
   const protectedPaths = exportSourceReferences(project)
   for (const value of ['media/old-take.mov', '.reel/proxies/old-take.mp4', 'media/original-before-processing.mov', 'media/video.mp4']) assert.ok(protectedPaths.includes(value), value)
 })
+
+test('a composition whose id matches a kept-original field is still copied for export', t => {
+  const { root, project } = fixture(t)
+  project.comps = { retime: project.comps.nested }
+  assert.ok(captureExportSources(root, project).records.some(r => r.value === 'media/audio.wav'))
+})

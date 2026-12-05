@@ -63,7 +63,8 @@ function collectReferences(project, { renderedOnly }) {
       else if (!renderedOnly || !RETAINED_ORIGINALS.has(key)) visit(item)
     }
   }
-  visit(project.tracks); visit(project.comps)
+  // Compositions are visited one by one, so a composition id is never read as a clip field.
+  visit(project.tracks); for (const comp of Object.values(project.comps ?? {})) visit(comp)
   if (renderedOnly) for (const src of [...paths]) {
     const proxy = Object.hasOwn(assets, src) ? assets[src]?.proxy : null
     if (typeof proxy === 'string' && proxy) paths.add(proxy)
