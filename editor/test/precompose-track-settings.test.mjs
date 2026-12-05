@@ -145,3 +145,17 @@ test('a muted video track still receives the composition, so the picture keeps i
   const q = edit(p, [{ op: 'precompose', ids: ['c1', 'c3'] }])
   assert.equal(q.tracks.find(t => t.id === 'V3').clips[0].kind, 'comp')
 })
+
+test('volume beyond the mix range is compensated as the mix clamps it', () => {
+  for (const [a1, a2] of [[60, 48], [-132, -120]]) {
+    const p = edit(base(), [
+      { op: 'add_clip', src: 'music.wav', track: 'A1', start: 0, dur: 4 },
+      { op: 'add_clip', src: 'music.wav', track: 'A2', start: 0, dur: 4 },
+      { op: 'update_track', id: 'A1', set: { volume: a1 } },
+      { op: 'update_track', id: 'A2', set: { volume: a2 } },
+    ])
+    const before = heard(audioPlan(p))
+    const q = edit(p, [{ op: 'precompose', ids: ['c1', 'c2'] }])
+    assert.deepEqual(heard(audioPlan(q)), before)
+  }
+})

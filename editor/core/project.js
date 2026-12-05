@@ -1758,7 +1758,9 @@ function applyMotionOp(p, op, ctx) {
       const soloed = p.tracks.some(t => t.kind === 'audio' && t.solo)
       const plainMix = t => !t.muted && !t.volume && !t.pan && !(Array.isArray(t.fx) && t.fx.some(fx => fx && fx.enabled !== false)) && (!soloed || t.solo)
       const host = videoTracks.find(t => !t.hidden) ?? videoTracks[0] ?? picks.map(x => x.track).find(t => t.kind === 'audio' && plainMix(t)) ?? picks[0].track
-      const hostVolume = Number.isFinite(host.volume) ? host.volume : 0
+      // Track volume in dB as the mix applies it: audio-plan.js clamps every bus to -120..48 dB.
+      const busDb = v => Number.isFinite(v) ? Math.max(-120, Math.min(48, v)) : 0
+      const hostVolume = busDb(host.volume)
       const tracks = []
       for (const { track, clip } of picks) {
         let tt = tracks.find(x => x.id === track.id)
@@ -1773,7 +1775,7 @@ function applyMotionOp(p, op, ctx) {
           if (track === host) tt = { id: track.id, kind: track.kind, name: track.name, ...(track.solo ? { solo: true } : {}), clips: [] }
           else {
             tt = { ...sanitizeClone(settings), clips: [] }
-            if (hostVolume && track.kind !== 'caption') tt.volume = round((Number.isFinite(tt.volume) ? tt.volume : 0) - hostVolume)
+            if (hostVolume && track.kind !== 'caption') tt.volume = round(busDb(tt.volume) - hostVolume)
           }
           tracks.push(tt)
         }
