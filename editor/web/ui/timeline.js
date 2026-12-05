@@ -393,7 +393,8 @@ function drawRuler(ctx, p, state) {
 function drawAll(canvas, state) {
   const p = state.preview ?? viewProject()
   const ctx = canvas.getContext('2d')
-  const dpr = devicePixelRatio
+  // Draw at the density the backing store was sized for, so the two never disagree.
+  const dpr = state.dpr ?? devicePixelRatio
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   // The ruler leaves textBaseline at 'top'; reset it so clip labels sit in their label bars on every frame.
   ctx.textBaseline = 'alphabetic'
@@ -526,6 +527,38 @@ function hitAt(p, x, y, state) {
 
 // ---------------------------------------------------------------- component
 
+// Size the canvas backing store to its box at the given pixel density. Setting width or
+// height clears the canvas, so it only happens when the size or density changed.
+function fitCanvas(canvas, width, height, dpr) {
+  const w = Math.round(width * dpr)
+  const h = Math.round(height * dpr)
+  if (canvas.width === w && canvas.height === h) return false
+  canvas.width = w
+  canvas.height = h
+  canvas.style.width = `${width}px`
+  canvas.style.height = `${height}px`
+  return true
+}
+
+// Calls onChange when devicePixelRatio changes without the box changing size, as when the
+// window moves between a Retina and a standard display. A resolution query only matches
+// one ratio, so it is re-armed for the new ratio after each change.
+function watchPixelRatio(onChange, media = typeof matchMedia === 'function' ? matchMedia : null, ratio = () => devicePixelRatio) {
+  if (!media) return () => {}
+  let query = null
+  const changed = () => {
+    arm()
+    onChange()
+  }
+  const arm = () => {
+    query?.removeEventListener?.('change', changed)
+    query = media(`(resolution: ${ratio()}dppx)`)
+    query?.addEventListener?.('change', changed)
+  }
+  arm()
+  return () => query?.removeEventListener?.('change', changed)
+}
+
 export function Timeline() {
   const s = useStore()
   const wrap = useRef(null)
@@ -547,7 +580,11 @@ export function Timeline() {
     let raf = 0
     const draw = () => {
       raf = 0
-      if (canvas.current) drawAll(canvas.current, state)
+      if (canvas.current) {
+        state.dpr = devicePixelRatio
+        fitCanvas(canvas.current, state.width, state.height, state.dpr)
+        drawAll(canvas.current, state)
+      }
       if (state.animating) schedule()
     }
     const schedule = () => {
@@ -572,16 +609,14 @@ export function Timeline() {
       if (!el) return
       state.width = el.clientWidth
       state.height = el.clientHeight
-      const dpr = devicePixelRatio
-      canvas.current.width = Math.round(state.width * dpr)
-      canvas.current.height = Math.round(state.height * dpr)
-      canvas.current.style.width = `${state.width}px`
-      canvas.current.style.height = `${state.height}px`
+      state.dpr = devicePixelRatio
+      fitCanvas(canvas.current, state.width, state.height, state.dpr)
       syncScrollY()
       schedule()
     })
     const pointerChanged = () => { force(n => n + 1); schedule() }
     coarsePointer?.addEventListener('change', pointerChanged)
+    const unRatio = watchPixelRatio(schedule)
     ro.observe(wrap.current)
     schedule()
 
@@ -590,6 +625,7 @@ export function Timeline() {
       unTime()
       if (player.skimTime != null) player.endSkim()
       ro.disconnect()
+      unRatio()
       coarsePointer?.removeEventListener('change', pointerChanged)
     }
   }, [])

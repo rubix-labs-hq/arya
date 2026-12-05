@@ -14,7 +14,8 @@ function fixture(){
   const effects=[],listeners=new Set(),requests=[];let forces=0,disconnections=0,unsubscribes=0
   const pointer={matches:false,addEventListener(type,fn){assert.equal(type,'change');listeners.add(fn)},removeEventListener(type,fn){assert.equal(type,'change');listeners.delete(fn)}}
   const deps={...core,h,htm,store,useStore:()=>store,viewProject:()=>project,useTime:()=>0,time:{t:0},useRef:value=>({current:value}),useState:()=>[0,()=>forces++],useEffect:fn=>effects.push(fn),useLayoutEffect:()=>{},subscribe:()=>()=>unsubscribes++,onTime:()=>()=>unsubscribes++,set:()=>{},edit:()=>{},api:()=>assert.fail('No backend call expected'),addRef:()=>{},toast:()=>{},openMenu:()=>{},player:{},registry:{clipMenus:[]},devicePixelRatio:1,ResizeObserver:class{observe(){}disconnect(){disconnections++}},requestAnimationFrame:()=>1}
-  const actual=factory(deps,query=>{requests.push(query);return pointer})
+  const ratio={addEventListener(){},removeEventListener(){}}
+  const actual=factory(deps,query=>{requests.push(query);return query==='(pointer: coarse)'?pointer:ratio})
   return {actual,store,project,pointer,effects,listeners,requests,counters:()=>({forces,disconnections,unsubscribes})}
 }
 
@@ -39,5 +40,5 @@ test('pointer changes refresh the actual Timeline and unmount removes its listen
   assert.equal(f.counters().forces,1)
   cleanup();assert.equal(f.listeners.size,0)
   assert.deepEqual(f.counters(),{forces:1,disconnections:1,unsubscribes:2})
-  assert.ok(f.requests.every(query=>query==='(pointer: coarse)'))
+  assert.ok(f.requests.every(query=>query==='(pointer: coarse)'||query==='(resolution: 1dppx)'))
 })
