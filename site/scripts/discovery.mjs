@@ -18,17 +18,17 @@ export function structuredMetadata(config, { canonical, title, description, imag
   const source = safeDestination(config.publicSourceURL, config.externalHosts);
   const iconURL = new URL('/assets/brand/icon.png', root).href;
   const publisher = { '@id': `${root}#publisher` };
-  const offer = { '@type': 'Offer', price: '0', priceCurrency: 'USD' };
+  const offer = { '@type': 'Offer', price: '0', priceCurrency: 'USD', availability: 'https://schema.org/InStock' };
   const graph = [
     { '@type': 'Organization', '@id': publisher['@id'], name: 'Rubix Labs', url: root,
-      logo: { '@type': 'ImageObject', url: iconURL, width: 1024, height: 1024 },
+      logo: { '@type': 'ImageObject', url: iconURL, contentUrl: iconURL, width: 1024, height: 1024 },
       contactPoint: { '@type': 'ContactPoint', contactType: 'technical support', url: new URL('/help/', root).href },
       ...(source ? { sameAs: [source] } : {}) },
     { '@type': 'WebSite', '@id': `${root}#website`, name: 'Arya', url: root, inLanguage: 'en', publisher },
     { '@type': 'WebPage', '@id': canonical, url: canonical, name: title, description,
       isPartOf: { '@id': `${root}#website` }, inLanguage: 'en',
       ...(route === 'privacy' ? { dateModified: '2026-12-04' } : {}),
-      ...(image ? { primaryImageOfPage: { '@type': 'ImageObject', contentUrl: image.url, width: image.width, height: image.height } } : {}) },
+      ...(image ? { primaryImageOfPage: { '@type': 'ImageObject', url: image.url, contentUrl: image.url, width: image.width, height: image.height } } : {}) },
   ];
   // Breadcrumb names match the labels visitors see in the header and footer navigation.
   const crumb = breadcrumbNames[route];
@@ -58,10 +58,13 @@ export function structuredMetadata(config, { canonical, title, description, imag
     graph.push({
       '@type': 'HowTo',
       '@id': `${canonical}#howto`,
+      url: canonical,
       name: plainText(howTo.name),
       ...(howTo.description ? { description: plainText(howTo.description) } : {}),
+      ...(image ? { image: image.url } : {}),
       isPartOf: { '@id': canonical },
       inLanguage: 'en',
+      publisher,
       step: howTo.steps.map(([id, name, text], index) => ({
         '@type': 'HowToStep',
         position: index + 1,

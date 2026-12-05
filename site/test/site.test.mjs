@@ -85,15 +85,28 @@ test('focus, reduced motion and readable color tokens exist',async()=>{
   assert.ok(css.includes('env(safe-area-inset-top,0px)') && css.includes('env(safe-area-inset-left,0px)') && css.includes('env(safe-area-inset-right,0px)') && css.includes('env(safe-area-inset-bottom,0px)'));
   assert.ok(css.includes('@media(forced-colors:active){'));
   assert.ok(css.includes('.button,.stage-actions button{border-color:ButtonBorder}'));
+  assert.ok(css.includes('.button.secondary,.reading-surface .button.secondary,.feedback-form .button,.hero-actions .hero-ios,.hero-actions .hero-ios:hover,.closing-actions .closing-ios,.closing-actions .closing-ios:hover,.hero-actions:has(.hero-ios) .button:not(.secondary),.hero-actions:has(.hero-ios) .button:not(.secondary):hover,.closing-actions:has(.closing-ios) .button:not(.secondary),.closing-actions:has(.closing-ios) .button:not(.secondary):hover,.skip-link{border-color:ButtonBorder}'));
   assert.ok(css.includes('.header-download[aria-current=page]{border:2px solid Highlight}'));
+  assert.ok(css.includes('.header-download[aria-current=page]:hover{border:2px solid Highlight}'));
   assert.ok(css.includes('.footer-nav a[aria-current=page]{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px}'));
   assert.ok(!css.includes('.footer-nav a[aria-current=page]{color:Highlight'), 'forced-colors footer link must not put Highlight foreground on transparent background');
   assert.ok(css.includes('.workspace-tab[aria-current=true],.amounts button[aria-pressed=true],.layer[aria-pressed=true]{border:2px solid Highlight}'));
   assert.ok(css.includes('.amount-input:has(:focus-visible){outline:2px solid Highlight;outline-offset:3px}'));
   assert.ok(css.includes('@media(forced-colors:active) and (max-width:1100px){'));
   assert.ok(css.includes(':focus-visible{outline:2px solid Highlight;outline-offset:3px}'));
+  assert.ok(css.includes('.skip-link:focus-visible,.film :focus-visible,.reading-surface :focus-visible,.access-card :focus-visible,.contribution :focus-visible,.feedback-form :focus-visible{outline:2px solid Highlight;outline-offset:3px}'));
+  assert.ok(css.includes('.page-rail a:focus-visible,.article-aside a:focus-visible,.article-index summary:focus-visible{outline-offset:-2px}'));
+  assert.ok(css.includes('.page-rail a:focus-visible,.article-aside a:focus-visible,.article-index summary:focus-visible{outline:2px solid Highlight;outline-offset:-2px}'));
   assert.ok(!css.includes('.hero-actions:has(.hero-ios) .button:not(.secondary),.closing-actions:has(.closing-ios) .button:not(.secondary){background:#ffffff08;color:var(--paper);border-color:var(--stroke)}'), 'mobile secondary Mac button must not use low-contrast --stroke border');
   assert.ok(css.includes('.hero-actions:has(.hero-ios) .button:not(.secondary),.closing-actions:has(.closing-ios) .button:not(.secondary){background:#ffffff08;color:var(--paper);border-color:rgba(242,240,233,.38)}'));
+  // Typography scales with browser root font size (WCAG 1.4.4 Resize Text: no fixed px font sizes).
+  assert.doesNotMatch(css, /font(?:-size)?:[^;{}]*\b\d+(?:\.\d+)?px/, 'site.css must use rem instead of fixed px font sizes');
+  assert.ok(css.includes('scroll-padding-top:calc(5.5rem + env(safe-area-inset-top,0px))'));
+  assert.ok(css.includes('.skip-link{position:fixed;top:-12rem;'));
+  assert.ok(css.includes('h1,h2,h3{margin:0;font-weight:600;letter-spacing:-.03em;line-height:1.08;text-wrap:balance;overflow-wrap:break-word}'));
+  assert.ok(css.includes('.header-inner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 20px;min-height:68px;padding-block:6px}'));
+  assert.ok(css.includes('.family-ipad .family-tag{left:max(-32.65%,min(2px,calc(48.98% - 7.8em - 10px)))}'));
+  assert.ok(css.includes('.plate-mac-media-panel{display:grid;grid-template-columns:170px minmax(0,min(14em,260px));gap:20px;align-items:end}'));
 });
 test('375px phone layout prevents horizontal overflow and keeps tap targets at least 44px',async()=>{
   const css=await readFile(join(root,'assets/site.css'),'utf8');
@@ -103,7 +116,15 @@ test('375px phone layout prevents horizontal overflow and keeps tap targets at l
   assert.ok(css.includes('.hash,#release-description{overflow-wrap:anywhere;word-break:break-word}'),'SHA-256 hash and release description must wrap on narrow screens');
   assert.ok(download.includes('<code class="hash" id="release-checksum">'),'download page SHA-256 must use .hash class');
   assert.ok(download.includes('id="copy-checksum-status" role="status" aria-live="polite"'),'checksum copy status must announce to screen readers');
-  assert.ok(css.includes('.button.small{min-height:44px;padding:8px 14px;font-size:14.5px;border-radius:7px}'),'.button.small must be at least 44px tall');
+  assert.ok(css.includes('.button.small{min-height:44px;padding:8px 14px;font-size:.90625rem;border-radius:7px}'),'.button.small must be at least 44px tall');
+  assert.ok(css.includes('.page-rail{position:sticky;top:6rem;max-height:calc(100dvh - 7rem);overflow-y:auto;'));
+  assert.ok(css.includes('.article-aside{position:sticky;top:6rem;max-height:calc(100dvh - 7rem);overflow-y:auto;'));
+  assert.ok(css.includes('.page-rail{position:static;max-height:none;overflow-y:visible;flex-direction:row;flex-wrap:wrap;'));
+  assert.ok(css.includes('.has-navigation .header-inner{flex-wrap:wrap;row-gap:4px;padding-block:6px}'));
+  assert.ok(css.includes('.family-tag{padding:0;border:0;border-radius:0;background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;text-decoration:underline;text-underline-offset:4px;'));
+  assert.ok(css.includes('.hero .lead a{white-space:normal}'));
+  assert.ok(css.includes('@media(max-width:480px){\n  .plate-mac-media-panel{grid-template-columns:minmax(0,1fr)}'));
+  assert.ok(css.includes('.amounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,4.25rem),1fr));'));
   assert.ok(css.includes('.footer-nav a{display:inline-flex;align-items:center;min-height:44px;min-width:44px'),'.footer-nav links must meet 44x44 tap target');
   assert.ok(css.includes('.article-aside a{display:flex;align-items:center;min-height:44px;min-width:44px'),'.article-aside links must meet 44x44 tap target');
   assert.ok(css.includes('.feedback-form select,.feedback-form input,.feedback-form textarea{width:100%;min-height:48px;'),'feedback form fields must be at least 48px tall');
@@ -166,14 +187,24 @@ test('public site copy, scripts and README avoid em dashes and distinguish Mac A
   const formatDoc = await readFile(join(root, '../docs/format.md'), 'utf8');
   assert.ok(formatDoc.includes('native HDR10 PQ / HLG delivery uses the export request\'s hdr field'));
   assert.ok(formatDoc.includes('`freeze {id, at, dur?}` snaps `at` to the project frame grid and creates a silent hold frame'));
+  assert.ok(formatDoc.includes('Trimming or retiming a freeze frame is not capped by media remaining after the held frame'));
   assert.ok(formatDoc.includes('`close_gaps {track}` closes gaps up to the previous clip\'s end while keeping linked J-cut audio in sync'));
+  assert.ok(formatDoc.includes('`move`, `slip` and ripple `trim` likewise clamp one shared delta across every linked clip in a J or L cut'));
+  assert.ok(formatDoc.includes('`multicam_cut {id, at, angle, local?}` stores cuts on the angles\' clock'));
+  assert.ok(formatDoc.includes('unused files in Media do not block a render'));
+  assert.ok(formatDoc.includes('recordings longer than about 35 minutes produce waveforms'));
   assert.ok(formatDoc.includes('`insert`, `overwrite`, `add_clip` and `connect` snap an explicit `start`'));
   assert.ok(formatDoc.includes('`precompose {ids, name}` copies each source track\'s mute, hidden, mix'));
   const readmeDoc = await readFile(join(root, '../README.md'), 'utf8');
   assert.ok(readmeDoc.includes('Frame-aligned insert and overwrite at a paused playhead'));
+  assert.ok(readmeDoc.includes('linked J/L cuts that stay in sync across move, slip, ripple trim and gap closing'));
+  assert.ok(readmeDoc.includes('without unused files in Media blocking an export'));
   assert.ok(readmeDoc.includes('tablet and split-pane workspaces alongside the assistant'));
   const uiQaDoc = await readFile(join(root, '../docs/ui-qa.md'), 'utf8');
   assert.ok(uiQaDoc.includes('color-workspace-fit-regression.mjs'));
+  assert.ok(uiQaDoc.includes('editor-layout-a11y-wave3-regression.mjs'));
+  const helpHtml = await readFile(join(root, 'help/index.html'), 'utf8');
+  assert.ok(helpHtml.includes('unused files in Media do not block an export'));
   const figmaDoc = await readFile(join(root, '../docs/figma-account-setup.md'), 'utf8');
   assert.ok(figmaDoc.includes('In the native apps (Mac, iPhone and iPad), open Settings → Figma.'));
   const nativeReleaseDoc = await readFile(join(root, '../docs/native-release.md'), 'utf8');
@@ -217,7 +248,7 @@ test('layout rules keep the closing copy, the hero buttons, the page names and e
   assert.match(css,/@media\(max-width:1279px\)\{\s*\.closing\{grid-template-columns:minmax\(0,1fr\)\}\s*\.closing-actions\{justify-content:flex-start\}/);
   // The desktop introduction fits both download buttons beside the capture.
   assert.ok(css.includes('.hero-grid{display:grid;grid-template-columns:minmax(480px,2fr) minmax(0,3fr);'));
-  assert.match(css,/@media\(max-width:359px\)\{\s*\.page-rail a\{font-size:13px\}/);
+  assert.match(css,/@media\(max-width:359px\)\{\s*\.page-rail a\{font-size:\.8125rem\}/);
   // Edition cards share four rows and a block for the rest, so a disclosure moves only its own card.
   assert.ok(css.includes('.edition-grid{grid-template-rows:repeat(5,auto)}.edition{grid-row:span 5;grid-template-rows:subgrid}'));
   for(const [section] of download.matchAll(/<section class="edition"[\s\S]*?<\/section>/g)){
