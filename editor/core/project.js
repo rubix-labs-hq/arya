@@ -120,6 +120,36 @@ export function compDuration(comp) {
 }
 
 /** The project-shaped view of a composition: its own tracks, size and rate, the project's media. */
+// Denoise, deshake and optical-flow retime point the clip at a processed copy and keep the original
+// in these fields only so the step can be undone. A render never reads it.
+const RETAINED_ORIGINALS = new Set(['noiseReduction', 'deshake', 'retime'])
+
+/**
+ * Project-relative files the project names. By default: all of Media with its preview copies, and
+ * every path the timeline and its compositions name (src, proxy, lut), which an export must never
+ * write over. With `rendered`, only the files a render can read: the paths the timeline and its
+ * compositions name, minus kept originals, plus the preview copy of each of those media files.
+ */
+export function projectFileReferences(project, { rendered = false } = {}) {
+  const assets = project.assets ?? {}
+  const paths = new Set(rendered ? [] : Object.entries(assets).flatMap(([src, asset]) => [src, asset?.proxy].filter(value => typeof value === 'string' && value)))
+  const visit = value => {
+    if (!value || typeof value !== 'object') return
+    for (const [key, item] of Object.entries(value)) {
+      if ((key === 'src' || key === 'proxy' || key === 'lut') && typeof item === 'string' && item) paths.add(item)
+      else if (!rendered || !RETAINED_ORIGINALS.has(key)) visit(item)
+    }
+  }
+  // Compositions are visited one by one, so a composition id is never read as a clip field.
+  visit(project.tracks); for (const comp of Object.values(project.comps ?? {})) visit(comp)
+  if (rendered) for (const src of [...paths]) {
+    const proxy = Object.hasOwn(assets, src) ? assets[src]?.proxy : null
+    if (typeof proxy === 'string' && proxy) paths.add(proxy)
+  }
+
+  return [...paths]
+}
+
 export function compView(p, compId) {
   if (!compId) return p
   const comp = p.comps?.[compId]

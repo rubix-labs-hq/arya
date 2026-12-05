@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { guardedOutput } from './output-path.js'
+import { projectFileReferences } from './project.js'
 
 const FLAGS = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK
 const MAX_BYTES = 64 * 1024 ** 3
@@ -42,10 +43,6 @@ export function exportSourceReferences(project) {
   return collectReferences(project, { renderedOnly: false })
 }
 
-// Denoise, deshake and optical-flow retime point the clip at a processed copy and keep the original
-// here only so the step can be undone. The render never reads it.
-const RETAINED_ORIGINALS = new Set(['noiseReduction', 'deshake', 'retime'])
-
 // The files a render can read: every path the timeline and its compositions name, and the preview
 // copy of each of those media files. Media that no clip uses is left out, so a file deleted from
 // Media or a preview copy still being made for unused media does not block the export.
@@ -53,24 +50,11 @@ export function renderSourceReferences(project) {
   return collectReferences(project, { renderedOnly: true })
 }
 
+// The walk is shared with the browser-local host (core/project.js), which has no file system.
 function collectReferences(project, { renderedOnly }) {
-  const assets = project.assets ?? {}
-  const paths = new Set(renderedOnly ? [] : Object.entries(assets).flatMap(([src, asset]) => [src, asset?.proxy].filter(value => typeof value === 'string' && value)))
-  const visit = value => {
-    if (!value || typeof value !== 'object') return
-    for (const [key, item] of Object.entries(value)) {
-      if ((key === 'src' || key === 'proxy' || key === 'lut') && typeof item === 'string' && item) paths.add(item)
-      else if (!renderedOnly || !RETAINED_ORIGINALS.has(key)) visit(item)
-    }
-  }
-  // Compositions are visited one by one, so a composition id is never read as a clip field.
-  visit(project.tracks); for (const comp of Object.values(project.comps ?? {})) visit(comp)
-  if (renderedOnly) for (const src of [...paths]) {
-    const proxy = Object.hasOwn(assets, src) ? assets[src]?.proxy : null
-    if (typeof proxy === 'string' && proxy) paths.add(proxy)
-  }
-  if (paths.size > 10000) throw new Error('Too many export sources')
-  return [...paths]
+  const paths = projectFileReferences(project, { rendered: renderedOnly })
+  if (paths.length > 10000) throw new Error('Too many export sources')
+  return paths
 }
 
 // A proxy is named in the project when its media is imported and written a little later. Until
