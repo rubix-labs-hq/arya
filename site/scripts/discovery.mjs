@@ -64,7 +64,7 @@ export async function writeDiscoveryFiles(root, config) {
   const scope = storeScope(config, pro);
   // The source link appears only while a public repository is configured.
   const source = safeDestination(config.publicSourceURL, config.externalHosts);
-  const assistant = ` A built-in assistant in the native apps edits with the user's own AI account. The hosted browser editor has none.`;
+  const assistant = ` A built-in assistant in the native apps and the locally run browser editor edits with the user's own AI account. The hosted browser editor has none.`;
   const summary = pro
     ? `# Arya\n\n> Arya is an open-source video and motion editor. Projects remain editable. The Mac download and the browser editor are free. ${scope.store} Optional website tips and Arya Pro support development.${assistant}\n\n`
     : `# Arya\n\n> Arya is an open-source video and motion editor. Projects remain editable; core editing and export are free. Optional tips support development.${assistant}\n\n`;
