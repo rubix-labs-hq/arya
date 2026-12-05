@@ -135,7 +135,13 @@ export default ctx => {
         const base = String(body.name ?? p.name ?? 'reel').replace(/[^\w.-]+/g, '-').replace(/^[.-]+/, '') || 'reel'
         const dir = guardedOutput(ROOT, path.join(ROOT, 'renders'))
         fs.mkdirSync(dir, { recursive: true })
-        const file = guardedOutput(ROOT, path.join(dir, `${base}.${EXTENSIONS[format]}`))
+        // A taken name gets the next free number (captions-2.srt), as video exports do. The
+        // Captions panel and Deliver page send no name, so a refusal left no way to export again.
+        const named = n => guardedOutput(ROOT, path.join(dir, `${n}.${EXTENSIONS[format]}`))
+        const taken = n => { try { fs.lstatSync(named(n)); return true } catch (error) { if (error.code === 'ENOENT') return false; throw error } }
+        let free = base
+        for (let i = 2; i <= 1000 && taken(free); i++) free = `${base}-${i}`
+        const file = named(free)
         ctx.assertCurrent?.()
         const destination = createExportDestination(ROOT, file, { references: exportSourceReferences(project) })
         try {
