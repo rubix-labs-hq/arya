@@ -12,9 +12,14 @@
 }
 .page.color .color-monitor { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
 .page.color .color-monitor > .viewer { flex: 1 1 auto; min-height: 0; }
+/* The column holds the side panels to its track width; an auto column would grow to the scope
+   buttons and push the Node menu and Histogram past the window edge. */
 .page.color .color-side {
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(125px, 1.1fr) minmax(115px, 1fr);
 }
+/* Scope buttons wrap rather than clip when larger text or touch sizes outgrow the column. */
+.page.color .scopes .seg { flex-wrap: wrap; max-width: 100%; }
 .page.color .node-bar { min-width: 0; overflow-x: auto; overflow-y: hidden; }
 .page.color .node-bar > b, .page.color .node-bar > button { flex: none; white-space: nowrap; }
 .page.color .node-bar > .muted { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -92,6 +97,24 @@
 }
 @container color-wheels (max-width: 279px) {
   .page.color .wheels { grid-template-columns: minmax(128px, 1fr); }
+}
+/* Below about 880px of workspace the nodes and scopes column is narrower than its scope buttons, and below
+   about 800px it sits at its 300px floor (tablets, or a desktop beside the assistant). Tighter spacing keeps
+   every node action and all four scopes on one row. */
+@container color-workspace (max-width: 900px) {
+  .page.color .node-bar { gap: 4px; }
+  .page.color .node-bar > button { padding-inline: 4px; }
+  .page.color .scopes .seg button { padding-inline: 5px; }
+}
+/* Five 44px touch actions fill a 300px row, so the panel title and clip name give way (the title stays
+   for screen readers, and the clip name heads the palettes below). The actions wrap rather than hide
+   the Node menu behind a sideways scroll if larger text still outgrows the row. */
+@media (pointer: coarse) {
+  @container color-workspace (max-width: 900px) {
+    .page.color .node-bar { flex-wrap: wrap; height: auto; overflow: visible; }
+    .page.color .node-bar > .muted { display: none; }
+    .page.color .node-bar > b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
 }
 @container color-workspace (max-width: 1080px) {
   .page.color .grade-controls { grid-template-columns: minmax(280px, 1.3fr) minmax(220px, 1fr); gap: 18px 16px; }
