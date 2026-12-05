@@ -157,3 +157,25 @@ test('move with a linked partner keeps the pair in sync, and a later ripple dele
   assert.equal(offset(project, 'v2', 'a2'), offset(before, 'v2', 'a2')); assert.equal(offset(project, 'v3', 'a3'), 0)
   assert.deepEqual(videoOverlaps(project), [])
 })
+
+// A cut lands on a frame (2.16667 s is frame 65 at 30 fps, kept to 5 decimals), but the head keeps
+// its length to 4 decimals and ends at 2.1667, a few hundred-thousandths after the tail starts.
+// Ripple edits on the head must still treat the tail as the next clip.
+function splitOffFrame() {
+  const p = newProject('frames')
+  p.assets['media/a.mp4'] = { duration: 10, hasVideo: true, hasAudio: true, width: 1920, height: 1080 }
+  return applyOps(p, [{ op: 'append', src: 'media/a.mp4', dur: 6 }, { op: 'split', id: 'c1', at: 65 / 30 }]).project
+}
+const nextAfter = (p, track) => p.tracks.find(t => t.id === track).clips.find(c => c.id !== 'c1' && c.id !== 'c1a')
+for (const [label, op, end] of [
+  ['ripple deleting the head', { op: 'ripple_delete', id: 'c1' }, 0],
+  ['ripple trimming the head shorter', { op: 'trim', id: 'c1', edge: 'right', to: 1, ripple: true }, 1],
+  ['ripple trimming the head longer', { op: 'trim', id: 'c1', edge: 'right', to: 3, ripple: true }, 3],
+  ['slowing the head to half speed', { op: 'speed', id: 'c1', speed: 0.5 }, 4.3333],
+]) test(`${label} of a cut between frames moves the tail with it`, () => {
+  const before = splitOffFrame()
+  assert.equal(nextAfter(before, 'V1').start, 2.16667)
+  const { project } = applyOps(before, [op])
+  for (const track of ['V1', 'A1']) assert.ok(Math.abs(nextAfter(project, track).start - end) < 1e-3, `${track} tail starts at ${nextAfter(project, track).start}, not ${end}`)
+  assert.deepEqual(videoOverlaps(project), [])
+})
