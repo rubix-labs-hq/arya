@@ -193,15 +193,36 @@ test('the digests of an export\'s source copies are dropped when the job has lef
   assert.equal(exportCopyDigests.size, 0, 'nothing is left for a finished job')
 })
 
-test('actual interchange route writes a new file and refuses repeated basename/source references', async t => {
+test('actual interchange route writes a new file, numbers a repeated name and refuses source references', async t => {
   const { ROOT, project } = fixture(t), routes = interchangeRoutes({ ROOT, getProject: () => project, assertCurrent: () => {}, pushActivity: () => {} }).routes
   const route = routes['POST /api/interchange/export']
   const first = await route({ format: 'otio', name: 'timeline' }); const before = fs.readFileSync(path.join(ROOT, first.path))
-  await assert.rejects(route({ format: 'otio', name: 'timeline' }), /already exists/)
+  const second = await route({ format: 'otio', name: 'timeline' })
+  assert.deepEqual([first.path, second.path], [path.join('renders', 'timeline.otio'), path.join('renders', 'timeline-2.otio')])
   assert.deepEqual(fs.readFileSync(path.join(ROOT, first.path)), before)
   project.assets['renders/source-reference.otio'] = {}
   await assert.rejects(route({ format: 'otio', name: 'source-reference' }), /source media/)
   assert.equal(fs.existsSync(path.join(ROOT, 'renders/source-reference.otio')), false)
+})
+
+// The Captions panel and the Deliver page send no name, so a second SRT or EDL export of the same
+// project used to fail with "The export destination already exists" and left no way to pick another.
+test('exporting captions or a timeline file again gets the next free number instead of failing', async t => {
+  const { ROOT, project } = fixture(t)
+  project.tracks[0].kind = 'video'
+  project.tracks.push({ id: 'C1', kind: 'caption', clips: [{ id: 'cap', kind: 'caption', start: 0, dur: 1, text: 'Hello' }] })
+  const route = interchangeRoutes({ ROOT, getProject: () => project, assertCurrent: () => {}, pushActivity: () => {} }).routes['POST /api/interchange/export']
+  for (const format of ['srt', 'edl']) {
+    const paths = []
+    for (let i = 0; i < 3; i++) paths.push((await route({ format })).path)
+    assert.deepEqual(paths, ['', '-2', '-3'].map(n => path.join('renders', `Source-fixture${n}.${format}`)))
+    const first = fs.readFileSync(path.join(ROOT, paths[0]), 'utf8')
+    assert.ok(first.length > 0)
+    for (const file of paths.slice(1)) assert.equal(fs.readFileSync(path.join(ROOT, file), 'utf8'), first)
+  }
+  // A name taken by something that is not a file is skipped as well.
+  fs.mkdirSync(path.join(ROOT, 'renders', 'taken.vtt'))
+  assert.equal((await route({ format: 'vtt', name: 'taken' })).path, path.join('renders', 'taken-2.vtt'))
 })
 
 for (const key of ['src', 'proxy', 'lut']) test(`actual interchange route protects a missing nested ${key} reference outside assets`, async t => {
