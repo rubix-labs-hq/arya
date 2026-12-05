@@ -41,10 +41,12 @@ test('generated share metadata and structured data identify the canonical page',
     const page = data['@graph'].find(item => item['@type'] === 'WebPage');
     const apps = data['@graph'].filter(item => item['@type'] === 'SoftwareApplication');
     assert.equal(page.url, canonical);
+    assert.equal(page.primaryImageOfPage.url, `${config.siteURL}/assets/brand/link-preview.png`);
     assert.equal(page.primaryImageOfPage.contentUrl, `${config.siteURL}/assets/brand/link-preview.png`);
     assert.deepEqual([page.primaryImageOfPage.width, page.primaryImageOfPage.height], dimensions);
     const org = data['@graph'].find(item => item['@type'] === 'Organization');
     assert.equal(org.logo.url, `${config.siteURL}/assets/brand/icon.png`);
+    assert.equal(org.logo.contentUrl, `${config.siteURL}/assets/brand/icon.png`);
     assert.deepEqual([org.logo.width, org.logo.height], [1024, 1024]);
     assert.deepEqual(org.contactPoint, { '@type': 'ContactPoint', contactType: 'technical support', url: `${config.siteURL}/help/` });
     assert.deepEqual(org.sameAs, [config.publicSourceURL]);
@@ -70,6 +72,7 @@ test('generated share metadata and structured data identify the canonical page',
       assert.match(apps[2].description, /five minutes.*No AI assistant/);
       for (const app of apps) {
         assert.equal(app.applicationSubCategory, 'Video Editing Software');
+        assert.equal(app.offers.availability, 'https://schema.org/InStock');
         assert.equal(app.softwareHelp, `${config.siteURL}/help/`);
         assert.equal(app.license, 'https://opensource.org/licenses/MIT');
       }
@@ -97,6 +100,9 @@ test('generated share metadata and structured data identify the canonical page',
     if (route === 'install/') {
       assert.equal(howTos.length, 1, route);
       assert.equal(howTos[0]['@id'], `${canonical}#howto`);
+      assert.equal(howTos[0].url, canonical);
+      assert.equal(howTos[0].image, `${config.siteURL}/assets/brand/link-preview.png`);
+      assert.deepEqual(howTos[0].publisher, { '@id': `${config.siteURL}/#publisher` });
       assert.deepEqual(howTos[0].isPartOf, { '@id': canonical });
       assert.equal(howTos[0].inLanguage, 'en');
       const stepList = html.match(/<ol class="step-list">([\s\S]*?)<\/ol>/)[1];
@@ -168,6 +174,16 @@ test('unavailable native releases are not represented as downloadable structured
   assert.equal(macWithoutShot.screenshot, undefined);
   const noBrowserFaq = homeFaqEntries({ releaseReady: true, version: config.release.version, browserEditor: null });
   assert.doesNotMatch(noBrowserFaq.map(([, answer]) => answer).join(' '), /\/editor\//);
+  const howToNoImage = structuredMetadata(config, {
+    canonical: `${config.siteURL}/install/`, route: 'install', title: 'Install', description: 'Guide', image: null,
+    howTo: { name: 'Install Arya', steps: [['step-1', 'Download', 'Verify checksum.']] },
+  });
+  const howToNode = howToNoImage['@graph'].find(item => item['@type'] === 'HowTo');
+  assert.equal(howToNode.url, `${config.siteURL}/install/`);
+  assert.equal(howToNode.image, undefined);
+  assert.deepEqual(howToNode.publisher, { '@id': `${config.siteURL}/#publisher` });
+  const noHowTo = structuredMetadata(config, { canonical: `${config.siteURL}/install/`, route: 'install', title: 'Install', description: 'Guide', howTo: null });
+  assert.equal(noHowTo['@graph'].some(item => item['@type'] === 'HowTo'), false);
   assert.equal(structuredMetadata({ ...config, siteURL: 'http://unsafe.example' }, { canonical: '/'}), null);
 });
 

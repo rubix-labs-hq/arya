@@ -64,18 +64,18 @@ The official website is https://editwitharya.app. Browser projects are stored pe
 
 **Edit**
 - Blade, ripple, roll, slip and slide on a multitrack timeline. The native app also adds a toggleable magnetic timeline and live skimming.
-- Frame-aligned insert and overwrite at a paused playhead, freeze frames that keep the clip's visual look (crop, transform, grade, nodes, effects, masks and evaluated keyframes/expressions), and gap closing that keeps linked J-cut sound in sync.
-- Snapping, markers, automatic proxies and nested compositions (carrying track mute, visibility, mix and caption settings into precompositions).
-- Multicam with audio sync for up to nine angles.
+- Frame-aligned insert and overwrite at a paused playhead, freeze frames that keep the clip's visual look (crop, transform, grade, nodes, effects, masks and evaluated keyframes/expressions) across trims, retimes, splits and EDL export, and linked J/L cuts that stay in sync across move, slip, ripple trim and gap closing.
+- Snapping, markers, automatic proxies that finish across edits, streaming waveforms for long recordings and nested compositions (carrying track mute, visibility, mix and caption settings into precompositions).
+- Multicam with audio sync for up to nine angles, backwards playback for reversed multicam clips and retimed angle cuts aligned to the playhead.
 - Import and export FCPXML, OpenTimelineIO, SRT and WebVTT. Export CMX 3600 EDL for individual video tracks.
-- Export H.264, HEVC, ProRes 422, 422 HQ and 4444, GIF, PNG sequences, WAV and AAC from a render queue.
+- Export H.264, HEVC, ProRes 422, 422 HQ and 4444, GIF, PNG sequences, WAV and AAC from a render queue without unused files in Media blocking an export.
 - The native apps export above 1080p, at 4K and up to 8K, and deliver HDR10 (PQ) and HLG. See [Pricing](#pricing) for the App Store edition.
 
 **Color**
 - A node graph with serial, parallel and layer-mixer nodes.
 - Lift, gamma, gain and offset wheels, curves, HSL qualifiers and circle, rectangle or linear windows.
 - `.cube` LUTs and grade copy across clips.
-- Waveform, RGB parade, vectorscope and histogram, with a responsive nodes-and-scopes layout that stays inside tablet and split-pane workspaces alongside the assistant.
+- Waveform, RGB parade, vectorscope and histogram, with responsive Edit, Motion and Color layouts and keyboard focus management that stay inside tablet and split-pane workspaces alongside the assistant.
 
 **Motion**
 - Keyframes with easing presets and value and speed graphs.
