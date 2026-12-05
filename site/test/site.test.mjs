@@ -104,9 +104,10 @@ test('configured tips expose only reviewed HTTPS checkout links and keep downloa
   assert.ok(download.includes(config.release.macURL));
 });
 
-test('App Store help is reachable without a payment call to action', async () => {
+test('App Store help is reachable without a payment call to action and offers direct feedback', async () => {
   const help = await readFile(join(root, 'help/index.html'), 'utf8');
   assert.match(help, /<h1>Arya Help<\/h1>/);
+  assert.match(help, /id="feedback-form"/);
   assert.match(help, /rubix-labs-hq\/arya\/issues/);
   assert.ok(!help.includes('buy.stripe.com'));
   assert.ok(!help.includes('href="/support/"'));

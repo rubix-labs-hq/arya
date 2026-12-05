@@ -31,10 +31,11 @@
   },
   "mobileRelease": {
     "ready": true,
-    "version": "1.4.1",
-    "build": "17",
+    "version": "1.4.4",
+    "build": "22",
     "appStoreURL": "https://apps.apple.com/us/app/arya-video-editor/id6826357116",
     "appId": "6826357116",
+    "providerToken": "127784283",
     "pro": true,
     "allowedHosts": [
       "apps.apple.com"

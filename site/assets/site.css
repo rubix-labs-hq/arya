@@ -322,7 +322,7 @@ td{color:var(--soft)}
 .status-card li{padding:8px 0;border-top:1px solid #ffffff14;font-size:15px;color:#dcdcd3}
 .status-card-state{margin:14px 0 0;font-size:14px;font-weight:600;color:var(--sage)}
 .film,.reading-surface{color-scheme:light}
-.contribution,.access-card{color-scheme:dark}
+.contribution,.access-card,.feedback-form{color-scheme:dark}
 .reading-surface{background:var(--paper);color:var(--ink)}
 .article-layout{display:grid;grid-template-columns:200px minmax(0,760px);gap:clamp(32px,7vw,112px);padding:clamp(40px,5vw,80px) 0 clamp(64px,7vw,112px)}
 .article-aside{position:sticky;top:96px;align-self:start;display:flex;flex-direction:column;font-size:15px}
@@ -417,6 +417,21 @@ td{color:var(--soft)}
 .contribution .form-state a{color:var(--amber);font-weight:600}
 .disclosure{font-size:14px;color:var(--muted)!important;margin-top:12px}
 .contribution .text-link{min-height:44px;font-size:14px;color:var(--paper);text-decoration-color:#f2f0e980}
+.feedback-form{margin:18px 0 32px;padding:24px;border-radius:10px;background:var(--ink);color:var(--paper);display:grid;gap:12px}
+.feedback-form :focus-visible{outline-color:var(--amber)}
+.feedback-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.feedback-row>div{display:grid;gap:6px}
+.feedback-form label{font-size:14px;font-weight:600;color:var(--paper)}
+.feedback-form .optional{font-weight:400;color:var(--muted)}
+.feedback-form select,.feedback-form input,.feedback-form textarea{width:100%;padding:10px 12px;border:1px solid #5b5f55;border-radius:6px;background:#0d0e0d;color:var(--paper);font:15px var(--font)}
+.feedback-form textarea{resize:vertical;min-height:112px}
+.feedback-form .button{justify-self:start;background:var(--amber);color:var(--ink);border-color:var(--amber)}
+.feedback-form .button:hover{background:#f5ca7d}
+.feedback-form .form-state:empty{display:none}
+.feedback-form .form-state{margin:0;padding:10px 12px;border:1px solid #5b5f55;border-radius:6px;font-size:14px;color:#dcdcd3}
+.feedback-form .form-state.error{border-color:#d87a61;color:#ffd0c2}
+.feedback-form .disclosure{margin:0}
+.hp-field{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 
 /* One page-load moment: the device layers settle back to front. Nothing else moves by itself. */
 @media(prefers-reduced-motion:no-preference){
@@ -517,6 +532,7 @@ td{color:var(--soft)}
   .hero .lead{font-size:17px}
   .assistant .plate-iphone-assistant{justify-self:start}
   .article-layout{gap:20px}
+  .feedback-row{grid-template-columns:1fr}
   .hero .lead{margin-bottom:16px}
   .hero-actions .button{width:100%}
   /* A phone visitor's download comes first */

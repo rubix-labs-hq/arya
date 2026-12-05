@@ -235,6 +235,7 @@ struct StartView: View {
     @Environment(\.openSettings) private var openSettings
     #endif
     @State private var gettingStartedVisible = false
+    @State private var feedbackVisible = false
     var openFolder: () -> Void
     var newProject: () -> Void
     #if os(iOS)
@@ -386,6 +387,16 @@ struct StartView: View {
                             .accessibilityIdentifier("welcome.pro")
                         }
                         #endif
+                        Button { feedbackVisible = true } label: {
+                            Label("Send feedback", systemImage: "bubble.left.and.text.bubble.right")
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        #if os(macOS)
+                        .buttonStyle(.borderless).foregroundStyle(NativeEditorStyle.accent)
+                        #endif
+                        .accessibilityHint("Share a feature idea, report a bug, or ask a question.")
+                        .accessibilityIdentifier("welcome.feedback")
                     }
                     if !visibleRecents.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
@@ -455,6 +466,10 @@ struct StartView: View {
         .preferredColorScheme(.dark)
         .sheet(isPresented: $gettingStartedVisible) {
             NativeGettingStartedSheet()
+                .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
+        }
+        .sheet(isPresented: $feedbackVisible) {
+            NativeFeedbackSheet()
                 .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
         }
     }

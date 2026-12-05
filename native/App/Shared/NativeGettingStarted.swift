@@ -1,5 +1,11 @@
 import Foundation
+import ReelKit
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 /// Local help stays available before a project or account is connected.
 struct NativeGettingStartedView: View {
@@ -223,3 +229,305 @@ private struct NativeBundledNoticeView: View {
         }
     }
 }
+
+// BEGIN FEEDBACK VIEW
+enum NativeFeedbackEnvironment {
+    static func current(bundle: Bundle = .main) -> FeedbackDiagnostics {
+        let short = (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "unknown"
+        let build = (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? ""
+        let appVersion = build.isEmpty ? short : "\(short) (\(build))"
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        let osNumber = "\(os.majorVersion).\(os.minorVersion)\(os.patchVersion > 0 ? ".\(os.patchVersion)" : "")"
+        #if targetEnvironment(macCatalyst)
+        return FeedbackDiagnostics(platform: "mac-app-store", appVersion: appVersion, osVersion: "macOS \(osNumber)", device: "Mac")
+        #elseif os(iOS)
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let platform = isPad ? "ipados" : "ios"
+        let osName = isPad ? "iPadOS" : "iOS"
+        let device = isPad ? "iPad" : "iPhone"
+        return FeedbackDiagnostics(platform: platform, appVersion: appVersion, osVersion: "\(osName) \(osNumber)", device: device)
+        #else
+        return FeedbackDiagnostics(platform: "mac-direct", appVersion: appVersion, osVersion: "macOS \(osNumber)", device: "Mac")
+        #endif
+    }
+
+    static func copyToClipboard(_ text: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+}
+
+struct NativeFeedbackView: View {
+    var onSent: (@MainActor () -> Void)? = nil
+    @State private var category: FeedbackCategory = .feature
+    @State private var message = ""
+    @State private var email = ""
+    @State private var includeDiagnostics = true
+    @State private var sending = false
+    @State private var sentID: String?
+    @State private var errorMessage: String?
+    @State private var copied = false
+
+    private static let issuesURL = URL(string: "https://github.com/rubix-labs-hq/arya/issues")!
+    private let diagnostics = NativeFeedbackEnvironment.current()
+
+    private var submission: FeedbackSubmission {
+        FeedbackSubmission(
+            category: category,
+            message: message,
+            email: email.isEmpty ? nil : email,
+            diagnostics: includeDiagnostics ? diagnostics : nil
+        )
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if let sentID {
+                    sentCard(id: sentID)
+                } else {
+                    formContent
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .background(NativeEditorStyle.background)
+        .navigationTitle("Send Feedback")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .accessibilityIdentifier("feedback.view")
+    }
+
+    private var formContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Help shape Arya")
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(NativeEditorStyle.text)
+                Text("Share a feature idea, report a bug, or tell us what would make Arya work better for your edits. No account required.")
+                    .font(.subheadline)
+                    .foregroundStyle(NativeEditorStyle.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Topic")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(NativeEditorStyle.muted)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(FeedbackCategory.allCases) { item in
+                        let selected = category == item
+                        Button { category = item } label: {
+                            Label(item.title, systemImage: item.symbol)
+                                .font(.subheadline.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? NativeEditorStyle.accentInk : NativeEditorStyle.text)
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                                .padding(.horizontal, 10)
+                                .background(selected ? NativeEditorStyle.accent : NativeEditorStyle.panelRaised,
+                                            in: RoundedRectangle(cornerRadius: 10))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .stroke(selected ? NativeEditorStyle.accent : NativeEditorStyle.line, lineWidth: 1)
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(sending)
+                        .accessibilityAddTraits(selected ? [.isSelected] : [])
+                        .accessibilityIdentifier("feedback.category.\(item.rawValue)")
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Your message")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(NativeEditorStyle.muted)
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $message)
+                        .font(.body)
+                        .foregroundStyle(NativeEditorStyle.text)
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 130)
+                        .padding(8)
+                        .disabled(sending)
+                        .accessibilityLabel("Feedback message")
+                        .accessibilityIdentifier("feedback.message")
+                    if message.isEmpty {
+                        Text(category.placeholder)
+                            .font(.body)
+                            .foregroundStyle(NativeEditorStyle.muted.opacity(0.7))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 16)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .background(NativeEditorStyle.panelRaised, in: RoundedRectangle(cornerRadius: 10))
+                .overlay { RoundedRectangle(cornerRadius: 10).stroke(NativeEditorStyle.line, lineWidth: 1) }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Email for a reply (optional)")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(NativeEditorStyle.muted)
+                TextField("you@example.com", text: $email)
+                    .textFieldStyle(.plain)
+                    #if os(iOS)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .autocorrectionDisabled()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(NativeEditorStyle.panelRaised, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10).stroke(NativeEditorStyle.line, lineWidth: 1) }
+                    .disabled(sending)
+                    .accessibilityIdentifier("feedback.email")
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Include app and device info", isOn: $includeDiagnostics)
+                    .font(.subheadline)
+                    .foregroundStyle(NativeEditorStyle.text)
+                    .disabled(sending)
+                    .accessibilityIdentifier("feedback.includeDiagnostics")
+                Text(includeDiagnostics
+                     ? "Includes \(diagnostics.summaryLine). No project files, media, or account data are sent."
+                     : "Only your topic, message, and optional email will be sent.")
+                    .font(.caption)
+                    .foregroundStyle(NativeEditorStyle.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .background(NativeEditorStyle.panel, in: RoundedRectangle(cornerRadius: 10))
+            .overlay { RoundedRectangle(cornerRadius: 10).stroke(NativeEditorStyle.line, lineWidth: 1) }
+
+            if let errorMessage {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(errorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(NativeEditorStyle.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("feedback.error")
+                    HStack(spacing: 12) {
+                        Button(copied ? "Copied" : "Copy message") {
+                            NativeFeedbackEnvironment.copyToClipboard(submission.copyableSummary())
+                            copied = true
+                        }
+                        .buttonStyle(.bordered)
+                        Link("Open GitHub Issues", destination: Self.issuesURL)
+                            .font(.footnote.weight(.semibold))
+                    }
+                }
+            }
+
+            Button(action: send) {
+                HStack(spacing: 8) {
+                    if sending { ProgressView().tint(NativeEditorStyle.accentInk) }
+                    Text(sending ? "Sending…" : "Send Feedback").font(.headline)
+                }
+                .frame(maxWidth: .infinity, minHeight: 46)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(NativeEditorStyle.accent)
+            .foregroundStyle(NativeEditorStyle.accentInk)
+            .disabled(sending || submission.trimmedMessage.count < FeedbackSubmission.minimumMessageLength)
+            .accessibilityIdentifier("feedback.submit")
+
+            HStack(spacing: 14) {
+                Text("Sent directly to the Arya team.")
+                    .font(.caption)
+                    .foregroundStyle(NativeEditorStyle.muted)
+                Spacer()
+                Link("GitHub Issues", destination: Self.issuesURL)
+                    .font(.caption.weight(.semibold))
+            }
+        }
+    }
+
+    private func sentCard(id: String) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Thanks for your feedback", systemImage: "checkmark.seal.fill")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(NativeEditorStyle.success)
+            Text("Your note was delivered to the Arya team (reference \(id)). We read every message to decide what to build and fix next.")
+                .font(.subheadline)
+                .foregroundStyle(NativeEditorStyle.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button("Send another note") {
+                    sentID = nil
+                    message = ""
+                    errorMessage = nil
+                    copied = false
+                }
+                .buttonStyle(.bordered)
+                if let onSent {
+                    Button("Done") { onSent() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(NativeEditorStyle.accent)
+                        .foregroundStyle(NativeEditorStyle.accentInk)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(NativeEditorStyle.panelRaised, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).stroke(NativeEditorStyle.line, lineWidth: 1) }
+        .accessibilityIdentifier("feedback.sent")
+    }
+
+    private func send() {
+        let current = submission
+        if let validation = current.validationError() {
+            errorMessage = validation
+            return
+        }
+        errorMessage = nil
+        copied = false
+        sending = true
+        Task { @MainActor in
+            defer { sending = false }
+            do {
+                let id = try await FeedbackClient.submit(current)
+                sentID = id
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
+struct NativeFeedbackSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var onDismiss: (@MainActor () -> Void)? = nil
+
+    private func close() {
+        if let onDismiss { onDismiss() } else { dismiss() }
+    }
+
+    var body: some View {
+        NavigationStack {
+            NativeFeedbackView(onSent: close)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") { close() }
+                            .keyboardShortcut(.cancelAction)
+                            .accessibilityIdentifier("feedback.close")
+                    }
+                }
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, idealWidth: 560, minHeight: 500, idealHeight: 620)
+        #endif
+        .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
+    }
+}
+// END FEEDBACK VIEW

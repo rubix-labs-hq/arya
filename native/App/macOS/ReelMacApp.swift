@@ -37,15 +37,22 @@ struct ReelMacApp: App {
                 .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
         }
         .defaultSize(width: 640, height: 680)
+        Window("Send Feedback", id: "feedback") {
+            NavigationStack { NativeFeedbackView() }
+                .frame(minWidth: 440, minHeight: 500)
+                .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
+        }
+        .defaultSize(width: 560, height: 620)
         Settings {
             TabView {
                 NativeAssistantSettings(assistant: session.assistant).tabItem { Label("Assistant", systemImage: "text.bubble") }
                 NativeFigmaSettings(figma: session.figma).tabItem { Label("Figma", systemImage: "square.stack") }
                 NavigationStack { NativeGettingStartedView() }.tabItem { Label("Getting started", systemImage: "questionmark.circle") }
+                NavigationStack { NativeFeedbackView() }.tabItem { Label("Feedback", systemImage: "bubble.left.and.text.bubble.right") }
                 #if ARYA_DIRECT_DISTRIBUTION
                 NativeSupportLinkView().tabItem { Label("Support Arya", systemImage: "heart") }
                 #endif
-            }.frame(width: 560, height: 460)
+            }.frame(width: 560, height: 500)
             // The accent is a light gold. Keep Settings dark like the editor so its text stays readable.
             .preferredColorScheme(.dark)
             .tint(NativeEditorStyle.accent)
@@ -55,6 +62,7 @@ struct ReelMacApp: App {
     @CommandsBuilder private var commands: some Commands {
         CommandGroup(replacing: .help) {
             Button("Arya Getting started") { openWindow(id: "getting-started") }
+            Button("Send Feedback…") { openWindow(id: "feedback") }
             #if ARYA_DIRECT_DISTRIBUTION
             Button("Support Arya…") { NativeSupportLink.open() }
             #endif

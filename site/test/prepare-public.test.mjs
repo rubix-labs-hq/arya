@@ -93,6 +93,16 @@ test('the current repository packages with complete module and asset mappings', 
   const reply = {}
   await receiver.createHandler({ secret: 'test-only' })({ method: 'GET', headers: {} }, { setHeader() {}, writeHead(status) { reply.status = status }, end() {} })
   assert.equal(reply.status, 405)
+
+  // The feedback receiver is deployed alongside the tip receiver and must load cleanly.
+  const fbBundle = join(root, 'output/.vercel/output/functions/api/feedback.func')
+  const fbSettings = JSON.parse(await readFile(join(fbBundle, '.vc-config.json'), 'utf8'))
+  assert.equal(fbSettings.handler, 'index.js')
+  const fbReceiver = createRequire(import.meta.url)(join(fbBundle, 'index.js'))
+  assert.equal(typeof fbReceiver, 'function'); assert.equal(typeof fbReceiver.createHandler, 'function')
+  const fbReply = {}
+  await fbReceiver.createHandler({ resendApiKey: 'test-only' })({ method: 'GET', headers: {} }, { setHeader() {}, writeHead(status) { fbReply.status = status }, end() {} })
+  assert.equal(fbReply.status, 405)
 })
 
 test('the hosted editor loads every stylesheet the local editor loads', async () => {

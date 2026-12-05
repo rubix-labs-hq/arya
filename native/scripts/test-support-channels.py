@@ -35,8 +35,8 @@ def text(path):
 ios_sources = [p for d in ('App/iOS', 'App/Shared', 'ReelKit/Sources') for p in (native / d).rglob('*.swift')]
 check(ios_sources, 'iOS sources found')
 for path in ios_sources:
-    # Help links and the privacy policy (required next to a subscription) are not payment destinations.
-    source = re.sub(r'https://editwitharya\.app/(?:download/#mac|install/#accounts|install/#figma|privacy/)', '', text(path))
+    # Help links, privacy policy (required next to a subscription), and the non-payment feedback endpoint.
+    source = re.sub(r'https://editwitharya\.app/(?:download/#mac|install/#accounts|install/#figma|privacy/|api/feedback|help/#feedback)', '', text(path))
     hits = WEBSITE.findall(source)
     check(not hits, f'{path.relative_to(root)} names a website payment link: {sorted(set(hits))}')
 
@@ -49,8 +49,8 @@ for d in ('web', 'core', 'agent'):
         if path.is_file() and path.suffix in {'.js', '.mjs', '.html', '.json', '.css'} and 'node_modules' not in path.parts:
             # The link validator checks the /support/ path itself but must hold no domain.
             pattern = DOMAINS if path == editor / 'web/ui/support-link.js' else WEBSITE
-            # Existing help/download links are not payment destinations.
-            source = re.sub(r'https://editwitharya\.app/(?:download/#mac|install/#accounts|install/#figma)', '', text(path))
+            # Existing help/download/feedback links are not payment destinations.
+            source = re.sub(r'https://editwitharya\.app/(?:download/#mac|install/#accounts|install/#figma|help/#feedback)', '', text(path))
             hits = pattern.findall(source)
             check(not hits, f'{path.relative_to(root)} is bundled into the apps and names {sorted(set(hits))}')
 

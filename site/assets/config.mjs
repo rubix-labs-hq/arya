@@ -32,13 +32,21 @@ export function mobileReleaseDestination(config) {
   } catch { return null; }
 }
 // App Store campaign link for one download button. `ct` names the button so App Store Connect
-// can attribute installs to it (Apple limits it to 40 characters). No provider token (`pt`) is
-// added until one is chosen. The approved destination comes from mobileReleaseDestination.
-export function appStoreCampaignURL(destination, campaign) {
+// can attribute installs to it (Apple limits it to 40 characters). When `providerToken` (`pt`)
+// is configured, Apple App Analytics attributes installs and revenue per button (`mt=8`).
+export function appStoreCampaignURL(destination, campaign, providerToken = null) {
   if (!destination) return null;
   if (!/^[a-z0-9-]{1,40}$/.test(campaign)) throw new Error(`Invalid App Store campaign token: ${campaign}`);
   const url = new URL(destination);
-  url.searchParams.set('ct', campaign);
+  if (providerToken !== null && providerToken !== undefined && providerToken !== '') {
+    const pt = String(providerToken).trim();
+    if (!/^\d{1,16}$/.test(pt)) throw new Error(`Invalid App Store provider token: ${providerToken}`);
+    url.searchParams.set('pt', pt);
+    url.searchParams.set('ct', campaign);
+    url.searchParams.set('mt', '8');
+  } else {
+    url.searchParams.set('ct', campaign);
+  }
   return url.href;
 }
 export function checkoutDestination(config, amount) {

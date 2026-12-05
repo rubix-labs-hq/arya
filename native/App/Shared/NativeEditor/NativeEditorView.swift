@@ -335,6 +335,7 @@ struct NativeEditorView: View {
     @AppStorage("editor.layout.timelineVisible") private var timelineVisible = true
     @State private var libraryVisible = false
     @State private var settingsVisible = false
+    @State private var feedbackVisible = false
     /// Set by the Ask Arya entry so the opened assistant focuses its draft once.
     @State private var assistantFocusRequest = false
     /// The compact assistant came from the wide layout's open pane, not from a request made in
@@ -445,7 +446,7 @@ struct NativeEditorView: View {
                 let trigger = model.reviewRequestTrigger
                 // The export path may land while the phone Deliver sheet is still open; the
                 // session path waits for the editor itself to be calm with no sheet up.
-                let calm = trigger == .export || (model.calmForReview && !libraryVisible && !settingsVisible)
+                let calm = trigger == .export || (model.calmForReview && !libraryVisible && !settingsVisible && !feedbackVisible)
                 guard scenePhase == .active, calm,
                       !model.supportPromptVisible,
                       !model.hasPendingSupportPrompt,
@@ -499,6 +500,10 @@ struct NativeEditorView: View {
             }
             .sheet(isPresented: $settingsVisible) {
                 NativeEditorPreferences(session: session)
+                    .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
+            }
+            .sheet(isPresented: $feedbackVisible) {
+                NativeFeedbackSheet()
                     .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
             }
             .onChange(of: model.mobilePanel) { _, next in
@@ -1407,6 +1412,8 @@ struct NativeEditorView: View {
                 Button("Figma") { select(.figma, compact: compact) }
                 Button("Transcript") { select(.transcript, compact: compact) }
                 if compact { Button("Settings") { settingsVisible = true }.keyboardShortcut(",", modifiers: [.command]) }
+                Button("Send feedback") { feedbackVisible = true }
+                    .accessibilityIdentifier("editor.menu.feedback")
             }
             Section("Layout") {
                 Toggle("Show timeline", isOn: $timelineVisible)
@@ -1828,6 +1835,7 @@ private struct NativeEditorPreferences: View {
     @Environment(\.dismiss) private var dismiss
     @State private var section = "assistant"
     @State private var gettingStartedVisible = false
+    @State private var feedbackVisible = false
     #if os(iOS)
     @State private var supportVisible = false
     @ObservedObject private var proStore = NativeProStore.shared
@@ -1877,6 +1885,20 @@ private struct NativeEditorPreferences: View {
                 .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
             }
             #endif
+            Button { feedbackVisible = true } label: {
+                HStack {
+                    Label("Send feedback", systemImage: "bubble.left.and.text.bubble.right")
+                    Spacer()
+                    Text("Ideas & bugs").font(.footnote).foregroundStyle(NativeEditorStyle.muted)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(NativeEditorStyle.muted)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 18)
+            .accessibilityHint("Share a feature idea, report a bug, or ask a question.")
+            .accessibilityIdentifier("settings.feedback")
             Rectangle().fill(NativeEditorStyle.line).frame(height: 1)
             if section == "assistant" { NativeAssistantSettings(assistant: session.assistant) }
             else if section == "figma" { NativeFigmaSettings(figma: session.figma) }
@@ -1892,6 +1914,10 @@ private struct NativeEditorPreferences: View {
         .background(NativeEditorStyle.panel)
         .sheet(isPresented: $gettingStartedVisible) {
             NativeGettingStartedSheet()
+                .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
+        }
+        .sheet(isPresented: $feedbackVisible) {
+            NativeFeedbackSheet()
                 .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
         }
     }
