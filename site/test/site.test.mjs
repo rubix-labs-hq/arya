@@ -70,17 +70,30 @@ test('focus, reduced motion and readable color tokens exist',async()=>{
   assert.ok(css.includes(':focus-visible'));assert.ok(css.includes('prefers-reduced-motion'));assert.ok(css.includes('max-width:650px'));
   const luminance=hex=>{const rgb=hex.match(/.{2}/g).map(c=>parseInt(c,16)/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4);return .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];};
   const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
-  for(const [a,b] of [['f2f0e9','151615'],['b5b8ae','151615'],['b5b8ae','20211f'],['151615','efbc68'],['586050','f2f0e9'],['6b4a16','f2f0e9']])assert.ok(contrast(a,b)>=4.5,`${a}/${b}`);
+  for(const [a,b] of [['f2f0e9','151615'],['b5b8ae','151615'],['b5b8ae','20211f'],['151615','efbc68'],['586050','f2f0e9'],['6b4a16','f2f0e9'],['9ca096','0d0e0d']])assert.ok(contrast(a,b)>=4.5,`${a}/${b}`);
+  // Non-text UI control boundaries meet WCAG 2.1 AA 3:1 contrast.
+  for(const [a,b] of [['6d7267','151615'],['6d7267','0d0e0d'],['7a7f71','f2f0e9']])assert.ok(contrast(a,b)>=3.0,`${a}/${b}`);
+  assert.ok(css.includes('.skip-link:focus-visible{'));
+  assert.ok(css.includes('.feedback-form input::placeholder,.feedback-form textarea::placeholder{color:#9ca096;opacity:1}'));
+  assert.ok(css.includes('.feedback-form [aria-invalid=true]{border-color:#ff9b8a}'));
+  assert.ok(css.includes('.amount-input:has([aria-invalid=true]){border-color:#ff9b8a}'));
 });
 test('375px phone layout prevents horizontal overflow and keeps tap targets at least 44px',async()=>{
   const css=await readFile(join(root,'assets/site.css'),'utf8');
   const download=await readFile(join(root,'download/index.html'),'utf8');
+  const help=await readFile(join(root,'help/index.html'),'utf8');
   assert.ok(css.includes('.article-layout{grid-template-columns:minmax(0,1fr)}'),'.article-layout must use minmax(0,1fr) to prevent mobile overflow');
   assert.ok(css.includes('.hash,#release-description{overflow-wrap:anywhere;word-break:break-word}'),'SHA-256 hash and release description must wrap on narrow screens');
   assert.ok(download.includes('<code class="hash" id="release-checksum">'),'download page SHA-256 must use .hash class');
+  assert.ok(download.includes('id="copy-checksum-status" role="status" aria-live="polite"'),'checksum copy status must announce to screen readers');
   assert.ok(css.includes('.button.small{min-height:44px;padding:8px 14px;font-size:14.5px;border-radius:7px}'),'.button.small must be at least 44px tall');
   assert.ok(css.includes('.footer-nav a{display:inline-flex;align-items:center;min-height:44px;min-width:44px'),'.footer-nav links must meet 44x44 tap target');
   assert.ok(css.includes('.article-aside a{display:flex;align-items:center;min-height:44px;min-width:44px'),'.article-aside links must meet 44x44 tap target');
+  assert.ok(css.includes('.feedback-form select,.feedback-form input,.feedback-form textarea{width:100%;min-height:48px;'),'feedback form fields must be at least 48px tall');
+  assert.ok(css.includes('.article li a:not(.button):not(.text-link),.edition>p a:not(.button):not(.text-link){display:inline-flex;align-items:center;gap:4px;min-height:44px;min-width:44px;vertical-align:middle}'),'edition links must meet 44x44 tap target on mobile');
+  assert.ok(css.includes('@media(pointer:coarse){'), 'touch devices wider than phones must also keep 44px link targets');
+  assert.match(help, /id="feedback-message"[^>]*aria-describedby="feedback-state"/);
+  assert.match(help, /id="feedback-email"[^>]*aria-describedby="feedback-state"/);
   assert.match(download, /class="button small header-download" href="\/download\/" aria-current="page">Downloads<\/a>/);
 });
 test('font distributions include their actual licenses',async()=>{
@@ -119,8 +132,18 @@ test('public site copy, scripts and README avoid em dashes and distinguish Mac A
   for (const name of files) {
     assert.ok(!(await readFile(join(root, name), 'utf8')).includes('—'), `em dash in site/${name}`);
   }
-  const readme = await readFile(join(root, '../README.md'), 'utf8');
-  assert.ok(!readme.includes('—'), 'em dash in README.md');
+  for (const name of ['../README.md', '../CONTRIBUTING.md', '../SUPPORT.md', '../docs/README.md']) {
+    assert.ok(!(await readFile(join(root, name), 'utf8')).includes('—'), `em dash in ${name}`);
+  }
+  const contributing = await readFile(join(root, '../CONTRIBUTING.md'), 'utf8');
+  assert.ok(contributing.includes('Reel Mac App Store'));
+  assert.ok(contributing.includes('npm test --prefix services/feedback'));
+  for (const name of ['404.html', ...routes.map(route => join(route, 'index.html'))]) {
+    const html = await readFile(join(root, name), 'utf8');
+    // Decorative arrow indicators must stay hidden from screen readers.
+    const visibleArrows = html.replace(/<span aria-hidden="true">[^<]*<\/span>/g, '');
+    assert.ok(!/[↗→]/.test(visibleArrows), `unhidden decorative arrow in site/${name}`);
+  }
   const install = await readFile(join(root, 'install/index.html'), 'utf8');
   assert.ok(install.includes('The Mac App Store build does not launch local CLIs directly.'));
   assert.ok(install.includes('direct Mac download also accepts an Anthropic API key under Advanced'));

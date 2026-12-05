@@ -33,7 +33,7 @@ export async function preparePublicOutput({ repoRoot = defaultRoot, outputRoot =
   const pages = JSON.parse(await confinedRead(root, 'site/public-files.json'))
   if (!Array.isArray(pages) || !pages.length) throw Error('Website allowlist is empty')
   for (const name of pages) {
-    if (!relative(name) || !(/^(?:index|404)\.html$/.test(name) || new RegExp(`^(?:${sections.join('|')})/index\\.html$`).test(name) || ['config.json', 'robots.txt', 'llms.txt', 'llms-full.txt', 'favicon.ico'].includes(name) || /^assets\/[A-Za-z0-9._/-]+\.(?:mjs|css|svg|png|jpg|webp|mp4|ttf|woff2?|json|txt)$/.test(name))) throw Error(`Unexpected website file: ${name}`)
+    if (!relative(name) || !(/^(?:index|404)\.html$/.test(name) || new RegExp(`^(?:${sections.join('|')})/index\\.html$`).test(name) || ['config.json', 'robots.txt', 'llms.txt', 'llms-full.txt', 'favicon.ico', 'site.webmanifest'].includes(name) || /^assets\/[A-Za-z0-9._/-]+\.(?:mjs|css|svg|png|jpg|webp|mp4|ttf|woff2?|json|txt)$/.test(name))) throw Error(`Unexpected website file: ${name}`)
     await add(`site/${name}`, name)
   }
   const indexing = JSON.parse(files.get('config.json')?.toString('utf8') ?? '{}').indexing === true
@@ -91,6 +91,7 @@ export async function preparePublicOutput({ repoRoot = defaultRoot, outputRoot =
     { src: '/editor(?:/.*)?', headers: { 'Content-Security-Policy': editor, 'X-Robots-Tag': 'noindex, nofollow' }, continue: true },
     { src: '/assets/(.*)', headers: { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400' }, continue: true },
     { src: '/favicon\\.ico', headers: { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400' }, continue: true },
+    { src: '/site\\.webmanifest', headers: { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400', 'Content-Type': 'application/manifest+json; charset=utf-8' }, continue: true },
     // Each page has one address, the one in its canonical link and the sitemap. Without the slash a
     // section would otherwise answer at a second URL with the same content.
     { src: `^/(${sections.join('|')})$`, status: 308, headers: { Location: '/$1/' } },

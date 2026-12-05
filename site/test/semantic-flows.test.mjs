@@ -18,7 +18,7 @@ class Element {
   constructor(properties = {}) {
     this.listeners = {}; this.attributes = {}; this.children = []; this.dataset = {};
     this.disabled = true; this.textContent = ''; this.classes = new Set();
-    this.classList = { add: (...values) => values.forEach(value => this.classes.add(value)), remove: (...values) => values.forEach(value => this.classes.delete(value)), toggle: (value, enabled) => enabled ? this.classes.add(value) : this.classes.delete(value) };
+    this.classList = { add: (...values) => values.forEach(value => this.classes.add(value)), remove: (...values) => values.forEach(value => this.classes.delete(value)), contains: value => this.classes.has(value), toggle: (value, enabled) => enabled ? this.classes.add(value) : this.classes.delete(value) };
     Object.assign(this, properties);
   }
   addEventListener(type, callback) { this.listeners[type] = callback; }
@@ -55,6 +55,7 @@ test('the static illustration has disabled controls and a local script explanati
   const controls = [...html.matchAll(/<button\b[^>]*\bdata-layer(?:=|-action)[^>]*>/g)].map(match => match[0]);
   assert.equal(controls.length, 4);
   assert.ok(controls.every(control => /\bdisabled(?:\s|>)/.test(control)));
+  assert.ok(controls.every(control => /\btype="button"/.test(control)));
   const study = html.slice(html.indexOf('<div class="layer-study-body">'), html.indexOf('<div class="wrap"><section class="closing">'));
   assert.match(study, /<noscript><p>Layer controls need JavaScript\./);
 });
@@ -125,6 +126,84 @@ test('mobile navigation keeps focus on the selected section and preserves modifi
   f.links[0].listeners.click({});
   assert.equal(f.menuButton.getAttribute('aria-expanded'), 'false');
   assert.equal(f.document.activeElement, f.suite);
+});
+
+test('clicking outside the open mobile navigation closes it while internal clicks keep it open', async () => {
+  const f = await handlers();
+  f.menuButton.listeners.click();
+  assert.equal(f.menuButton.getAttribute('aria-expanded'), 'true');
+  f.document.listeners.click({ target: f.menu });
+  assert.equal(f.menuButton.getAttribute('aria-expanded'), 'true');
+  f.document.listeners.click({ target: f.outside });
+  assert.equal(f.menuButton.getAttribute('aria-expanded'), 'false');
+  assert.ok(!f.menu.classes.has('is-open'));
+});
+
+test('copying the SHA-256 checksum announces success and failure through the live status region', async () => {
+  const button = new Element({ hidden: true, textContent: 'Copy SHA-256' });
+  const status = new Element({ textContent: '' });
+  const checksum = new Element({ textContent: 'a'.repeat(64) });
+  const selectors = { '#copy-checksum': button, '#copy-checksum-status': status, '#release-checksum': checksum };
+  const document = { documentElement: new Element(), querySelector: s => selectors[s] ?? null, querySelectorAll: () => [], addEventListener() {}, createTextNode: textContent => new Element({ textContent }), createElement: () => new Element() };
+  let shouldFail = false;
+  let copied = '';
+  const timers = new Map();
+  let nextTimer = 1;
+  const context = {
+    document,
+    navigator: { clipboard: { writeText: async value => { if (shouldFail) throw new Error('denied'); copied = value; } } },
+    contributionAmount, checkoutDestination, releaseDestination, safeDestination, AbortController,
+    fetch: async () => ({ ok: true, json: async () => defaults }),
+    setTimeout: fn => { const id = nextTimer++; timers.set(id, fn); return id; },
+    clearTimeout: id => { timers.delete(id); },
+  };
+  vm.createContext(context);
+  vm.runInContext(`${source}\nglobalThis.loaded = configLoad;`, context);
+  await context.loaded;
+  assert.equal(button.hidden, false);
+  await button.listeners.click();
+  assert.equal(copied, 'a'.repeat(64));
+  assert.equal(button.textContent, 'Copied');
+  assert.equal(status.textContent, 'SHA-256 checksum copied to clipboard.');
+  // A failure during the reset window cancels the pending success reset timer.
+  shouldFail = true;
+  await button.listeners.click();
+  assert.equal(button.textContent, 'Copy failed');
+  assert.equal(status.textContent, 'Could not copy SHA-256 checksum.');
+  for (const fn of [...timers.values()]) fn();
+  assert.equal(button.textContent, 'Copy failed');
+  assert.equal(status.textContent, 'Could not copy SHA-256 checksum.');
+  // A subsequent success restores the reset timer cleanly.
+  shouldFail = false;
+  await button.listeners.click();
+  assert.equal(button.textContent, 'Copied');
+  for (const fn of [...timers.values()]) fn();
+  assert.equal(button.textContent, 'Copy SHA-256');
+  assert.equal(status.textContent, '');
+});
+
+test('editing a feedback field clears stale validation error text from the shared status region', async () => {
+  const message = new Element({ value: 'hi' });
+  const email = new Element({ value: '' });
+  const state = new Element({ textContent: '' });
+  const submit = new Element();
+  const children = { '#feedback-message': message, '#feedback-email': email, '#feedback-state': state, '[type=submit]': submit };
+  const form = new Element({ querySelector: s => children[s] ?? null, querySelectorAll: () => [message, email, submit] });
+  const document = { documentElement: new Element(), activeElement: null, querySelector: s => s === '#feedback-form' ? form : null, querySelectorAll: () => [], addEventListener() {}, createTextNode: textContent => new Element({ textContent }), createElement: () => new Element() };
+  for (const el of [form, message, email, state, submit]) el.ownerDocument = document;
+  const context = { document, contributionAmount, checkoutDestination, releaseDestination, safeDestination, AbortController, fetch: async () => ({ ok: true, json: async () => defaults }), setTimeout: () => 1, clearTimeout() {} };
+  vm.createContext(context);
+  vm.runInContext(`${source}\nglobalThis.loaded = configLoad;`, context);
+  await context.loaded;
+  await form.listeners.submit({ preventDefault() {} });
+  assert.equal(message.getAttribute('aria-invalid'), 'true');
+  assert.ok(state.classes.has('error'));
+  assert.match(state.textContent, /at least 5 characters/);
+  message.value = 'Please add AV1 export';
+  message.listeners.input();
+  assert.equal(message.getAttribute('aria-invalid'), null);
+  assert.ok(!state.classes.has('error'));
+  assert.equal(state.textContent, '');
 });
 
 async function generated(config) {

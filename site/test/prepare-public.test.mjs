@@ -48,6 +48,7 @@ test('static package contains only explicit files and separates editor CSP from 
   for (const path of ['/download/', '/downloads', '/download/x', '/', '/editor']) assert.ok(!new RegExp(sectionRedirect.src).test(path), path)
   assert.equal(config.routes.filter(route => route.status === 308).length, 2)
   assert.deepEqual(config.routes.find(route => route.src === '/favicon\\.ico')?.headers, { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400' })
+  assert.deepEqual(config.routes.find(route => route.src === '/site\\.webmanifest')?.headers, { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400', 'Content-Type': 'application/manifest+json; charset=utf-8' })
   for (const path of ['editor/server.mjs', '.env', 'receipt.json']) await assert.rejects(access(join(f.output, '.vercel/output/static', path)))
 })
 test('search indexing follows the site config and always excludes the editor', async t => {
@@ -90,6 +91,7 @@ test('the current repository packages with complete module and asset mappings', 
   t.after(() => rm(root, { recursive: true, force: true }))
   const result = await preparePublicOutput({ outputRoot: join(root, 'output') })
   assert.ok(result.fileCount > 169); assert.equal(result.files.some(row => row.target === 'editor/index.html'), true)
+  assert.equal(result.files.some(row => row.target === 'site.webmanifest'), true)
   // The tip receiver is deployed as this bundle, so it has to be packaged and has to load.
   const bundle = join(root, 'output/.vercel/output/functions/api/tips/webhook.func')
   const settings = JSON.parse(await readFile(join(bundle, '.vc-config.json'), 'utf8'))
