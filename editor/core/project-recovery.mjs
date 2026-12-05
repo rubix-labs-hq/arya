@@ -174,14 +174,23 @@ export class ProjectRecovery {
     if (phase === 'published') recoveryProject(text)
     const family = this.family(true), digest = hash(text), inventory = this.inventory(family)
     const existing = inventory.records.find(record => record.phase === phase && record.sha256 === digest)
-    if (existing) return existing
-    const id = this.makeID(), createdAt = new Date(this.now()).toISOString()
+    // Saving a state that already has a copy (after Undo, or a value set back) makes that state the
+    // newest again. The copy is captured anew and its older pair retired, so the list shows it first
+    // and retention deletes older states before it. The newest copy, a copy the caller protects and a
+    // preserved original are kept as they are.
+    const newest = inventory.records.find(record => record.phase === 'published')
+    const stale = existing && phase === 'published' && existing !== newest && !protectedIDs.includes(existing.id) ? existing : null
+    if (existing && !stale) return existing
+    // Two captures in one millisecond would otherwise tie and list in random order.
+    const id = this.makeID(), createdAt = new Date(Math.max(this.now(), phase === 'published' && newest ? Date.parse(newest.createdAt) + 1 : -Infinity)).toISOString()
     const receipt = { protocol: 1, kind: 'arya-project-recovery', host: 'browser', familyID: family.familyID, rootIdentity: this.rootIdentity, id, createdAt, phase, sha256: digest, bytes: Buffer.byteLength(text), sourceSHA256 }
     const encoded = JSON.stringify(receipt) + '\n', needed = receipt.bytes + Buffer.byteLength(encoded)
+    // The stale pair is retired after the new one is written, so its room is counted as free here.
     let bytes = inventory.bytes, files = inventory.files, count = inventory.records.filter(record => record.phase === 'published').length
+    if (stale) { bytes -= stale.bytes + Number(stale.receiptStat.size); files -= 2; count-- }
     for (const record of [...inventory.records].reverse()) {
       if (bytes + needed <= this.limits.totalBytes && files + 2 <= this.limits.files && (phase !== 'published' || count < this.limits.published)) break
-      if (record.phase !== 'published' || protectedIDs.includes(record.id)) continue
+      if (record === stale || record.phase !== 'published' || protectedIDs.includes(record.id)) continue
       this.removeRecord(record); bytes -= record.bytes + Number(record.receiptStat.size); files -= 2; count--
     }
     if (files + 2 > this.limits.files) throw failure('Recovery storage has too many files for a new snapshot pair')
@@ -196,6 +205,8 @@ export class ProjectRecovery {
       for (const [file, owned] of [[receiptFile, receiptStat], [snapshotFile, snapshotStat]]) if (owned) { try { if (same(owned, this.disk.lstatSync(guardedOutput(this.root, file), { bigint: true }))) this.disk.unlinkSync(file) } catch {} }
       throw error
     }
+    // A pair that changed since the scan stays. Retention prunes it later like any other copy.
+    if (stale) { try { this.removeRecord(stale) } catch {} }
     return { ...receipt, text, receiptFile, snapshotFile, receiptStat, snapshotStat }
   }
 
