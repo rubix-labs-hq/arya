@@ -27,7 +27,7 @@ struct NativeMobilePresentation {
         let sessionID: String
     }
     struct SheetRequest: Identifiable, Equatable {
-        enum Kind: Equatable { case newProject, assistantSettings, gettingStarted, support }
+        enum Kind: Equatable { case newProject, assistantSettings, gettingStarted, support, feedback }
         let id = UUID()
         let kind: Kind
     }
@@ -156,6 +156,7 @@ struct ReelIOSApp: App {
                             Button("Assistant settings") { presentation.presentSheet(.assistantSettings) }
                             Button("Getting started") { presentation.presentSheet(.gettingStarted) }
                             Button("Arya Pro") { presentation.presentSheet(.support) }
+                            Button("Send feedback") { presentation.presentSheet(.feedback) }
                             Button("Native editor") { session.useWebEditor = false }
                         } label: {
                             Image(systemName: "folder").padding(10)
@@ -190,6 +191,10 @@ struct ReelIOSApp: App {
                         }
                         .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
                         .id(route.id)
+                    case .feedback:
+                        NativeFeedbackSheet(onDismiss: { presentation.dismissSheet(route) })
+                            .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
+                            .id(route.id)
                     }
                 }
         }
@@ -197,6 +202,7 @@ struct ReelIOSApp: App {
             CommandGroup(replacing: .help) {
                 Button("Arya Getting started") { presentation.presentSheet(.gettingStarted) }
                 Button("Arya Pro") { presentation.presentSheet(.support) }
+                Button("Send Feedback…") { presentation.presentSheet(.feedback) }
             }
             CommandGroup(replacing: .newItem) {
                 Button("New Project…") { presentation.presentSheet(.newProject) }.keyboardShortcut("n")

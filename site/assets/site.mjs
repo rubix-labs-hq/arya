@@ -240,6 +240,73 @@ accessForm?.addEventListener('submit',event=>{
 });
 if (accessForm) accessForm.querySelectorAll('input, select, textarea, [type=submit]').forEach(control => { control.disabled=false; });
 
+const feedbackForm = document.querySelector('#feedback-form');
+if (feedbackForm) {
+  const feedbackCategory = feedbackForm.querySelector('#feedback-category');
+  const feedbackPlatform = feedbackForm.querySelector('#feedback-platform');
+  const feedbackMessage = feedbackForm.querySelector('#feedback-message');
+  const feedbackEmail = feedbackForm.querySelector('#feedback-email');
+  const feedbackWebsite = feedbackForm.querySelector('#feedback-website');
+  const feedbackState = feedbackForm.querySelector('#feedback-state');
+  const feedbackSubmit = feedbackForm.querySelector('[type=submit]');
+
+  feedbackForm.querySelectorAll('input, select, textarea, [type=submit]').forEach(control => { control.disabled = false; });
+  feedbackMessage?.addEventListener('input', () => { feedbackMessage.removeAttribute('aria-invalid'); feedbackState?.classList.remove('error'); });
+  feedbackEmail?.addEventListener('input', () => { feedbackEmail.removeAttribute('aria-invalid'); feedbackState?.classList.remove('error'); });
+
+  feedbackForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!feedbackMessage || !feedbackState || !feedbackSubmit) return;
+    feedbackState.classList.remove('error');
+    const message = String(feedbackMessage.value).trim();
+    const email = String(feedbackEmail?.value ?? '').trim();
+    if (message.length < 5) {
+      feedbackState.textContent = 'Please enter at least 5 characters of feedback.';
+      feedbackState.classList.add('error');
+      feedbackMessage.setAttribute('aria-invalid', 'true');
+      feedbackMessage.focus();
+      return;
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      feedbackState.textContent = 'Enter a valid email address, or leave it blank.';
+      feedbackState.classList.add('error');
+      feedbackEmail?.setAttribute('aria-invalid', 'true');
+      feedbackEmail?.focus();
+      return;
+    }
+    feedbackSubmit.disabled = true;
+    feedbackState.textContent = 'Sending feedback…';
+    try {
+      const response = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          category: feedbackCategory?.value || 'other',
+          platform: feedbackPlatform?.value || 'site',
+          message,
+          ...(email ? { email } : {}),
+          ...(feedbackWebsite?.value ? { website: feedbackWebsite.value } : {}),
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        feedbackState.textContent = result.message || 'Could not send feedback right now. Please try again or use the GitHub issue tracker below.';
+        feedbackState.classList.add('error');
+        return;
+      }
+      feedbackMessage.value = '';
+      feedbackState.textContent = result.id
+        ? `Thanks — your feedback was sent (reference ${result.id}).`
+        : 'Thanks — your feedback was sent.';
+    } catch {
+      feedbackState.textContent = 'Could not reach the feedback server. Please try again or use the GitHub issue tracker below.';
+      feedbackState.classList.add('error');
+    } finally {
+      feedbackSubmit.disabled = false;
+    }
+  });
+}
+
 // The six-page rail marks the chapter on screen. Without this script the links still work.
 const railLinks = [...document.querySelectorAll('.page-rail a')];
 if (railLinks.length && typeof IntersectionObserver === 'function') {

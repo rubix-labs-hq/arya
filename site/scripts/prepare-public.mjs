@@ -106,7 +106,17 @@ export async function preparePublicOutput({ repoRoot = defaultRoot, outputRoot =
     await confinedRead(root, 'services/tips/webhook.cjs')
     const { buildTipsFunction } = await import(pathToFileURL(join(root, 'services/tips/build.mjs')))
     await mkdir(join(build, 'functions/api/tips'), { recursive: true })
-    functions = await buildTipsFunction(join(build, 'functions/api/tips/webhook.func'))
+    functions.push(...await buildTipsFunction(join(build, 'functions/api/tips/webhook.func')))
+  }
+  let hasFeedbackReceiver = false
+  try { await confinedRead(root, 'services/feedback/package.json'); hasFeedbackReceiver = true }
+  catch (error) { if (error.code !== 'ENOENT') throw error }
+  if (hasFeedbackReceiver) {
+    await confinedRead(root, 'services/feedback/build.mjs')
+    await confinedRead(root, 'services/feedback/feedback.cjs')
+    const { buildFeedbackFunction } = await import(pathToFileURL(join(root, 'services/feedback/build.mjs')))
+    await mkdir(join(build, 'functions/api'), { recursive: true })
+    functions.push(...await buildFeedbackFunction(join(build, 'functions/api/feedback.func')))
   }
   const receipt = { owner: 'arya-public-static-builder-v1', status: 'prepared-not-deployed', buildConfigSHA256: sha(Buffer.from(buildConfig)), fileCount: files.size, fingerprint: sha(Buffer.from(JSON.stringify([...inventory, ...functions]))), files: inventory, functions }
   await writeFile(join(output, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx' })

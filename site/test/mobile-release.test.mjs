@@ -200,10 +200,12 @@ test('invalid mobile release readiness or malformed App Store URL fails build cl
   }
 });
 
-test('App Store campaign links add one ct token and reject unsafe tokens', () => {
+test('App Store campaign links add ct (and pt/mt when providerToken is set) and reject unsafe tokens', () => {
   const base = 'https://apps.apple.com/us/app/arya-video-editor/id6826357116';
   assert.equal(appStoreCampaignURL(base, 'site-home-hero'), `${base}?ct=site-home-hero`);
   assert.equal(appStoreCampaignURL(`${base}?ct=old`, 'site-download'), `${base}?ct=site-download`);
+  assert.equal(appStoreCampaignURL(base, 'site-download', '127784283'), `${base}?pt=127784283&ct=site-download&mt=8`);
   assert.equal(appStoreCampaignURL(null, 'site-download'), null);
   for (const bad of ['', 'Site', 'a&pt=1', 'x'.repeat(41)]) assert.throws(() => appStoreCampaignURL(base, bad));
+  for (const badPt of ['abc', '123&x=1', '1'.repeat(17)]) assert.throws(() => appStoreCampaignURL(base, 'site-download', badPt));
 });
