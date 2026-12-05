@@ -105,7 +105,11 @@ The official website is https://editwitharya.app. Browser projects are stored pe
 - Select clips, a title or a range and say what should change.
 - The assistant reads the project, can look at rendered frames and edits through the same operations as the timeline. Undo reverses its edits.
 - In the local browser editor, each request also carries your first request and the latest messages of the conversation, and the assistant can read older saved messages when it needs them.
-- Sign in with ChatGPT to use your own ChatGPT plan, or connect your own Claude Code, Codex or Google Antigravity account through the provider's official sign-in. Arya includes no AI credits.
+- Use your own AI account. Arya includes no AI credits, and your provider sets model access, limits and billing.
+  - **Mac app and local browser editor:** sign in with ChatGPT, or connect Claude Code, Codex or Google Antigravity (CLI 1.4.6 or newer). Install the CLI from its provider first, then sign in through Arya's Assistant settings.
+  - **iPhone and iPad:** sign in with ChatGPT, add an Anthropic API key (billed by Anthropic), or connect to Arya on a Mac over HTTPS to use a CLI account. Desktop CLIs cannot run on the device.
+  - Arya has no Claude account sign-in button. Use Claude through Claude Code or an Anthropic API key.
+  - Setup steps are in the [install guide](https://editwitharya.app/install/#accounts).
 - Optional. Editing and export never need an assistant.
 
 ### Where each feature runs

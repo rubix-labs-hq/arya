@@ -130,7 +130,7 @@ test('the assistant leads navigation, the phone hero can lead with the App Store
     assert.ok(css.includes('.hero-actions .hero-ios,.closing-actions .closing-ios{order:-1;'));
   }
   assert.ok(install.includes('choose <strong>Continue with ChatGPT</strong> and sign in on OpenAI’s page. If Arya does not switch to ChatGPT by itself, choose <strong>Use ChatGPT</strong>.'));
-  assert.ok((await readFile(join(root,'llms.txt'),'utf8')).includes("A built-in assistant in the native apps edits with the user's own AI account. The hosted browser editor has none."));
+  assert.ok((await readFile(join(root,'llms.txt'),'utf8')).includes("A built-in assistant in the native apps and the locally run browser editor edits with the user's own AI account. The hosted browser editor has none."));
 });
 test('layout rules keep the closing copy, the hero buttons, the page names and each edition card readable',async()=>{
   const css=await readFile(join(root,'assets/site.css'),'utf8'),download=await readFile(join(root,'download/index.html'),'utf8');

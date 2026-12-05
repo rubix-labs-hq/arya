@@ -1,6 +1,6 @@
 # Arya
 
-> Arya is an open-source video and motion editor. Projects remain editable. The Mac download and the browser editor are free. In the App Store edition, editing and 1080p export are free, and Arya Pro adds 4K, ProRes and HDR export. Optional website tips and Arya Pro support development. A built-in assistant in the native apps edits with the user's own AI account. The hosted browser editor has none.
+> Arya is an open-source video and motion editor. Projects remain editable. The Mac download and the browser editor are free. In the App Store edition, editing and 1080p export are free, and Arya Pro adds 4K, ProRes and HDR export. Optional website tips and Arya Pro support development. A built-in assistant in the native apps and the locally run browser editor edits with the user's own AI account. The hosted browser editor has none.
 
 ## Availability
 
