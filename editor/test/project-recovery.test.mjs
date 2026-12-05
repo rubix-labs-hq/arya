@@ -450,3 +450,20 @@ test('copies captured within one millisecond stay in capture order', t => {
   recovery.capture(text('Two'))
   assert.deepEqual(recovery.list().snapshots.map(snapshot => snapshot.name), ['Two', 'Four', 'Three', 'One'])
 })
+
+test('recapturing an earlier state stays inside the file budget even when the old pair cannot be removed', t => {
+  const { root } = folder(t), blocked = new Set()
+  const disk = { ...fs, unlinkSync: file => { if (blocked.has(path.basename(file))) throw new Error('fixture busy file'); return fs.unlinkSync(file) } }
+  // Eight entries: the identity file, the lock and three snapshot pairs.
+  const recovery = new ProjectRecovery(root, { disk, limits: { ...RECOVERY_LIMITS, files: 8 }, now: (() => { let n = 0; return () => ++n * 1000 })() })
+  const first = recovery.capture(text('A')); recovery.capture(text('B')); recovery.capture(text('C'))
+  assert.equal(fs.readdirSync(recovery.directory).length, 8)
+  for (const name of [first.receiptFile, first.snapshotFile]) blocked.add(path.basename(name))
+  recovery.capture(text('A'))
+  assert.equal(fs.readdirSync(recovery.directory).length, 8)
+  assert.deepEqual(recovery.list().snapshots.map(snapshot => snapshot.name), ['A', 'C', 'A'])
+  blocked.clear()
+  recovery.capture(text('D'))
+  assert.equal(fs.readdirSync(recovery.directory).length, 8)
+  assert.deepEqual(recovery.list().snapshots.map(snapshot => snapshot.name), ['D', 'A', 'C'])
+})

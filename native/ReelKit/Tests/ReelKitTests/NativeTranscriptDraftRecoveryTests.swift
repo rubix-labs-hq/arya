@@ -139,4 +139,11 @@ final class NativeTranscriptDraftRecoveryTests: XCTestCase {
         XCTAssertTrue(try draftFiles(folder).contains(hiding + ".json"))
         XCTAssertEqual((try context(folder)["offers"] as? [[String: Any]])?.count, 0)
     }
+    func testDiscardRecordWhoseRetiredDraftNoLongerVerifiesIsKept() throws {
+        let folder = try fixture(), old = try checkpoint(folder), oldID = old["id"] as! String
+        let hiding = try tombstone(folder, parent: oldID)
+        try Data("{\"damaged\":".utf8).write(to: folder.root.appendingPathComponent(".reel/transcript-drafts/" + oldID + ".json"))
+        _ = try action("discard", id: try checkpoint(folder)["id"] as! String, folder: folder)
+        XCTAssertTrue(try draftFiles(folder).contains(hiding + ".json"))
+    }
 }

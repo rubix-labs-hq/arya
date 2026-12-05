@@ -67,3 +67,10 @@ test('forward and speed-changed multicam clips keep their timing', () => {
   assert.equal(multicamTime(forward, 1.5), 1.5)
   assert.equal(multicamTime({ ...forward, reverse: true }, 1.5), 2.5)
 })
+
+test('a cut on a reversed multicam clip is refused instead of switching angles before the playhead', () => {
+  const p = project()
+  assert.throws(() => applyOps(p, [{ op: 'multicam_cut', id: 'mc', at: 2, angle: 0 }]), /plays in reverse/)
+  const forward = applyOps(project({ reverse: false }), [{ op: 'multicam_cut', id: 'mc', at: 2, angle: 0 }]).project
+  assert.deepEqual(forward.tracks.flatMap(t => t.clips).find(c => c.id === 'mc').cuts, [{ t: 0, angle: 0 }, { t: 1, angle: 1 }, { t: 2, angle: 0 }])
+})

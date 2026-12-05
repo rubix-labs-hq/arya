@@ -178,7 +178,7 @@ public enum NativeTranscriptDraftStore {
         var sessions: [String: Int] = [:]
         for record in state.records { if let id = identifier(record.fields["sessionID"]) { sessions[id, default: 0] += 1 } }
         let settled = state.records.filter { record in
-            guard record.fields["kind"] as? String == "discard", let id = identifier(record.fields["sessionID"]) else { return false }
+            guard record.fields["kind"] as? String == "discard", let id = identifier(record.fields["sessionID"]), identifier(record.fields["parent"]) != nil else { return false }
             return id != session && sessions[id] == 1
         }
         guard !settled.isEmpty else { return state }
@@ -187,6 +187,10 @@ public enum NativeTranscriptDraftStore {
         defer { Darwin.close(dirfd) }
         var removed = Set<String>(), files = state.files, bytes = state.bytes
         for old in settled {
+            // The retired draft may still be on disk even when it no longer verifies, so a discard
+            // whose parent file remains keeps hiding it.
+            var parent = Darwin.stat()
+            if fstatat(dirfd, identifier(old.fields["parent"])! + ".json", &parent, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT { continue }
             let name = old.file.lastPathComponent, oldFD = openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
             if oldFD < 0 { continue }
             defer { Darwin.close(oldFD) }

@@ -154,7 +154,9 @@ export function createTranscriptDraftStore({ root, resolveMedia, readTranscript,
     for (const record of state.records) sessions.set(record.sessionID, (sessions.get(record.sessionID) ?? 0) + 1)
     const removed = new Set(); let { files, bytes } = state
     for (const old of state.records) {
-      if (old.kind !== 'discard' || old.sessionID === sessionID || sessions.get(old.sessionID) !== 1) continue
+      // The retired draft may still be on disk even when it no longer verifies, so a discard whose
+      // parent file remains keeps hiding it.
+      if (old.kind !== 'discard' || old.sessionID === sessionID || sessions.get(old.sessionID) !== 1 || !uuid(old.parent) || fs.existsSync(path.join(directory, `${old.parent}.json`))) continue
       try {
         const stat = fs.lstatSync(guardedOutput(root, old.file), { bigint: true })
         if (stat.isFile() && stat.nlink === 1n && `${stat.dev}|${stat.ino}|${stat.size}|${stat.mtimeNs}|${stat.ctimeNs}` === old.fileStamp) { fs.unlinkSync(old.file); removed.add(old); files--; bytes -= Number(stat.size) }

@@ -2048,6 +2048,9 @@ function applyMotionOp(p, op, ctx) {
     case 'multicam_cut': {
       const { clip } = clipOf(op.id)
       if (clip.kind !== 'multicam') throw new Error(`${op.id} is not a multicam clip`)
+      // A reversed clip plays its cuts backwards, so a cut here would switch the angles before the
+      // playhead. The native Multicam panel refuses these clips too.
+      if (clip.reverse) throw new Error(`${op.id} plays in reverse. Turn off Reverse to cut its angles.`)
       needNumber(op.at, 'multicam_cut needs a finite time in at')
       const t = snapToFrame((op.local ? op.at : op.at - clip.start) + (clip.in ?? 0), p.fps)
       if (!Number.isInteger(op.angle) || op.angle < 0 || op.angle >= clip.angles.length) throw new Error(`angle must be a whole number from 0 to ${clip.angles.length - 1}`)

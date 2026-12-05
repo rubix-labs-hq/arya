@@ -301,3 +301,10 @@ test('the actual journal child keeps working after more saved sessions than the 
   }
   assert.ok(fs.readdirSync(path.join(f.root, '.reel/transcript-drafts')).length <= 2)
 })
+test('a discard record whose retired draft no longer verifies is kept', t => {
+  const f = fixture(t), directory = path.join(f.root, '.reel/transcript-drafts'), old = f.checkpoint()
+  const hiding = tombstone(f.root, { sessionID: randomUUID(), parent: old.id })
+  fs.writeFileSync(path.join(directory, `${old.id}.json`), '{"damaged":')
+  f.store.discard(f.body(f.checkpoint().id))
+  assert.equal(fs.existsSync(path.join(directory, `${hiding}.json`)), true)
+})

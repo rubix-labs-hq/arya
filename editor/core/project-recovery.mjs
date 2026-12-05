@@ -185,9 +185,10 @@ export class ProjectRecovery {
     const id = this.makeID(), createdAt = new Date(Math.max(this.now(), phase === 'published' && newest ? Date.parse(newest.createdAt) + 1 : -Infinity)).toISOString()
     const receipt = { protocol: 1, kind: 'arya-project-recovery', host: 'browser', familyID: family.familyID, rootIdentity: this.rootIdentity, id, createdAt, phase, sha256: digest, bytes: Buffer.byteLength(text), sourceSHA256 }
     const encoded = JSON.stringify(receipt) + '\n', needed = receipt.bytes + Buffer.byteLength(encoded)
-    // The stale pair is retired after the new one is written, so its room is counted as free here.
+    // The stale pair is retired after the new one is written. Its copy slot counts as free, but its
+    // files and bytes stay counted, so storage never exceeds its budget while both pairs exist.
     let bytes = inventory.bytes, files = inventory.files, count = inventory.records.filter(record => record.phase === 'published').length
-    if (stale) { bytes -= stale.bytes + Number(stale.receiptStat.size); files -= 2; count-- }
+    if (stale) count--
     for (const record of [...inventory.records].reverse()) {
       if (bytes + needed <= this.limits.totalBytes && files + 2 <= this.limits.files && (phase !== 'published' || count < this.limits.published)) break
       if (record === stale || record.phase !== 'published' || protectedIDs.includes(record.id)) continue
