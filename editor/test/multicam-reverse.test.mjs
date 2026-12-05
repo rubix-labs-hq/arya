@@ -49,7 +49,8 @@ test('the browser engine reads a reversed multicam clip backwards, like the nati
   }
   // Played backwards, the clip opens on the late angle and its picture runs toward the start.
   assert.equal(neededVideos(p, 0.5).find(item => item.clip.id === 'mc').url, 'b.mp4')
-  assert.ok(Math.abs(neededVideos(p, 0.5).find(item => item.clip.id === 'mc').srcTime - 4) < 1e-9)
+  // It shows the frame one timeline frame before the mirrored time, so it stays inside its trim.
+  assert.ok(Math.abs(neededVideos(p, 0.5).find(item => item.clip.id === 'mc').srcTime - (4 - 1 / 30)) < 1e-9)
   assert.equal(neededVideos(p, 3.5).find(item => item.clip.id === 'mc').url, 'a.mp4')
 })
 

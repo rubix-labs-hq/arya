@@ -217,25 +217,35 @@ export function hasAudio(p, c) {
   return Boolean(c.src && p.assets[c.src]?.hasAudio)
 }
 
-/** Source seconds read at timeline time t (clamped to the source). */
+/**
+ * Source seconds read at timeline time t (clamped to the source). A reversed clip shows the frames
+ * of its trim backwards: timeline frame k shows the frame a forward clip shows at its last frame
+ * minus k. So it reads one timeline frame (of `p.fps`, the clip's own timeline) before the mirrored
+ * time, which would otherwise be the out point, the first frame after the trim.
+ */
 export function sourceTime(p, c, t) {
   const speed = c.speed ?? 1
   const local = t - c.start
   const len = (c.src && p.assets[c.src]?.duration) || Infinity
-  let s = c.reverse ? (c.in ?? 0) + (c.dur - local) * speed : (c.in ?? 0) + local * speed
+  let s = c.reverse ? (c.in ?? 0) + (c.dur - local - frameOf(p)) * speed : (c.in ?? 0) + local * speed
   if (c.freeze !== undefined) s = c.freeze
 
   return Math.max(0, Math.min(len - 0.001, s))
 }
 
+const frameOf = p => 1 / (Number.isFinite(p?.fps) && p.fps > 0 ? p.fps : 30)
+
 /**
  * Multicam time at clip-local time `local`: the second on the angles' shared clock before each
  * angle's offset. Cuts are stored in it. A reversed clip reads it backwards, as its sound does.
+ * With the timeline's `fps`, a reversed clip reads the frame it shows, one frame before the
+ * mirrored time, as sourceTime does.
  */
-export function multicamTime(c, local) {
+export function multicamTime(c, local, fps) {
   const speed = Number.isFinite(c.speed) && c.speed > 0 ? c.speed : 1
+  const frame = c.reverse && fps !== undefined ? frameOf({ fps }) : 0
 
-  return (c.in ?? 0) + (c.reverse ? c.dur - local : local) * speed
+  return (c.in ?? 0) + (c.reverse ? c.dur - local - frame : local) * speed
 }
 
 // ---------------------------------------------------------------- keyframes and easing

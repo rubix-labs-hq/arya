@@ -43,7 +43,7 @@ Common fields:
 | --- | --- |
 | `id`, `kind` | `video`, `image`, `audio`, `title`, `color`, `adjustment`, `shape`, `null`, `comp`, `multicam`, `caption` |
 | `start`, `dur` | Placement on the track, seconds |
-| `src`, `in`, `speed`, `reverse`, `freeze` | Media path, source in point (s), playback rate, reversed, frozen source time |
+| `src`, `in`, `speed`, `reverse`, `freeze` | Media path, source in point (s), playback rate, reversed, frozen source time. A clip reads source `in + (t - start) * speed` at timeline time `t`. A reversed media or multicam clip shows its frames backwards: it reads `in + (dur - (t - start) - 1/fps) * speed`, one timeline frame before the mirrored time, so it never shows the frame after its trim |
 | `enabled`, `label`, `note`, `tag` | `enabled: false` hides the clip; label/note/tag are for people and Claude |
 | `link` | Clips sharing a link id move, trim and cut together (video and its audio) |
 
