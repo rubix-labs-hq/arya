@@ -84,3 +84,32 @@ test('the Color hint offers the same serial corrector action as the node editor'
   selected = { id: 'corrector', type: 'corrector' }
   assert.equal(walk(Palettes({ clip })).some(n => n.props?.role === 'note'), false)
 })
+
+// Chromium text widths at the scope buttons' 12px UI font, and the box widths around them in the
+// nodes and scopes column: .scopes padding and border, then the .seg border.
+const SCOPE_TEXT = { Waveform: 60, Parade: 42, Vectorscope: 76, Histogram: 62 }
+const SCOPE_CHROME = 2 * 6 + 2 + 2
+
+test('the nodes and scopes column keeps every scope button inside its 300px floor', () => {
+  const floor = Number(css.match(/\.main \.page\.color \.color-top \{[^}]*grid-template-columns: minmax\(0, [\d.]+fr\) minmax\((\d+)px, 1fr\);/)[1])
+  assert.equal(floor, 300)
+  // An auto column grows to its widest child; a minmax(0, 1fr) column holds the panels to the track.
+  assert.match(css, /\.page\.color \.color-side \{\n  grid-template-columns: minmax\(0, 1fr\);/)
+  assert.match(css, /\.page\.color \.scopes \.seg \{ flex-wrap: wrap; max-width: 100%; \}/, 'scope buttons wrap rather than clip')
+  const narrow = css.match(/@container color-workspace \(max-width: (\d+)px\) \{\n  \.page\.color \.node-bar \{ gap: 4px; \}\n  \.page\.color \.node-bar > button \{ padding-inline: 4px; \}\n  \.page\.color \.scopes \.seg button \{ padding-inline: (\d+)px; \}/)
+  assert.ok(narrow, 'narrow workspaces tighten the node bar and scope buttons')
+  const scopeWidth = padding => Object.values(SCOPE_TEXT).reduce((sum, w) => sum + w + 2 * padding, 0) + SCOPE_CHROME
+  // The side column is 1 / 2.65 of the row after 12px of page padding and a 6px gap. The tight spacing must
+  // start before that column gets narrower than the scope buttons at their usual 9px padding.
+  const usual = Number(fs.readFileSync(new URL('../web/styles.css', import.meta.url), 'utf8').match(/^\.seg button \{[^}]*padding: \d+px (\d+)px;/m)[1])
+  const crossover = Math.ceil(scopeWidth(usual) * 2.65 + 18)
+  assert.ok(Number(narrow[1]) >= crossover, `the tight spacing starts at or above ${crossover}px`)
+  const needed = scopeWidth(Number(narrow[2]))
+  assert.ok(needed <= floor, `four scope buttons need ${needed}px of the ${floor}px column`)
+})
+
+test('touch node actions wrap in a growing bar instead of hiding the Node menu', () => {
+  const touch = css.match(/@media \(pointer: coarse\) \{\n  @container color-workspace \(max-width: 900px\) \{\n([\s\S]*?)\n  \}\n\}/)
+  assert.ok(touch, 'a coarse-pointer rule covers narrow Color workspaces')
+  assert.match(touch[1], /\.page\.color \.node-bar \{ flex-wrap: wrap; height: auto; overflow: visible; \}/)
+})
