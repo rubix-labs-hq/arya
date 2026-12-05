@@ -92,14 +92,15 @@ export function admitBackupProject(project, ownedPaths) {
     if (!Array.isArray(scope.tracks) || scope.tracks.length > 128 || !Array.isArray(scope.markers ?? [])) fail('invalid tracks or markers')
     const local = new Set()
     for (const track of scope.tracks) {
-      keys(track, ['id', 'kind', 'name', 'muted', 'hidden', 'locked', 'volume', 'pan', 'solo', 'burnIn', 'style', 'clips', 'fx'], 'track')
+      keys(track, ['id', 'kind', 'name', 'muted', 'hidden', 'soloHidden', 'locked', 'volume', 'pan', 'solo', 'burnIn', 'style', 'clips', 'fx'], 'track')
       if (!id(track.id) || local.has(track.id) || !Array.isArray(track.clips)) fail('invalid or duplicate track')
       local.add(track.id); fx(track.fx)
-      for (const key of ['muted', 'hidden', 'locked', 'solo', 'burnIn']) if (track[key] !== undefined && typeof track[key] !== 'boolean') fail('invalid track flag')
+      for (const key of ['muted', 'hidden', 'soloHidden', 'locked', 'solo', 'burnIn']) if (track[key] !== undefined && typeof track[key] !== 'boolean') fail('invalid track flag')
       for (const key of ['volume', 'pan']) if (track[key] !== undefined && !finite(track[key])) fail('invalid track mix')
       for (const clip of track.clips) {
         if (++clipCount > 2000 || !id(clip.id) || ids.has(clip.id)) fail('invalid, duplicate or excessive clips')
         ids.add(clip.id); fx(clip.fx)
+        if (clip.solo !== undefined && typeof clip.solo !== 'boolean') fail('invalid layer solo')
         if (clip.source?.clip && !clips(scope).some(candidate => candidate.id === clip.source.clip)) fail('unresolved caption clip reference')
       }
     }
@@ -128,9 +129,10 @@ export function admitBackupProject(project, ownedPaths) {
     visit(root)
     const assets = {}
     dependencies(reachable, project, owned, assets)
+    // Motion solo flags are editor view state checked above. The library validator does not take them.
     for (const scope of Object.values(reachable)) for (const track of scope.tracks) {
-      delete track.fx
-      for (const clip of track.clips) { delete clip.fx; nativeGraph(clip.nodes) }
+      delete track.fx; delete track.soloHidden
+      for (const clip of track.clips) { delete clip.fx; delete clip.solo; nativeGraph(clip.nodes) }
     }
     validateLibraryItem({ name: 'Backup admission', category: 'composition', body: { composition: root, comps: reachable, assets } })
   }
