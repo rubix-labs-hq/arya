@@ -14,10 +14,10 @@ const MAX_TRANSCRIPT_BYTES = 16 * 1024 * 1024
 const cancelled = () => { const error = new Error('cancelled'); error.name = 'AbortError'; return error }
 const check = signal => { if (signal?.aborted) throw cancelled() }
 const refused = (message, status = 409) => Object.assign(new Error(message), { status })
-// Saved with an empty transcript when the extracted audio never reaches -60 dBFS. whisper.cpp
-// answers digital silence with an invented word, so recognition is skipped for such a source.
 // Shown for a saved record that cannot be read as this source's transcript.
 export const DAMAGED_TRANSCRIPT_WARNING = 'The saved transcript could not be read. Transcribe it again or import a transcript file to replace it.'
+// Saved with an empty transcript when the extracted audio never reaches -60 dBFS. whisper.cpp
+// answers digital silence with an invented word, so recognition is skipped for such a source.
 export const SILENT_SOURCE_WARNING = 'No audible audio in this clip. Its sound never reaches -60 dBFS, so speech recognition was not run.'
 export const lateWordsWarning = count => `${count} recognized word${count === 1 ? ' was' : 's were'} timed after the end of the file and ${count === 1 ? 'was' : 'were'} left out.`
 // What to run when local transcription is unavailable. server.mjs sends these to the assistant.
