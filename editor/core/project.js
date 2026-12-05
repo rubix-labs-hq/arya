@@ -1749,21 +1749,32 @@ function applyMotionOp(p, op, ctx) {
       const t1 = Math.max(...picks.map(x => clipEnd(x.clip)))
       const id = nextId(p, 'k')
       const order = p.tracks.map(t => t.id)
-      // The composition clip goes on the top picked video track, preferring one that is neither
-      // hidden nor muted: the host's settings apply to everything in the composition, so a hidden
-      // or muted host would hide or silence the clips that came from shown, audible tracks.
+      // The composition clip goes on a host track whose settings then apply to everything in the
+      // composition. That is the top picked video track that is shown (a hidden one would hide the
+      // shown clips, and a hidden layer has no visible place in the stack). With no video clip it is
+      // a picked audio track that leaves sound as it is: not muted, no volume, pan or effects, and
+      // heard under any solo.
       const videoTracks = picks.filter(x => x.track.kind === 'video').map(x => x.track).sort((a, b) => order.indexOf(b.id) - order.indexOf(a.id))
-      const host = videoTracks.find(t => !t.hidden && !t.muted) ?? videoTracks[0] ?? picks[0].track
+      const soloed = p.tracks.some(t => t.kind === 'audio' && t.solo)
+      const plainMix = t => !t.muted && !t.volume && !t.pan && !(Array.isArray(t.fx) && t.fx.some(fx => fx && fx.enabled !== false)) && (!soloed || t.solo)
+      const host = videoTracks.find(t => !t.hidden) ?? videoTracks[0] ?? picks.map(x => x.track).find(t => t.kind === 'audio' && plainMix(t)) ?? picks[0].track
+      const hostVolume = Number.isFinite(host.volume) ? host.volume : 0
       const tracks = []
       for (const { track, clip } of picks) {
         let tt = tracks.find(x => x.id === track.id)
         if (!tt) {
           // Each track inside keeps the settings of the track its clips came from (mute, hide,
-          // volume, pan, effects, caption burn-in and style), so the precomposition looks and sounds
-          // as before. The host track still applies its own settings to the composition clip, so its
-          // copy starts neutral. The edit lock is not a playback setting and stays outside.
+          // volume, pan, effects, solo, caption burn-in and style), so the precomposition looks and
+          // sounds as before. The host track still applies its own settings to the composition clip,
+          // so its copy keeps only its solo, which makes the same tracks heard inside. The other
+          // copies take the host's volume off theirs, so it counts once. The edit lock is not a
+          // playback setting and stays outside.
           const { clips: _clips, locked: _locked, ...settings } = track
-          tt = track === host ? { id: track.id, kind: track.kind, name: track.name, clips: [] } : { ...sanitizeClone(settings), clips: [] }
+          if (track === host) tt = { id: track.id, kind: track.kind, name: track.name, ...(track.solo ? { solo: true } : {}), clips: [] }
+          else {
+            tt = { ...sanitizeClone(settings), clips: [] }
+            if (hostVolume && track.kind !== 'caption') tt.volume = round((Number.isFinite(tt.volume) ? tt.volume : 0) - hostVolume)
+          }
           tracks.push(tt)
         }
         track.clips = track.clips.filter(c => c !== clip)

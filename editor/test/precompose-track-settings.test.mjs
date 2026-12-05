@@ -98,3 +98,50 @@ test('precomposed burned-in captions still burn in with their track style, as an
   const r = applyOps(q, [{ op: 'update_track', id: 'C1', set: { style: { size: 20 } } }]).project
   assert.deepEqual(captions(framePlan(r, 1)), [['Hello there', 64, '#ffcc00']])
 })
+
+test('an audio-only precomposition of two soloed tracks keeps both heard', () => {
+  const p = edit(base(), [
+    { op: 'add_clip', src: 'music.wav', track: 'A1', start: 0, dur: 4 },
+    { op: 'add_clip', src: 'music.wav', track: 'A2', start: 0, dur: 4 },
+    { op: 'update_track', id: 'A1', set: { solo: true } },
+    { op: 'update_track', id: 'A2', set: { solo: true } },
+  ])
+  const before = heard(audioPlan(p))
+  assert.deepEqual(before.map(x => x.id), ['c1', 'c2'])
+  const q = edit(p, [{ op: 'precompose', ids: ['c1', 'c2'] }])
+  assert.deepEqual(heard(audioPlan(q)), before)
+})
+
+test('a host track volume counts once for the clips of the other tracks', () => {
+  const p = edit(base(), [
+    { op: 'add_clip', src: 'a.mp4', track: 'V1', audioTrack: 'A1', start: 0, dur: 4 },
+    { op: 'update_track', id: 'V1', set: { volume: -6 } },
+    { op: 'update_track', id: 'A1', set: { volume: -6 } },
+  ])
+  const before = heard(audioPlan(p))
+  const q = edit(p, [{ op: 'precompose', ids: ['c1', 'c1a'] }])
+  assert.deepEqual(heard(audioPlan(q)), before)
+})
+
+test('an audio-only precomposition goes on the track that leaves the sound as it is', () => {
+  const p = edit(base(), [
+    { op: 'add_clip', src: 'music.wav', track: 'A1', start: 0, dur: 4 },
+    { op: 'add_clip', src: 'music.wav', track: 'A2', start: 0, dur: 4 },
+    { op: 'update_track', id: 'A1', set: { volume: -6, pan: -0.5, fx: [{ type: 'gain', enabled: true, params: { gain: -3 } }] } },
+  ])
+  const before = heard(audioPlan(p))
+  const q = edit(p, [{ op: 'precompose', ids: ['c1', 'c2'] }])
+  assert.equal(q.tracks.find(t => t.id === 'A2').clips[0].kind, 'comp')
+  assert.deepEqual(heard(audioPlan(q)), before)
+})
+
+test('a muted video track still receives the composition, so the picture keeps its stacking order', () => {
+  const p = edit(base(), [
+    { op: 'add_title', track: 'V1', start: 0, dur: 4, text: 'one' },
+    { op: 'add_title', track: 'V2', start: 0, dur: 4, text: 'two' },
+    { op: 'add_title', track: 'V3', start: 0, dur: 4, text: 'three' },
+    { op: 'update_track', id: 'V3', set: { muted: true } },
+  ])
+  const q = edit(p, [{ op: 'precompose', ids: ['c1', 'c3'] }])
+  assert.equal(q.tracks.find(t => t.id === 'V3').clips[0].kind, 'comp')
+})
