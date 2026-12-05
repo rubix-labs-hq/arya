@@ -4,7 +4,7 @@ Run this pass after each visible feature milestone and before a release archive.
 
 Use Media, Edit, Motion, Color, Audio and Deliver as the workflow order. Check page buttons, tooltips and Shift-1 through Shift-6 together. Keep account tools separate from that workflow.
 
-Open a copy of a real project and a small synthetic project. Check every changed page at a normal desktop size, a narrow window and the iOS compact layout. Inspect text clipping, contrast, selected states, empty and error states, scroll containers and keyboard focus. Resize the panels, hide and restore them, and reopen the saved layout.
+Open a copy of a real project and a small synthetic project. Check every changed page at a normal desktop size, a narrow or tablet split-pane width (such as Color nodes and scopes beside the open assistant; see `editor/scripts/color-workspace-fit-regression.mjs`) and the iOS compact layout. Inspect text clipping, contrast, selected states, empty and error states, scroll containers and keyboard focus. Resize the panels, hide and restore them, and reopen the saved layout.
 
 Scrub both forward and backward across cuts and nested compositions. Confirm intermediate frames appear during a drag and the full-quality frame matches the released playhead. Run playback beyond an audio preparation boundary and check frame and audio continuity. Inspect media thumbnails for correct aspect ratio, sufficient resolution and stale images after switching projects.
 

@@ -11,7 +11,7 @@ const plainText = html => String(html)
   .replace(/\s+/g, ' ')
   .trim();
 
-export function structuredMetadata(config, { canonical, title, description, image, route, faqEntries = null, screenshots = null }) {
+export function structuredMetadata(config, { canonical, title, description, image, route, faqEntries = null, howTo = null, screenshots = null }) {
   const base = safeDestination(config.siteURL, config.externalHosts);
   if (!base || !canonical) return null;
   const root = new URL('/', base).href;
@@ -54,6 +54,23 @@ export function structuredMetadata(config, { canonical, title, description, imag
       })),
     });
   }
+  if (howTo && Array.isArray(howTo.steps) && howTo.steps.length) {
+    graph.push({
+      '@type': 'HowTo',
+      '@id': `${canonical}#howto`,
+      name: plainText(howTo.name),
+      ...(howTo.description ? { description: plainText(howTo.description) } : {}),
+      isPartOf: { '@id': canonical },
+      inLanguage: 'en',
+      step: howTo.steps.map(([id, name, text], index) => ({
+        '@type': 'HowToStep',
+        position: index + 1,
+        name: plainText(name),
+        text: plainText(text),
+        url: `${canonical}#${id}`,
+      })),
+    });
+  }
   if (route !== '' && route !== 'download') return { '@context': 'https://schema.org', '@graph': graph };
   const app = { '@type': 'SoftwareApplication', applicationCategory: 'MultimediaApplication',
     applicationSubCategory: 'Video Editing Software', publisher,
@@ -87,17 +104,20 @@ export function structuredMetadata(config, { canonical, title, description, imag
     operatingSystem: 'Web', browserRequirements: 'Current Chrome or Edge with JavaScript enabled', url: new URL('/editor/', root).href });
   // Launch film VideoObject appears only on Home and under the exact same gate as the rendered video element.
   if (route === '' && mac && mobile && source) {
+    const videoId = `${root}#launch-film`;
+    graph[2].video = { '@id': videoId };
     graph.push({
       '@type': 'VideoObject',
-      '@id': `${root}#launch-film`,
+      '@id': videoId,
       name: launchFilmCopy.heading,
       description: launchFilmCopy.description,
       thumbnailUrl: new URL('/assets/film/launch-film-poster.webp', root).href,
       contentUrl: new URL('/assets/film/launch-film.mp4', root).href,
-      uploadDate: '2026-11-11',
+      encodingFormat: 'video/mp4',
+      uploadDate: '2026-11-11T08:33:59-08:00',
       duration: 'PT1M15S',
-      width: launchFilmCopy.width,
-      height: launchFilmCopy.height,
+      width: { '@type': 'QuantitativeValue', value: launchFilmCopy.width, unitCode: 'E37' },
+      height: { '@type': 'QuantitativeValue', value: launchFilmCopy.height, unitCode: 'E37' },
       inLanguage: 'en',
       publisher,
     });

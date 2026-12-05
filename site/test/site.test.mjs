@@ -72,15 +72,25 @@ test('focus, reduced motion and readable color tokens exist',async()=>{
   const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
   for(const [a,b] of [['f2f0e9','151615'],['b5b8ae','151615'],['b5b8ae','20211f'],['151615','efbc68'],['586050','f2f0e9'],['6b4a16','f2f0e9'],['9ca096','0d0e0d']])assert.ok(contrast(a,b)>=4.5,`${a}/${b}`);
   // Non-text UI control boundaries meet WCAG 2.1 AA 3:1 contrast.
-  for(const [a,b] of [['6d7267','151615'],['6d7267','0d0e0d'],['7a7f71','f2f0e9']])assert.ok(contrast(a,b)>=3.0,`${a}/${b}`);
+  for(const [a,b] of [['6d7267','151615'],['6d7267','0d0e0d'],['7a7f71','f2f0e9'],['8c9680','353a2d'],['8c9680','1d221c']])assert.ok(contrast(a,b)>=3.0,`${a}/${b}`);
   assert.ok(css.includes('.skip-link:focus-visible{'));
   assert.ok(css.includes('.feedback-form input::placeholder,.feedback-form textarea::placeholder{color:#9ca096;opacity:1}'));
   assert.ok(css.includes('.feedback-form [aria-invalid=true]{border-color:#ff9b8a}'));
   assert.ok(css.includes('.amount-input:has([aria-invalid=true]){border-color:#ff9b8a}'));
   assert.ok(css.includes('.amount-input:has(:focus-visible){outline:2px solid var(--amber);outline-offset:3px}'));
   assert.ok(css.includes('.reading-surface .button.secondary:hover{'));
+  assert.ok(css.includes('.family-tag{position:absolute;left:2px;bottom:calc(100% + 4px);display:inline-flex;align-items:center;min-height:28px;padding:0 8px;border:1px solid rgba(242,240,233,.46);'));
+  assert.ok(css.includes('.family-iphone .family-tag{align-items:flex-start;padding:7px 8px 0}'));
+  assert.ok(css.includes('.layer-icon{display:grid;place-items:center;width:26px;height:26px;border:1px solid #8c9680;border-radius:4px;flex:none}'));
+  assert.ok(css.includes('env(safe-area-inset-top,0px)') && css.includes('env(safe-area-inset-left,0px)') && css.includes('env(safe-area-inset-right,0px)') && css.includes('env(safe-area-inset-bottom,0px)'));
   assert.ok(css.includes('@media(forced-colors:active){'));
+  assert.ok(css.includes('.button,.stage-actions button{border-color:ButtonBorder}'));
+  assert.ok(css.includes('.header-download[aria-current=page]{border:2px solid Highlight}'));
+  assert.ok(css.includes('.footer-nav a[aria-current=page]{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px}'));
+  assert.ok(!css.includes('.footer-nav a[aria-current=page]{color:Highlight'), 'forced-colors footer link must not put Highlight foreground on transparent background');
   assert.ok(css.includes('.workspace-tab[aria-current=true],.amounts button[aria-pressed=true],.layer[aria-pressed=true]{border:2px solid Highlight}'));
+  assert.ok(css.includes('.amount-input:has(:focus-visible){outline:2px solid Highlight;outline-offset:3px}'));
+  assert.ok(css.includes('@media(forced-colors:active) and (max-width:1100px){'));
   assert.ok(css.includes(':focus-visible{outline:2px solid Highlight;outline-offset:3px}'));
   assert.ok(!css.includes('.hero-actions:has(.hero-ios) .button:not(.secondary),.closing-actions:has(.closing-ios) .button:not(.secondary){background:#ffffff08;color:var(--paper);border-color:var(--stroke)}'), 'mobile secondary Mac button must not use low-contrast --stroke border');
   assert.ok(css.includes('.hero-actions:has(.hero-ios) .button:not(.secondary),.closing-actions:has(.closing-ios) .button:not(.secondary){background:#ffffff08;color:var(--paper);border-color:rgba(242,240,233,.38)}'));
@@ -104,6 +114,7 @@ test('375px phone layout prevents horizontal overflow and keeps tap targets at l
   assert.match(help, /<form class="feedback-form" id="feedback-form" novalidate aria-labelledby="feedback">/);
   const support = await readFile(join(root, 'support/index.html'), 'utf8');
   assert.match(support, /<form class="contribution" id="contribution-form" novalidate aria-labelledby="support-heading"><h2 id="support-heading">/);
+  assert.match(support, /<input disabled id="custom-amount"[^>]*\brequired>/);
   const home = await readFile(join(root, 'index.html'), 'utf8');
   assert.match(home, /<section class="layer-study-section wrap" aria-label="Editable-layer illustration">/);
   for (const route of ['download', 'install', 'help', 'support', 'privacy', 'project']) {
@@ -149,9 +160,20 @@ test('public site copy, scripts and README avoid em dashes and distinguish Mac A
   for (const name of files) {
     assert.ok(!(await readFile(join(root, name), 'utf8')).includes('—'), `em dash in site/${name}`);
   }
-  for (const name of ['../README.md', '../CONTRIBUTING.md', '../SUPPORT.md', '../docs/README.md', '../docs/figma-account-setup.md', '../docs/native-release.md']) {
+  for (const name of ['../README.md', '../CONTRIBUTING.md', '../SUPPORT.md', '../docs/README.md', '../docs/figma-account-setup.md', '../docs/native-release.md', '../docs/format.md', '../docs/ui-qa.md', 'README.md']) {
     assert.ok(!(await readFile(join(root, name), 'utf8')).includes('—'), `em dash in ${name}`);
   }
+  const formatDoc = await readFile(join(root, '../docs/format.md'), 'utf8');
+  assert.ok(formatDoc.includes('native HDR10 PQ / HLG delivery uses the export request\'s hdr field'));
+  assert.ok(formatDoc.includes('`freeze {id, at, dur?}` snaps `at` to the project frame grid and creates a silent hold frame'));
+  assert.ok(formatDoc.includes('`close_gaps {track}` closes gaps up to the previous clip\'s end while keeping linked J-cut audio in sync'));
+  assert.ok(formatDoc.includes('`insert`, `overwrite`, `add_clip` and `connect` snap an explicit `start`'));
+  assert.ok(formatDoc.includes('`precompose {ids, name}` copies each source track\'s mute, hidden, mix'));
+  const readmeDoc = await readFile(join(root, '../README.md'), 'utf8');
+  assert.ok(readmeDoc.includes('Frame-aligned insert and overwrite at a paused playhead'));
+  assert.ok(readmeDoc.includes('tablet and split-pane workspaces alongside the assistant'));
+  const uiQaDoc = await readFile(join(root, '../docs/ui-qa.md'), 'utf8');
+  assert.ok(uiQaDoc.includes('color-workspace-fit-regression.mjs'));
   const figmaDoc = await readFile(join(root, '../docs/figma-account-setup.md'), 'utf8');
   assert.ok(figmaDoc.includes('In the native apps (Mac, iPhone and iPad), open Settings → Figma.'));
   const nativeReleaseDoc = await readFile(join(root, '../docs/native-release.md'), 'utf8');

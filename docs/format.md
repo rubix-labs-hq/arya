@@ -14,7 +14,7 @@ A project is one JSON file, `reel.project.json`, in the project folder. Media pa
   "name": "Launch film",
   "width": 1920, "height": 1080, "fps": 30, "sampleRate": 48000,
   "background": "#000000",
-  "colorSpace": "rec709",            // rec709 | rec2020-pq | rec2020-hlg (HDR is planned; rec709 renders today)
+  "colorSpace": "rec709",            // rec709 | srgb | linear | rec2020 | display-p3 (browser editor renders rec709; native HDR10 PQ / HLG delivery uses the export request's hdr field)
   "tracks": [ /* the main timeline, see 1.1 */ ],
   "comps": { "k1": { /* compositions, see 1.3 */ } },
   "markers": [ { "id": "m1", "t": 2.5, "label": "beat", "color": "#f5b942", "kind": "marker", "note": "" } ],
@@ -204,6 +204,14 @@ Security: the Node server listens on 127.0.0.1, refuses writes whose `Origin` is
 `OPS_DOC` in `core/project.js` is the authoritative list (Claude reads it through `reel_get`). Ops naming a clip act in the composition that holds it; ops that create clips act in `comp` when given, else the main timeline. v3 adds: `add_comp`, `update_comp {target, set}`, `delete_comp {target}`, `comp_clip {target, track, start, dur}`, `precompose {ids, name}`, `add_shape {shape, track, start, dur}`, `add_null`, `add_mask {id, mask}`, `update_mask {id, mask, set}`, `delete_mask {id, mask}`, `matte {id, matte|null}`, `parent {id, parent|null}`, `expression {id|ids, prop, expr|null}`, `node_add {id, node, after?, parallel?}`, `node_update {id, node, set}`, `node_delete {id, node}`, `node_link {id, from, to, input}`, `node_unlink {id, to, input}`, `nodes_reset {id}`, `make_multicam {srcs, offsets?, labels?, track, start}`, `multicam_cut {id, at, angle, local?}`, `add_caption {text, start, dur, track?}`, `captions {items: [{t, end, text}], track?, replace?}`.
 
 `delete_range {from, to, tracks?, ripple?}` snaps both edges to the frame. On each track, an edge that falls less than half a frame inside a clip moves onto that clip's edge, and a part of a clip shorter than half a frame is not kept. So a range that starts on a clip's first frame leaves no sliver of that clip and no hole beside it.
+
+`insert`, `overwrite`, `add_clip` and `connect` snap an explicit `start` (for example a paused playhead between frames) to the project frame grid. `insert` splits and ripples existing clips at that snapped time, while `overwrite` clears the clip's range at that snapped time and rounds kept clip starts to 5 decimals; `add_clip` and `connect` place the clip at the snapped time without clearing or rippling existing clips on the track.
+
+`freeze {id, at, dur?}` snaps `at` to the project frame grid and creates a silent hold frame that keeps the clip's visual look (crop, transform, opacity, blend, grade, nodes, effects, masks and parent). Keyframed and expression-driven visual properties are evaluated at that frame-snapped `at` and held as single keys, while timing, link, fades, `transitionIn` and sound settings (including volume and pan keyframes) are omitted.
+
+`close_gaps {track}` closes gaps up to the previous clip's end while keeping linked J-cut audio in sync: if a clip has an unlocked linked partner on another track that starts earlier, the shift is clamped so neither the clip nor that earlier partner moves past `0` (leaving a small gap before the clip whenever the earlier partner reaches `0` before the clip meets the previous clip). Linked partners on the same track close up in their own turn so clips never stack.
+
+`precompose {ids, name}` copies each source track's mute, hidden, mix (volume, pan, solo, effects) and caption burn-in/style settings (excluding edit lock) into the new composition. It prefers a shown picked video track (or a plain-mix audio track for audio-only selections) as the host for the composition clip and subtracts clamped host volume from other tracks so volume counts once. If no picked track qualifies, it falls back to the first picked track and that host's outer non-volume settings still apply to the composition clip.
 
 ## 5. Extension points
 

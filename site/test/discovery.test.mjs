@@ -93,15 +93,37 @@ test('generated share metadata and structured data identify the canonical page',
     } else {
       assert.equal(faqs.length, 0, route);
     }
+    const howTos = data['@graph'].filter(item => item['@type'] === 'HowTo');
+    if (route === 'install/') {
+      assert.equal(howTos.length, 1, route);
+      assert.equal(howTos[0]['@id'], `${canonical}#howto`);
+      assert.deepEqual(howTos[0].isPartOf, { '@id': canonical });
+      assert.equal(howTos[0].inLanguage, 'en');
+      const stepList = html.match(/<ol class="step-list">([\s\S]*?)<\/ol>/)[1];
+      const visibleSteps = [...stepList.matchAll(/<li id="(step-\d+)"><strong>([^<]+)<\/strong>\s*<p>([\s\S]*?)<\/p><\/li>/g)]
+        .map(([, id, name, body]) => [id, name, body.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()]);
+      assert.equal(visibleSteps.length, 5);
+      assert.deepEqual(howTos[0].step.map(s => [s.url, s.name, s.text]), visibleSteps.map(([id, name, body]) => [`${canonical}#${id}`, name, body]));
+      assert.deepEqual(howTos[0].step.map(s => s.position), [1, 2, 3, 4, 5]);
+      for (const s of howTos[0].step) assert.equal(s['@type'], 'HowToStep');
+    } else {
+      assert.equal(howTos.length, 0, route);
+    }
     const videos = data['@graph'].filter(item => item['@type'] === 'VideoObject');
     if (route === '') {
       assert.equal(videos.length, 1);
+      assert.deepEqual(page.video, { '@id': `${config.siteURL}/#launch-film` });
       assert.equal(videos[0].contentUrl, `${config.siteURL}/assets/film/launch-film.mp4`);
       assert.equal(videos[0].thumbnailUrl, `${config.siteURL}/assets/film/launch-film-poster.webp`);
+      assert.equal(videos[0].encodingFormat, 'video/mp4');
       assert.equal(videos[0].duration, 'PT1M15S');
-      assert.equal(videos[0].uploadDate, '2026-11-11');
+      assert.equal(videos[0].uploadDate, '2026-11-11T08:33:59-08:00');
+      assert.match(videos[0].uploadDate, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/);
+      assert.deepEqual(videos[0].width, { '@type': 'QuantitativeValue', value: 1920, unitCode: 'E37' });
+      assert.deepEqual(videos[0].height, { '@type': 'QuantitativeValue', value: 1080, unitCode: 'E37' });
     } else {
       assert.equal(videos.length, 0, route);
+      assert.equal(page.video, undefined, route);
     }
     const crumbs = data['@graph'].filter(item => item['@type'] === 'BreadcrumbList');
     if (route === '') {
