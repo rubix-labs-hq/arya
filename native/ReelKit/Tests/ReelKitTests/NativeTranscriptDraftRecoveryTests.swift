@@ -103,4 +103,47 @@ final class NativeTranscriptDraftRecoveryTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path), [id + ".json"])
     }
 
+    // Saving corrections retires the session with a discard record. One that is the last record of
+    // its session hides nothing, so later publications retire it instead of filling the store.
+    private func tombstone(_ folder: ProjectFolder, session: String = UUID().uuidString.lowercased(), parent: String = UUID().uuidString.lowercased()) throws -> String {
+        let directory = folder.root.appendingPathComponent(".reel/transcript-drafts", isDirectory: true), id = UUID().uuidString.lowercased()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let record: [String: Any] = ["schema": 1, "id": id, "kind": "discard", "src": "media.wav", "locale": "en-US", "sessionID": session, "sequence": 2, "parent": parent, "createdAt": 1]
+        try JSONSerialization.data(withJSONObject: record).write(to: directory.appendingPathComponent(id + ".json"))
+        return id
+    }
+    private func draftFiles(_ folder: ProjectFolder) throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: folder.root.appendingPathComponent(".reel/transcript-drafts").path).sorted() }
+    func testSavingCorrectionsManyTimesKeepsTheRecoveryStoreWorking() throws {
+        let folder = try fixture()
+        for save in 0..<80 {
+            let receipt = try checkpoint(folder)
+            _ = try action("discard", id: receipt["id"] as! String, folder: folder)
+            XCTAssertLessThanOrEqual(try draftFiles(folder).count, 2, "save \(save + 1)")
+        }
+        let receipt = try checkpoint(folder)
+        XCTAssertEqual((try context(folder)["offers"] as? [[String: Any]])?.map { $0["id"] as? String }, [receipt["id"] as? String])
+    }
+    func testFullStoreOfDiscardRecordsRecoversAndKeepsLiveDrafts() throws {
+        let folder = try fixture(), live = try checkpoint(folder), liveID = live["id"] as! String
+        for _ in 0..<62 { _ = try tombstone(folder) }
+        XCTAssertEqual(try draftFiles(folder).count, 63)
+        let receipt = try checkpoint(folder), id = receipt["id"] as! String
+        XCTAssertEqual(try draftFiles(folder), [liveID + ".json", id + ".json"].sorted())
+        _ = try action("discard", id: id, folder: folder)
+        XCTAssertEqual((try context(folder)["offers"] as? [[String: Any]])?.map { $0["id"] as? String }, [liveID])
+    }
+    func testDiscardRecordThatStillHidesAnOlderDraftIsKept() throws {
+        let folder = try fixture(), old = try checkpoint(folder)
+        let hiding = try tombstone(folder, session: old["sessionID"] as! String, parent: old["id"] as! String)
+        _ = try action("discard", id: try checkpoint(folder)["id"] as! String, folder: folder)
+        XCTAssertTrue(try draftFiles(folder).contains(hiding + ".json"))
+        XCTAssertEqual((try context(folder)["offers"] as? [[String: Any]])?.count, 0)
+    }
+    func testDiscardRecordWhoseRetiredDraftNoLongerVerifiesIsKept() throws {
+        let folder = try fixture(), old = try checkpoint(folder), oldID = old["id"] as! String
+        let hiding = try tombstone(folder, parent: oldID)
+        try Data("{\"damaged\":".utf8).write(to: folder.root.appendingPathComponent(".reel/transcript-drafts/" + oldID + ".json"))
+        _ = try action("discard", id: try checkpoint(folder)["id"] as! String, folder: folder)
+        XCTAssertTrue(try draftFiles(folder).contains(hiding + ".json"))
+    }
 }

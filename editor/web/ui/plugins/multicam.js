@@ -11,7 +11,7 @@
 import { h } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import htm from 'htm'
-import { applyOps, clipEnd, timecode } from '/core/project.js'
+import { applyOps, clipEnd, multicamTime, timecode } from '/core/project.js'
 import { angleAt } from '../../engine/frame.js'
 import { mediaUrl } from '../../engine/media.js'
 import { player } from '../engine-host.js'
@@ -54,10 +54,14 @@ if (typeof document !== 'undefined' && !document.getElementById('mc-style')) {
 
 // ---------------------------------------------------------------- helpers
 
-/** Multicam time at timeline time t. */
-export const mcTime = (c, t) => (c.in ?? 0) + (t - c.start) * (c.speed ?? 1)
+/** Multicam time at timeline time t, read backwards on a reversed clip as the picture is. */
+export const mcTime = (c, t) => multicamTime(c, t - c.start)
 /** Timeline time of multicam time mt. */
-const tlTime = (c, mt) => c.start + (mt - (c.in ?? 0)) / (c.speed ?? 1)
+const tlTime = (c, mt) => {
+  const local = (mt - (c.in ?? 0)) / (Number.isFinite(c.speed) && c.speed > 0 ? c.speed : 1)
+
+  return c.start + (c.reverse ? c.dur - local : local)
+}
 
 /** The topmost multicam clip under timeline time t in a view. */
 function multicamAt(p, t) {
@@ -150,6 +154,7 @@ function cutTo(c, angle) {
   if (!c || angle < 0 || angle >= c.angles.length) return
   const t = player.t
   if (t < c.start - 1e-6 || t >= clipEnd(c) - 1e-6) return
+  if (c.reverse) return toast('This multicam clip plays in reverse. Turn off Reverse to cut its angles.', 'error')
   if (player.playing) {
     pending.push({ id: c.id, at: t, angle })
     set({ mcPending: pending.length })

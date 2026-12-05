@@ -144,7 +144,29 @@ export function createTranscriptDraftStore({ root, resolveMedia, readTranscript,
     if (heads(state.records).get(record.sessionID)?.id !== record.id) throw conflict('That recovery copy was superseded. Reload the recovery offers.')
     return { state, record }
   }
-  const publish = (state, value, validate) => {
+  // A discard record only hides the older records of its session, and the publication that wrote
+  // it removes those. Once it is the last record of its session it hides nothing: a later checkpoint
+  // of that session is refused either way, because a checkpoint with a parent needs a head. Each saved
+  // correction session leaves one, so publications retire those of other sessions first, or the
+  // store fills up and recovery copies stop for the project.
+  const retireSettledDiscards = (state, sessionID) => {
+    const sessions = new Map()
+    for (const record of state.records) sessions.set(record.sessionID, (sessions.get(record.sessionID) ?? 0) + 1)
+    const removed = new Set(); let { files, bytes } = state
+    for (const old of state.records) {
+      // The retired draft may still be on disk even when it no longer verifies, so a discard whose
+      // parent file remains keeps hiding it.
+      if (old.kind !== 'discard' || old.sessionID === sessionID || sessions.get(old.sessionID) !== 1 || !uuid(old.parent) || fs.existsSync(path.join(directory, `${old.parent}.json`))) continue
+      try {
+        const stat = fs.lstatSync(guardedOutput(root, old.file), { bigint: true })
+        if (stat.isFile() && stat.nlink === 1n && `${stat.dev}|${stat.ino}|${stat.size}|${stat.mtimeNs}|${stat.ctimeNs}` === old.fileStamp) { fs.unlinkSync(old.file); removed.add(old); files--; bytes -= Number(stat.size) }
+      } catch {}
+    }
+    return removed.size ? { ...state, records: state.records.filter(record => !removed.has(record)), files, bytes } : state
+  }
+  const publish = (current, value, validate) => {
+    checkLock(); assertPublication()
+    const state = retireSettledDiscards(current, value.sessionID)
     const encoded = JSON.stringify(value), size = Buffer.byteLength(encoded)
     if (size > DRAFT_LIMITS.recordBytes || state.bytes + size > DRAFT_LIMITS.storeBytes || state.files > DRAFT_LIMITS.files - 2) throw new Error('The recovery store is full. Preserve it and inspect its files before continuing.')
     fs.mkdirSync(guardedOutput(root, directory), { recursive: true, mode: 0o700 })

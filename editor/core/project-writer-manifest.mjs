@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 
 export const SOURCE_SHA256 = '4f65651ebacf5fa8e94a594b0a3fdf2cca728b97033acb43b60ab25f04f18171'
 export const JOURNAL_SHA256 = 'f44fb747dc2b3dbc357d6cb3a5235004ea6718b8c14d7c6aaf215eb3849efa4a'
-export const JOURNAL_DEPENDENCIES = {"project-recovery.mjs": "d25de3f5c63d75440ce660517276d539d48e13110af75839df85342b890a60f3", "output-path.js": "b0379597c9b7526f99f05f2d28754637e579eefb0f78bdfe05b5e27f6d6d1822", "native-recovery-policy.js": "1d7dee6285505d333599b317259f79a18788c0ffef2e59f9641fb5cd32be3175", "transcript-draft-store.mjs": "1026617d3ce23116c082ddcfacc6aab72d358c951915212f7dee326e69bf8b1f"}
+export const JOURNAL_DEPENDENCIES = {"project-recovery.mjs": "ac929bbfa902e3aa608c15af67680cb4ccfde3b39375f42d50e29beed2dfb348", "output-path.js": "b0379597c9b7526f99f05f2d28754637e579eefb0f78bdfe05b5e27f6d6d1822", "native-recovery-policy.js": "1d7dee6285505d333599b317259f79a18788c0ffef2e59f9641fb5cd32be3175", "transcript-draft-store.mjs": "986f334aa9e9ba3e64b828c0a1c599d9fb6b9e69af91f1ec13655af034cc1105"}
 export const CAPABILITY = { ok: true, protocol: 1, testHooks: false, platform: 'darwin', metadata: 'acl-xattr-mode-owner-group', publicationLock: 'recovery-flock-v1', expectedIdentity: 'main-device-inode-v1', journalExec: 'recovery-flock-v1', journalPrivacy: 'empty-directory-acl-v1', draftJournalPrivacy: 'retained-private-stage-v1' }
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 export function readRegular(file, limit) {

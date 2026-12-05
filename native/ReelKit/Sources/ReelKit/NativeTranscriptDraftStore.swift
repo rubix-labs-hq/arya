@@ -169,7 +169,42 @@ public enum NativeTranscriptDraftStore {
               try heads(state.records)[identifier(record.fields["sessionID"])!]?.fields["id"] as? String == record.fields["id"] as? String else { throw failure("That recovery copy is no longer current. Reload the recovery offers.") }
         return (state, record)
     }
-    private static func publish(_ fields: [String: Any], state: Scan, folder: ProjectFolder, recovery: NativeProjectRecovery.Store?, assertPublication: () throws -> Void, validate: () throws -> Void) throws -> JSON {
+    /// A discard record only hides the older records of its session, and the publication that wrote
+    /// it removes those. Once it is the last record of its session it hides nothing: a later checkpoint
+    /// of that session is refused either way, because a checkpoint with a parent needs a head. Each
+    /// saved correction session leaves one, so publications retire those of other sessions first, or
+    /// the store fills up and recovery copies stop for the project.
+    private static func retireSettledDiscards(_ state: Scan, keeping session: String?, folder: ProjectFolder) throws -> Scan {
+        var sessions: [String: Int] = [:]
+        for record in state.records { if let id = identifier(record.fields["sessionID"]) { sessions[id, default: 0] += 1 } }
+        let settled = state.records.filter { record in
+            guard record.fields["kind"] as? String == "discard", let id = identifier(record.fields["sessionID"]), identifier(record.fields["parent"]) != nil else { return false }
+            return id != session && sessions[id] == 1
+        }
+        guard !settled.isEmpty else { return state }
+        let dirfd = Darwin.open(try directory(folder).path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard dirfd >= 0 else { return state }
+        defer { Darwin.close(dirfd) }
+        var removed = Set<String>(), files = state.files, bytes = state.bytes
+        for old in settled {
+            // The retired draft may still be on disk even when it no longer verifies, so a discard
+            // whose parent file remains keeps hiding it.
+            var parent = Darwin.stat()
+            if fstatat(dirfd, identifier(old.fields["parent"])! + ".json", &parent, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT { continue }
+            let name = old.file.lastPathComponent, oldFD = openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            if oldFD < 0 { continue }
+            defer { Darwin.close(oldFD) }
+            var held = Darwin.stat(), named = Darwin.stat()
+            if fstat(oldFD, &held) == 0, fstatat(dirfd, name, &named, AT_SYMLINK_NOFOLLOW) == 0, named.st_mode & S_IFMT == S_IFREG, named.st_nlink == 1,
+               old.read.matches(held), old.read.matches(named), unlinkat(dirfd, name, 0) == 0 {
+                removed.insert(name); files -= 1; bytes -= Int(named.st_size)
+            }
+        }
+        return Scan(records: state.records.filter { !removed.contains($0.file.lastPathComponent) }, warnings: state.warnings, bytes: bytes, files: files)
+    }
+    private static func publish(_ fields: [String: Any], state current: Scan, folder: ProjectFolder, recovery: NativeProjectRecovery.Store?, assertPublication: () throws -> Void, validate: () throws -> Void) throws -> JSON {
+        try assertPublication()
+        let state = try retireSettledDiscards(current, keeping: identifier(fields["sessionID"]), folder: folder)
         let data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
         guard data.count <= recordLimit, state.bytes <= storeLimit - data.count, state.files <= 62 else { throw failure("The recovery store is full. Preserve it and inspect its files before continuing.") }
         let dir = try directory(folder)

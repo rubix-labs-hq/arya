@@ -228,6 +228,16 @@ export function sourceTime(p, c, t) {
   return Math.max(0, Math.min(len - 0.001, s))
 }
 
+/**
+ * Multicam time at clip-local time `local`: the second on the angles' shared clock before each
+ * angle's offset. Cuts are stored in it. A reversed clip reads it backwards, as its sound does.
+ */
+export function multicamTime(c, local) {
+  const speed = Number.isFinite(c.speed) && c.speed > 0 ? c.speed : 1
+
+  return (c.in ?? 0) + (c.reverse ? c.dur - local : local) * speed
+}
+
 // ---------------------------------------------------------------- keyframes and easing
 
 function cubicBezier(x1, y1, x2, y2) {
@@ -2038,6 +2048,9 @@ function applyMotionOp(p, op, ctx) {
     case 'multicam_cut': {
       const { clip } = clipOf(op.id)
       if (clip.kind !== 'multicam') throw new Error(`${op.id} is not a multicam clip`)
+      // A reversed clip plays its cuts backwards, so a cut here would switch the angles before the
+      // playhead. The native Multicam panel refuses these clips too.
+      if (clip.reverse) throw new Error(`${op.id} plays in reverse. Turn off Reverse to cut its angles.`)
       needNumber(op.at, 'multicam_cut needs a finite time in at')
       const t = snapToFrame((op.local ? op.at : op.at - clip.start) + (clip.in ?? 0), p.fps)
       if (!Number.isInteger(op.angle) || op.angle < 0 || op.angle >= clip.angles.length) throw new Error(`angle must be a whole number from 0 to ${clip.angles.length - 1}`)

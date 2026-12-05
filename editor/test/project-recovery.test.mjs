@@ -413,3 +413,57 @@ test('combined failed saved publication does not accept a new capture or mutate 
   assert.equal(accepts,0); assert.equal(state.version,version); assert.equal(state.past.length,history)
   assert.deepEqual(fs.readFileSync(f.file),prior)
 })
+
+// Undo, or setting a value back, saves a state that already has a recovery copy. That copy is now
+// the newest state on disk, so it moves to the top of the list. Before, it kept its first time, so
+// the undone edit was listed as the newest copy and retention deleted the saved state first.
+test('saving an earlier state again makes its recovery copy the newest without evicting others', t => {
+  const { root } = folder(t), recovery = new ProjectRecovery(root, { limits: { ...RECOVERY_LIMITS, published: 3 }, now: (() => { let n = 0; return () => ++n * 1000 })() })
+  for (const name of ['Start', 'Kept', 'Undone']) recovery.capture(text(name))
+  const before = recovery.list().snapshots
+  assert.deepEqual(before.map(snapshot => snapshot.name), ['Undone', 'Kept', 'Start'])
+  // persist() after Undo: the file being replaced is already captured, then the restored state.
+  const prior = recovery.capture(text('Undone')), saved = recovery.capture(text('Kept'), 'published', [prior.id])
+  const after = recovery.list().snapshots
+  assert.deepEqual(after.map(snapshot => snapshot.name), ['Kept', 'Undone', 'Start'])
+  assert.equal(after[0].id, saved.id)
+  assert.ok(Date.parse(after[0].createdAt) > Date.parse(after[1].createdAt))
+  assert.equal(fs.readdirSync(recovery.directory).filter(name => name.endsWith('.project.json')).length, 3)
+  // The next edit evicts the oldest copy, not the state the project was saved in.
+  recovery.capture(text('Next'))
+  assert.deepEqual(recovery.list().snapshots.map(snapshot => snapshot.name), ['Next', 'Kept', 'Undone'])
+})
+
+test('the newest copy, a protected copy and preserved originals are not recaptured', t => {
+  const { root } = folder(t), recovery = new ProjectRecovery(root, { now: (() => { let n = 0; return () => ++n * 1000 })() })
+  const original = recovery.capture('{corrupt', 'preserved-original')
+  const first = recovery.capture(text('First')), second = recovery.capture(text('Second'))
+  assert.equal(recovery.capture(text('Second')).id, second.id)
+  assert.equal(recovery.capture(text('First'), 'published', [first.id]).id, first.id)
+  assert.equal(recovery.capture('{corrupt', 'preserved-original').id, original.id)
+  assert.deepEqual(recovery.list().snapshots.map(snapshot => snapshot.name), ['Second', 'First'])
+})
+
+test('copies captured within one millisecond stay in capture order', t => {
+  const { root } = folder(t), recovery = new ProjectRecovery(root, { now: () => 1000 })
+  for (const name of ['One', 'Two', 'Three', 'Four']) recovery.capture(text(name))
+  recovery.capture(text('Two'))
+  assert.deepEqual(recovery.list().snapshots.map(snapshot => snapshot.name), ['Two', 'Four', 'Three', 'One'])
+})
+
+test('recapturing an earlier state stays inside the file budget even when the old pair cannot be removed', t => {
+  const { root } = folder(t), blocked = new Set()
+  const disk = { ...fs, unlinkSync: file => { if (blocked.has(path.basename(file))) throw new Error('fixture busy file'); return fs.unlinkSync(file) } }
+  // Eight entries: the identity file, the lock and three snapshot pairs.
+  const recovery = new ProjectRecovery(root, { disk, limits: { ...RECOVERY_LIMITS, files: 8 }, now: (() => { let n = 0; return () => ++n * 1000 })() })
+  const first = recovery.capture(text('A')); recovery.capture(text('B')); recovery.capture(text('C'))
+  assert.equal(fs.readdirSync(recovery.directory).length, 8)
+  for (const name of [first.receiptFile, first.snapshotFile]) blocked.add(path.basename(name))
+  recovery.capture(text('A'))
+  assert.equal(fs.readdirSync(recovery.directory).length, 8)
+  assert.deepEqual(recovery.list().snapshots.map(snapshot => snapshot.name), ['A', 'C', 'A'])
+  blocked.clear()
+  recovery.capture(text('D'))
+  assert.equal(fs.readdirSync(recovery.directory).length, 8)
+  assert.deepEqual(recovery.list().snapshots.map(snapshot => snapshot.name), ['D', 'A', 'C'])
+})
