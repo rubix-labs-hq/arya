@@ -54,6 +54,20 @@ test('generated share metadata and structured data identify the canonical page',
       assert.equal(apps.length, 0);
       assert.equal(page.mainEntity, undefined);
     }
+    const crumbs = data['@graph'].filter(item => item['@type'] === 'BreadcrumbList');
+    if (route === '') {
+      assert.equal(crumbs.length, 0);
+      assert.equal(page.breadcrumb, undefined);
+    } else {
+      assert.equal(crumbs.length, 1);
+      assert.deepEqual(page.breadcrumb, { '@id': crumbs[0]['@id'] });
+      const items = crumbs[0].itemListElement;
+      assert.deepEqual(items.map(item => [item.position, item.item]), [[1, `${config.siteURL}/`], [2, canonical]]);
+      assert.equal(items[0].name, 'Arya');
+      // The last crumb uses a label visitors can see in this page's navigation.
+      assert.ok(html.includes(`>${items[1].name}</a>`), `${route}: ${items[1].name}`);
+    }
+    for (const app of apps) assert.equal(app.image, `${config.siteURL}/assets/brand/icon.png`);
     assert.ok(!JSON.stringify(data).includes('aggregateRating'));
   }
   const notFound = await readFile(new URL('404.html', root), 'utf8');

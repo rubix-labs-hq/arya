@@ -3,6 +3,9 @@ import { join } from 'node:path';
 import { safeDestination, releaseDestination, mobileReleaseDestination } from '../assets/config.mjs';
 import { proCopy, storeScope } from './product-home.mjs';
 
+const breadcrumbNames = { download: 'Downloads', install: 'Install', help: 'Help', support: 'Support',
+  privacy: 'Privacy policy', project: 'Project status' };
+
 export function structuredMetadata(config, { canonical, title, description, image, route }) {
   const base = safeDestination(config.siteURL, config.externalHosts);
   if (!base || !canonical) return null;
@@ -16,9 +19,19 @@ export function structuredMetadata(config, { canonical, title, description, imag
       isPartOf: { '@id': `${root}#website` }, inLanguage: 'en',
       ...(image ? { primaryImageOfPage: { '@type': 'ImageObject', contentUrl: image.url, width: image.width, height: image.height } } : {}) },
   ];
+  // Breadcrumb names match the labels visitors see in the header and footer navigation.
+  const crumb = breadcrumbNames[route];
+  if (crumb) {
+    const id = `${canonical}#breadcrumb`;
+    graph[2].breadcrumb = { '@id': id };
+    graph.push({ '@type': 'BreadcrumbList', '@id': id, itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Arya', item: root },
+      { '@type': 'ListItem', position: 2, name: crumb, item: canonical },
+    ] });
+  }
   if (route !== '' && route !== 'download') return { '@context': 'https://schema.org', '@graph': graph };
   const app = { '@type': 'SoftwareApplication', applicationCategory: 'MultimediaApplication', publisher,
-    isAccessibleForFree: true };
+    image: new URL('/assets/brand/icon.png', root).href, isAccessibleForFree: true };
   const mac = releaseDestination(config);
   if (mac) graph.push({ ...app, '@id': `${root}#mac`, name: 'Arya for Mac', operatingSystem: `${config.release.minimumOS} or later`,
     offers: { ...offer, url: new URL('/download/#mac', root).href },
@@ -31,7 +44,7 @@ export function structuredMetadata(config, { canonical, title, description, imag
   if (config.browserEditor === true) graph.push({ ...app, '@id': `${root}#browser`, name: 'Arya browser editor',
     offers: { ...offer, url: new URL('/editor/', root).href },
     operatingSystem: 'Web', browserRequirements: 'Current Chrome or Edge with JavaScript enabled', url: new URL('/editor/', root).href });
-  const entities = graph.slice(3).map(item => ({ '@id': item['@id'] }));
+  const entities = graph.filter(item => item['@type'] === 'SoftwareApplication').map(item => ({ '@id': item['@id'] }));
   if (entities.length) graph[2].mainEntity = entities;
   return { '@context': 'https://schema.org', '@graph': graph };
 }
