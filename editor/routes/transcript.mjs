@@ -14,6 +14,8 @@ const MAX_TRANSCRIPT_BYTES = 16 * 1024 * 1024
 const cancelled = () => { const error = new Error('cancelled'); error.name = 'AbortError'; return error }
 const check = signal => { if (signal?.aborted) throw cancelled() }
 const refused = (message, status = 409) => Object.assign(new Error(message), { status })
+// Shown for a saved record that cannot be read as this source's transcript.
+export const DAMAGED_TRANSCRIPT_WARNING = 'The saved transcript could not be read. Transcribe it again or import a transcript file to replace it.'
 // Saved with an empty transcript when the extracted audio never reaches -60 dBFS. whisper.cpp
 // answers digital silence with an invented word, so recognition is skipped for such a source.
 export const SILENT_SOURCE_WARNING = 'No audible audio in this clip. Its sound never reaches -60 dBFS, so speech recognition was not run.'
@@ -74,19 +76,25 @@ export function createTranscriptRoutes({ root, resolveMedia, getProject, getVers
     const file = guardedOutput(root, info.output)
     if (!fs.existsSync(file)) return { src: info.src, locale: info.locale, words: [], revision: 0, status: 'missing', onDevice: true, provider: 'whisper.cpp' }
     if (fs.statSync(file).size > MAX_TRANSCRIPT_BYTES) throw new Error('The saved transcript is larger than 16 MB')
-    const value = JSON.parse(fs.readFileSync(file, 'utf8'))
-    if (value.src !== info.src || value.locale !== info.locale || !Number.isSafeInteger(value.revision) || value.revision < 0) throw new Error('The saved transcript does not match this source and language')
+    // A sync tool, a full disk or a hand edit can leave the record empty, cut short or not this
+    // source's. Throwing here blocked every read, correction, import and new transcription of the
+    // clip until the file was found and deleted by hand. It reads as stale instead, so the editor
+    // offers Transcribe again, and the replacing save keeps the old bytes beside it.
+    let value
+    try { value = JSON.parse(fs.readFileSync(file, 'utf8')) } catch {}
+    if (!value || typeof value !== 'object' || Array.isArray(value) || value.src !== info.src || value.locale !== info.locale || !Number.isSafeInteger(value.revision) || value.revision < 0) return { src: info.src, locale: info.locale, words: [], revision: 0, status: 'stale', damaged: true, warning: DAMAGED_TRANSCRIPT_WARNING }
     if (!matchesFingerprint(value.fingerprint, info.stamp)) return { src: info.src, locale: info.locale, words: [], revision: value.revision, status: 'stale', warning: 'The source changed. Transcribe it again before using the saved words.' }
     return { ...value, src: info.src, locale: info.locale, words: validateWords(value.words, info.duration) }
   }
   const save = (info, words, revision, metadata = {}, allowStale = false) => {
     ensure(); unchanged(info)
     const previous = read(info)
-    if (previous.status === 'stale' && !allowStale) throw new Error('The source changed. Transcribe it again before saving corrections.')
+    if (previous.status === 'stale' && !allowStale) throw new Error(previous.damaged ? DAMAGED_TRANSCRIPT_WARNING : 'The source changed. Transcribe it again before saving corrections.')
     if (revision !== undefined && revision !== previous.revision) throw new Error('The transcript changed. Reload it before saving corrections.')
     const valid = validateWords(words, info.duration)
     const value = { ...previous, ...(previous.status === 'missing' ? { provider: 'manual' } : {}), ...metadata, src: info.src, locale: info.locale, words: valid, revision: previous.revision + 1, fingerprint: info.fingerprint, status: metadata.status ?? (['missing', 'stale'].includes(previous.status) ? 'complete' : previous.status), updatedAt: Date.now() }
     if (previous.status === 'stale') delete value.warning
+    delete value.damaged
     // Words saved by hand replace a silent result, so its warning no longer describes this transcript.
     if (valid.length && metadata.warnings === undefined && Array.isArray(value.warnings)) value.warnings = value.warnings.filter(warning => warning !== SILENT_SOURCE_WARNING)
     const encoded = JSON.stringify(value)
@@ -96,6 +104,7 @@ export function createTranscriptRoutes({ root, resolveMedia, getProject, getVers
       fs.writeFileSync(guardedOutput(root, temp), encoded, { flag: 'wx', mode: 0o600 })
       unchanged(info)
       assertPublication?.()
+      if (previous.damaged) fs.renameSync(guardedOutput(root, info.output), guardedOutput(root, `${info.output}.damaged-${Date.now()}-${randomUUID().slice(0, 8)}`))
       fs.renameSync(guardedOutput(root, temp), guardedOutput(root, info.output))
       return value
     } finally { try { fs.rmSync(guardedOutput(root, temp), { force: true }) } catch {} }
@@ -119,9 +128,9 @@ export function createTranscriptRoutes({ root, resolveMedia, getProject, getVers
     if (!modelFile) throw new Error('Download a whisper.cpp model to ~/.reel/models/ggml-base.en.bin first.')
     if (modelFile.endsWith('.en.bin') && !locale.toLowerCase().startsWith('en')) throw new Error('The installed English model only recognizes English. Install a multilingual whisper.cpp model for this language.')
     guard.assertCurrent?.(); assertCapacity?.()
+    const previousRevision = read(info).revision
     const job = newJob('transcript', { src: info.src, locale }), controller = new AbortController()
     Object.defineProperty(job, 'cancel', { value: () => controller.abort() })
-    const previousRevision = read(info).revision
     const temp = path.join(directory, `job-${randomUUID()}`)
     const work = async () => {
       try {

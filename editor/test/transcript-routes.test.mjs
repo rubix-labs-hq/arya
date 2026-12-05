@@ -299,3 +299,37 @@ test('manual POST body cannot claim recognition provider or replace persisted st
  assert.equal(saved.provider,'manual');assert.equal(saved.status,'complete');assert.notEqual(saved.fingerprint,'forged-source');assert.equal(saved.revision,1)
  assert.equal(f.get().provider,'manual')
 })
+
+// A sync tool, a full disk or a hand edit can leave the saved record unreadable. Before this was
+// handled, every read threw a raw JSON error, so the clip could not be transcribed or imported again.
+for (const [name, damage] of [['empty', ''], ['cut short', '{"src":"media/speech.wav","locale":"en-US","words":[{"t":1'], ['null', 'null'], ['for another source', JSON.stringify({ src: 'media/other.wav', locale: 'en-US', revision: 3, words: [] })]]) {
+  test(`a ${name} saved transcript reads as replaceable, is kept aside, and transcribing again repairs it`, async t => {
+    const f = fixture(t), query = new URLSearchParams({ src: 'media/speech.wav', locale: 'en-US' })
+    f.routes.save({ src: 'media/speech.wav', locale: 'en-US', words, revision: 0 })
+    const folder = path.join(f.root, '.reel/transcripts'), record = path.join(folder, fs.readdirSync(folder)[0])
+    fs.writeFileSync(record, damage)
+    const shown = f.get()
+    assert.equal(shown.status, 'stale'); assert.deepEqual(shown.words, []); assert.equal(shown.revision, 0)
+    assert.match(shown.warning, /could not be read/)
+    assert.equal(f.routes.get({}, query).status, 'stale', 'paged reads do not throw either')
+    assert.throws(() => f.routes.save({ src: 'media/speech.wav', locale: 'en-US', words, revision: 0 }), /could not be read|Transcribe it again/)
+    assert.equal(fs.readFileSync(record, 'utf8'), damage, 'a refused correction leaves the damaged bytes in place')
+    const repaired = await f.routes.transcribe({ src: 'media/speech.wav', locale: 'en-US' })
+    assert.equal(repaired.status, 'complete'); assert.equal(repaired.revision, 1); assert.equal(repaired.warning, undefined); assert.equal(repaired.damaged, undefined)
+    assert.deepEqual(f.get().words.map(w => w.text), words.map(w => w.text))
+    const kept = fs.readdirSync(folder).filter(file => file !== path.basename(record))
+    assert.equal(kept.length, 1); assert.match(kept[0], /\.damaged-/)
+    assert.equal(fs.readFileSync(path.join(folder, kept[0]), 'utf8'), damage, 'the unreadable record is moved aside, not destroyed')
+  })
+}
+
+test('a damaged saved transcript can be replaced by an import without a revision', t => {
+  const f = fixture(t)
+  f.routes.save({ src: 'media/speech.wav', locale: 'en-US', words, revision: 0 })
+  const folder = path.join(f.root, '.reel/transcripts')
+  fs.writeFileSync(path.join(folder, fs.readdirSync(folder)[0]), '{')
+  const imported = f.routes.importTimed({ src: 'media/speech.wav', locale: 'en-US', format: 'srt', text: '1\n00:00:01,000 --> 00:00:02,000\nHello\n' })
+  assert.equal(imported.saved, true); assert.equal(imported.replaced, false); assert.equal(imported.revision, 1)
+  assert.deepEqual(f.get().words.map(w => w.text), ['Hello'])
+  assert.equal(fs.readdirSync(folder).filter(file => file.includes('.damaged-')).length, 1)
+})
