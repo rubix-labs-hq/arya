@@ -119,7 +119,9 @@ export class Player {
     this.skimTime = null
     const end = this.end()
     this.t = Math.max(0, Math.min(t, end || t))
-    if (this.playing && this.rate > 0 && !options.keepPlaying) {
+    // Restart the clock from the new time in either direction. Reverse shuttle (J) runs on its
+    // own clock too, so without a restart the next tick would put the playhead back.
+    if (this.playing && this.rate !== 0 && !options.keepPlaying) {
       this.play(this.rate)
 
       return
