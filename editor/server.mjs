@@ -535,16 +535,20 @@ async function probe(rel) {
 const proxyWaiters = createDerivativeWaiters({ what: 'proxies', share: 2, maxWait: Infinity, admit: admitSourceDerivative })
 async function ensureProxy(rel, asset) {
   if (!asset?.proxy || fs.existsSync(path.join(ROOT, asset.proxy))) return
-  return proxyWaiters.run(() => makeProxy(rel, asset))
+  // The source as it is now: a file replaced while its proxy waits or renders is not cached under this name.
+  const source = await cacheKey(resolveMedia(rel))
+  return proxyWaiters.run(() => makeProxy(rel, asset, source))
 }
 
-async function makeProxy(rel, asset) {
+async function makeProxy(rel, asset, source) {
   if (!asset.proxy) return
   const out = guardedOutput(ROOT, path.join(ROOT, asset.proxy))
   if (fs.existsSync(out)) return
   fs.mkdirSync(guardedOutput(ROOT, path.dirname(out)), { recursive: true })
   const abs = resolveMedia(rel)
+  const unchanged = async () => { if (await cacheKey(abs) !== source) throw new Error(`${rel} changed while its preview copy was being made. Import it again to make a new one.`) }
   await once(`proxy:${out}`, async () => {
+    await unchanged()
     pushActivity('reel', `making a playable proxy for ${rel}`)
     const tmp = guardedOutput(ROOT, `${out}.${randomUUID()}.part${path.extname(out)}`)
     try {
@@ -552,6 +556,7 @@ async function makeProxy(rel, asset) {
       else {
         await run('ffmpeg', ['-nostdin', '-y', '-loglevel', 'error', '-i', abs, '-map', '0:v:0', '-map', '0:a?', '-vf', "scale='min(1920,iw)':-2", '-c:v', 'h264_videotoolbox', '-b:v', '12M', '-g', '15', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmp])
       }
+      await unchanged()
       assertAssistantPublication()
       fs.renameSync(guardedOutput(ROOT, tmp), guardedOutput(ROOT, out))
       broadcast('media', { src: rel, proxy: asset.proxy })
