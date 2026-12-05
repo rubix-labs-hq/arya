@@ -19,7 +19,7 @@ The hosted editor has no assistant, Figma import, speech transcription, captions
 
 ## Optional connections
 
-The assistant is in the native Mac, iPad and iPhone apps and the local browser editor, not the hosted editor. It requires a user-owned provider account or API connection: ChatGPT sign-in where the app offers it, Claude Code, Codex or Google Antigravity on a Mac, or an Anthropic API key. Provider charges and limits are separate. On iPhone and iPad, CLI assistants need a trusted HTTPS Mac companion; ChatGPT sign-in and an API key do not. Figma personal access token and pasted MCP import are supported; public Figma OAuth is not configured. Do not describe hosted AI credits, cloud project sync or Figma OAuth as included.
+The assistant is in the native Mac, iPad and iPhone apps and the local browser editor, not the hosted editor. It requires a user-owned provider account or API connection: ChatGPT sign-in where the app offers it, Claude Code, Codex or Google Antigravity (CLI 1.4.6 or newer, Manual mode) on a Mac, or an Anthropic API key. Provider charges and limits are separate. On iPhone, iPad and the Mac App Store edition, CLI assistants need a trusted HTTPS Mac companion; ChatGPT sign-in and an API key do not. Figma personal access token and pasted MCP import are supported; public Figma OAuth is not configured. Do not describe hosted AI credits, cloud project sync or Figma OAuth as included.
 
 ## Cost and privacy
 

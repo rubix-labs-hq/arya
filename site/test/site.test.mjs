@@ -108,9 +108,22 @@ test('App Store help is reachable without a payment call to action and offers di
   const help = await readFile(join(root, 'help/index.html'), 'utf8');
   assert.match(help, /<h1>Arya Help<\/h1>/);
   assert.match(help, /id="feedback-form"/);
+  assert.match(help, /<option value="web-local">Local browser editor<\/option>/);
   assert.match(help, /rubix-labs-hq\/arya\/issues/);
   assert.ok(!help.includes('buy.stripe.com'));
   assert.ok(!help.includes('href="/support/"'));
+});
+
+test('public site copy, scripts and README avoid em dashes and distinguish Mac App Store assistant rules', async () => {
+  const files = ['assets/site.mjs', 'llms.txt', 'llms-full.txt', '404.html', ...routes.map(route => join(route, 'index.html'))];
+  for (const name of files) {
+    assert.ok(!(await readFile(join(root, name), 'utf8')).includes('—'), `em dash in site/${name}`);
+  }
+  const readme = await readFile(join(root, '../README.md'), 'utf8');
+  assert.ok(!readme.includes('—'), 'em dash in README.md');
+  const install = await readFile(join(root, 'install/index.html'), 'utf8');
+  assert.ok(install.includes('The Mac App Store build does not launch local CLIs directly.'));
+  assert.ok(install.includes('direct Mac download also accepts an Anthropic API key under Advanced'));
 });
 
 test('no tag in a generated page repeats an attribute',async()=>{
