@@ -180,6 +180,25 @@ function openModal(Component, props = {}) {
   return close
 }
 
+/**
+ * Focus moves into an open dialog and goes back to what opened it when it closes. Escape and Tab are
+ * heard on the document, so they still work when focus was left outside, as after the file picker closes.
+ */
+function useDialogFocus(dialog, close, enabled = true) {
+  const dismiss = useRef(close)
+  dismiss.current = close
+  useEffect(() => {
+    const doc = globalThis.document
+    if (!enabled || !doc) return
+    const opener = doc.activeElement
+    const element = dialog.current
+    if (element) (dialogControls(element)[0] ?? element).focus()
+    const key = event => { if (dialog.current?.getClientRects().length) dialogKey(event, dialog.current, () => dismiss.current()) }
+    doc.addEventListener('keydown', key, true)
+    return () => { doc.removeEventListener('keydown', key, true); if (opener?.isConnected) opener.focus?.() }
+  }, [enabled])
+}
+
 /** Picks an interchange file inside the project folder. */
 function FilePicker({ kind, title, onPick, onClose }) {
   const [dir, setDir] = useState('.')
@@ -248,6 +267,9 @@ function CaptionsConfirm({ title, items, tracks, initialTrack, note, warnings, o
   }
   const fps = viewProject().fps
   const headingId = titleId ?? 'cap-confirm-standalone-title'
+  const dialog = useRef(null)
+  // Inside the transcript dialog, that dialog already owns focus and keys.
+  useDialogFocus(dialog, onClose, !bare)
 
   const body = html`
         <h3 id=${headingId}>${title}</h3>
@@ -267,8 +289,8 @@ function CaptionsConfirm({ title, items, tracks, initialTrack, note, warnings, o
         ${expectedVersion !== undefined && expectedVersion !== s.version ? html`<div class="cap-warn">The project changed. Close this preview and generate it again before applying.</div>` : null}`
   if (bare) return body
   return html`
-    <div class="modal-back" onClick=${onClose} onKeyDown=${e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() } }}>
-      <div class="modal cap-dialog" role="dialog" aria-modal="true" aria-labelledby=${headingId} tabIndex="-1" onClick=${e => e.stopPropagation()}>${body}</div>
+    <div class="modal-back" onClick=${onClose}>
+      <div class="modal cap-dialog" role="dialog" aria-modal="true" aria-labelledby=${headingId} tabIndex="-1" ref=${dialog} onClick=${e => e.stopPropagation()}>${body}</div>
     </div>
   `
 }
@@ -584,6 +606,8 @@ function ImportConfirm({ rel, preview, onClose }) {
   const clips = p.tracks.flatMap(t => t.clips)
   const end = clips.reduce((e, c) => Math.max(e, c.start + c.dur), 0)
   const tracks = p.tracks.filter(t => t.clips.length).map(t => `${t.id} ${t.clips.length}`).join(' · ')
+  const dialog = useRef(null)
+  useDialogFocus(dialog, onClose)
   const apply = async () => {
     setBusy(true)
     try {
@@ -599,8 +623,8 @@ function ImportConfirm({ rel, preview, onClose }) {
   }
 
   return html`
-    <div class="modal-back" onClick=${onClose} onKeyDown=${e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() } }}>
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="cap-import-confirm-title" tabIndex="-1" onClick=${e => e.stopPropagation()}>
+    <div class="modal-back" onClick=${onClose}>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="cap-import-confirm-title" tabIndex="-1" ref=${dialog} onClick=${e => e.stopPropagation()}>
         <h3 id="cap-import-confirm-title">Replace the project with ${rel.split('/').pop()}?</h3>
         <div class="kv"><span>Name</span><b>${p.name}</b></div>
         <div class="kv"><span>Format</span><b>${p.width}×${p.height} · ${p.fps} fps · ${tc(end, p.fps)}</b></div>
