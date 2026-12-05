@@ -253,3 +253,51 @@ test('discard refuses an exhausted session sequence before allocating or losing 
   assert.deepEqual(fs.readFileSync(file), before); assert.deepEqual(fs.readdirSync(path.dirname(file)), [`${receipt.id}.json`])
   assert.deepEqual(f.store.read(f.body(receipt.id)).words, words)
 })
+
+// Saving or discarding corrections retires the session with a discard record. A discard record
+// that is the last record of its session hides nothing, so later publications retire it. Before,
+// every saved correction session left one behind and the 62-entry store filled up for good.
+const tombstone = (root, values = {}) => {
+  const directory = path.join(root, '.reel/transcript-drafts'), id = randomUUID()
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
+  fs.writeFileSync(path.join(directory, `${id}.json`), JSON.stringify({ schema: 1, id, kind: 'discard', src: 'media.wav', locale: 'en-US', sessionID: randomUUID(), sequence: 2, parent: randomUUID(), createdAt: Date.now(), ...values }))
+  return id
+}
+test('saving corrections many times keeps the recovery store small and working', t => {
+  const f = fixture(t), directory = path.join(f.root, '.reel/transcript-drafts')
+  for (let save = 0; save < 100; save++) {
+    const receipt = f.checkpoint()
+    f.store.discard(f.body(receipt.id))
+    assert.ok(fs.readdirSync(directory).length <= 2, `save ${save + 1} left ${fs.readdirSync(directory).length} files`)
+  }
+  const receipt = f.checkpoint()
+  assert.deepEqual(f.store.context('media.wav', 'en-US').offers.map(offer => offer.id), [receipt.id])
+})
+test('a store already filled by discard records recovers on the next checkpoint and keeps live drafts', t => {
+  const f = fixture(t), directory = path.join(f.root, '.reel/transcript-drafts'), live = f.checkpoint()
+  for (let index = 0; index < 61; index++) tombstone(f.root)
+  assert.equal(fs.readdirSync(directory).length, 62)
+  const receipt = f.checkpoint()
+  assert.deepEqual(fs.readdirSync(directory).sort(), [`${live.id}.json`, `${receipt.id}.json`].sort())
+  assert.deepEqual(f.store.context('media.wav', 'en-US').offers.map(offer => offer.id).sort(), [live.id, receipt.id].sort())
+  f.store.discard(f.body(receipt.id))
+  assert.deepEqual(f.store.context('media.wav', 'en-US').offers.map(offer => offer.id), [live.id])
+})
+test('a discard record that still hides an older draft of its session is kept', t => {
+  const f = fixture(t), directory = path.join(f.root, '.reel/transcript-drafts'), old = f.checkpoint()
+  // The discard's own cleanup did not finish, so the draft it retired is still on disk.
+  const hiding = tombstone(f.root, { sessionID: old.sessionID, sequence: 2, parent: old.id })
+  f.store.discard(f.body(f.checkpoint().id))
+  assert.equal(fs.existsSync(path.join(directory, `${hiding}.json`)), true)
+  assert.deepEqual(f.store.context('media.wav', 'en-US').offers, [])
+})
+test('the actual journal child keeps working after more saved sessions than the store holds', t => {
+  const f = actualJournalFixture(t), binary = path.join(f.root, 'fixture-helper'), script = fileURLToPath(new URL('../core/project-recovery-journal.mjs', import.meta.url))
+  fs.writeFileSync(binary, 'fixture-only', { mode: 0o700 })
+  const journal = fixtureJournal(binary, script)
+  for (let save = 0; save < 70; save++) {
+    const receipt = journal(f.root, { operation: 'transcriptDrafts', action: 'checkpoint' }, [JSON.stringify({ ...f.body, sessionID: randomUUID() })]).result
+    journal(f.root, { operation: 'transcriptDrafts', action: 'discard' }, [JSON.stringify({ src: 'media.wav', locale: 'en-US', id: receipt.id })])
+  }
+  assert.ok(fs.readdirSync(path.join(f.root, '.reel/transcript-drafts')).length <= 2)
+})
