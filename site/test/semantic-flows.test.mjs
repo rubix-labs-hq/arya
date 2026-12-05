@@ -43,11 +43,13 @@ async function handlers() {
   const outside = new Element();
   const document = { documentElement: new Element(), activeElement: outside, getElementById: id => id === 'suite' ? suite : null, listeners: {}, querySelector: selector => selectors[selector] ?? null, querySelectorAll: selector => selector === '[data-layer]' ? layers : [], addEventListener(type, callback) { this.listeners[type] = callback; }, createTextNode: textContent => new Element({ textContent }), createElement: () => new Element() };
   for (const element of [...Object.values(selectors), ...links, ...layers, suite, outside]) element.ownerDocument = document;
-  const context = { document, location: { pathname: '/' }, contributionAmount, checkoutDestination, releaseDestination, safeDestination, AbortController, fetch: async () => ({ ok: true, json: async () => defaults }), setTimeout: () => 1, clearTimeout() {} };
+  let mobileNavChange = null;
+  const window = { matchMedia: query => ({ matches: true, addEventListener(type, cb) { if (query === '(max-width: 960px)' && type === 'change') mobileNavChange = cb; } }) };
+  const context = { window, document, location: { pathname: '/' }, contributionAmount, checkoutDestination, releaseDestination, safeDestination, AbortController, fetch: async () => ({ ok: true, json: async () => defaults }), setTimeout: () => 1, clearTimeout() {} };
   vm.createContext(context);
   vm.runInContext(`${source}\nglobalThis.loaded = configLoad;`, context);
   await context.loaded;
-  return { document, selectors, menu, menuButton, links, layers, suite, outside, header: selectors['.header-inner'] };
+  return { document, selectors, menu, menuButton, links, layers, suite, outside, header: selectors['.header-inner'], triggerDesktopBreakpoint: () => mobileNavChange?.({ matches: false }) };
 }
 
 test('the static illustration has disabled controls and a local script explanation', async () => {
@@ -135,6 +137,16 @@ test('clicking outside the open mobile navigation closes it while internal click
   f.document.listeners.click({ target: f.menu });
   assert.equal(f.menuButton.getAttribute('aria-expanded'), 'true');
   f.document.listeners.click({ target: f.outside });
+  assert.equal(f.menuButton.getAttribute('aria-expanded'), 'false');
+  assert.ok(!f.menu.classes.has('is-open'));
+});
+
+test('widening past the mobile breakpoint closes an open navigation menu even without focusout', async () => {
+  const f = await handlers();
+  f.menuButton.listeners.click();
+  assert.equal(f.menuButton.getAttribute('aria-expanded'), 'true');
+  assert.ok(f.menu.classes.has('is-open'));
+  f.triggerDesktopBreakpoint();
   assert.equal(f.menuButton.getAttribute('aria-expanded'), 'false');
   assert.ok(!f.menu.classes.has('is-open'));
 });
@@ -287,4 +299,16 @@ test('page copy, metadata and guide artwork follow release and public-source con
       }
     }
   }
+});
+
+test('install page emits HowTo JSON-LD only when a Mac release is ready', async () => {
+  const ready = { ...defaults.release, ready: true, notarized: true, version: '0.3.0', sha256: 'a'.repeat(64), macURL: 'https://example.com/Arya.dmg', allowedHosts: ['example.com'] };
+  const unreleasedPages = await generated({ ...defaults, release: defaults.release });
+  const unreleasedData = JSON.parse(unreleasedPages.install.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+  assert.equal(unreleasedData['@graph'].some(item => item['@type'] === 'HowTo'), false);
+  const releasedPages = await generated({ ...defaults, release: ready });
+  const releasedData = JSON.parse(releasedPages.install.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+  const howTo = releasedData['@graph'].find(item => item['@type'] === 'HowTo');
+  assert.ok(howTo);
+  assert.equal(howTo.step.length, 5);
 });

@@ -100,17 +100,23 @@ test('every page links site.webmanifest, which is published and declares verifie
   assert.ok(published.has('site.webmanifest'), 'site.webmanifest must be in public-files.json');
   for (const html of [...pages.map(page => page.html), notFound]) {
     assert.deepEqual(links(html, 'manifest'), ['/site.webmanifest']);
+    assert.deepEqual(meta(html, 'viewport'), ['width=device-width, initial-scale=1, viewport-fit=cover']);
   }
   const manifest = JSON.parse(await readFile(join(root, 'site.webmanifest'), 'utf8'));
+  assert.equal(manifest.id, '/');
   assert.equal(manifest.name, config.brand);
   assert.equal(manifest.short_name, config.brand);
+  assert.equal(manifest.lang, 'en');
+  assert.equal(manifest.dir, 'ltr');
   assert.equal(manifest.start_url, '/');
+  assert.equal(manifest.scope, '/');
   assert.equal(manifest.display, 'browser');
   assert.equal(manifest.theme_color, '#151615');
   assert.equal(manifest.background_color, '#151615');
   assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 2);
   for (const icon of manifest.icons) {
     assert.ok(icon.src.startsWith('/'), icon.src);
+    assert.equal(icon.purpose, 'any', icon.src);
     assert.ok(published.has(icon.src.slice(1)), `${icon.src} must be in public-files.json`);
     const bytes = await readFile(join(root, icon.src.slice(1)));
     if (icon.type === 'image/png') {

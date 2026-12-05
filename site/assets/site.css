@@ -5,7 +5,7 @@
 /* Base */
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html{scroll-behavior:smooth;scroll-padding-top:88px;-webkit-text-size-adjust:100%}
+html{scroll-behavior:smooth;scroll-padding-top:calc(88px + env(safe-area-inset-top,0px));-webkit-text-size-adjust:100%}
 body{color-scheme:dark;margin:0;background:var(--ink);color:var(--paper);font:400 17px/1.6 var(--font);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:clip}
 img{display:block;max-width:100%;height:auto}
 a{color:inherit;text-underline-offset:3px}
@@ -17,16 +17,16 @@ code{font-family:var(--mono);font-size:.88em;background:#ffffff14;padding:.1em .
 .reading-surface code{background:#15161514}
 .wrap{width:min(100% - 2*var(--gutter),var(--measure));margin-inline:auto}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
-.skip-link{position:fixed;top:-100px;left:24px;z-index:99;background:var(--amber);color:var(--ink);padding:12px 16px;border-radius:6px;font-weight:600}
-.skip-link:focus{top:12px}
+.skip-link{position:fixed;top:-100px;left:max(24px,env(safe-area-inset-left,0px));z-index:99;background:var(--amber);color:var(--ink);padding:12px 16px;border-radius:6px;font-weight:600}
+.skip-link:focus{top:max(12px,env(safe-area-inset-top,0px))}
 .skip-link:focus-visible{outline:2px solid var(--ink);outline-offset:2px;box-shadow:0 0 0 4px var(--paper),0 6px 20px rgba(0,0,0,.45)}
 :focus-visible{outline:2px solid var(--amber);outline-offset:3px}
 /* A section that takes focus from a link to it shows no ring; the next Tab lands inside it */
 main:focus-visible,section[tabindex="-1"]:focus-visible{outline:0}
-.noscript{background:var(--raised);padding:20px;text-align:center;font-size:14px}
+.noscript{background:var(--raised);padding:20px max(20px,env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) max(20px,env(safe-area-inset-left,0px));text-align:center;font-size:14px}
 
 /* Header and navigation */
-.site-header{position:sticky;top:0;z-index:20;background:rgba(21,22,21,.84);border-bottom:1px solid rgba(242,240,233,.08);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%)}
+.site-header{position:sticky;top:0;z-index:20;padding-top:env(safe-area-inset-top,0px);background:rgba(21,22,21,.84);border-bottom:1px solid rgba(242,240,233,.08);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%)}
 .header-inner{display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:68px}
 .brand{display:inline-flex;align-items:center;min-height:44px;flex:none}
 .brand img{width:100px;height:46px}
@@ -94,7 +94,7 @@ button.text-link{background:transparent;border:0;padding:0;font:inherit;cursor:p
 .family-ipad img{border-radius:2%/1.5%}
 .family-iphone{left:0;top:17.9%;width:13.2%;z-index:2}
 .family-iphone img{border-radius:14%/6.44%}
-.family-tag{position:absolute;left:2px;bottom:calc(100% + 4px);display:inline-flex;align-items:center;min-height:28px;padding:0 8px;border:1px solid rgba(242,240,233,.12);border-radius:99px;background:rgba(21,22,21,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font-size:12.5px;font-weight:600;line-height:1.2;color:var(--muted);text-decoration:none;white-space:nowrap;transition:color .15s var(--ease),border-color .15s var(--ease),background .15s var(--ease)}
+.family-tag{position:absolute;left:2px;bottom:calc(100% + 4px);display:inline-flex;align-items:center;min-height:28px;padding:0 8px;border:1px solid rgba(242,240,233,.46);border-radius:99px;background:rgba(21,22,21,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font-size:12.5px;font-weight:600;line-height:1.2;color:var(--muted);text-decoration:none;white-space:nowrap;transition:color .15s var(--ease),border-color .15s var(--ease),background .15s var(--ease)}
 .family-tag:hover{color:var(--paper);border-color:rgba(239,188,104,.5);background:rgba(21,22,21,.92);text-decoration:none}
 .family-mac .family-tag{left:auto;right:2px}
 /* The Mac window starts 48.98% of the way across the iPad layer. On a narrow stage the iPad's tag (about 7.2em wide) slides left so it ends 10px short of that edge. */
@@ -103,7 +103,7 @@ button.text-link{background:transparent;border:0;padding:0;font:inherit;cursor:p
 /* Touch screens that show the layered stage: each tag gets a 44px tap height and its text stays where it was */
 @media(pointer:coarse) and (min-width:761px){
   .family-tag{min-height:44px;align-items:flex-end;padding-bottom:7px}
-  .family-iphone .family-tag{align-items:flex-start;padding:7px 0 0}
+  .family-iphone .family-tag{align-items:flex-start;padding:7px 8px 0}
 }
 .family-solo .family-stage{aspect-ratio:auto;margin-bottom:16px}
 .family-solo .family-stage:before,.family-solo .family-stage:after{display:none}
@@ -275,7 +275,7 @@ td{color:var(--soft)}
 .layer-list{display:flex;flex-direction:column;gap:6px;padding:14px;border-right:1px solid var(--stroke);background:#1d221c}
 .layer{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 10px;text-align:left;background:transparent;color:var(--muted);border:1px solid transparent;border-radius:6px;font:600 14px/1.3 var(--font);cursor:pointer}
 .layer small{display:block;font-size:12px;font-weight:400;color:#a2ad98}
-.layer-icon{display:grid;place-items:center;width:26px;height:26px;border:1px solid #737d68;border-radius:4px;flex:none}
+.layer-icon{display:grid;place-items:center;width:26px;height:26px;border:1px solid #8c9680;border-radius:4px;flex:none}
 .layer[aria-pressed=true]{border-color:#a28b59;background:#353a2d;color:var(--paper)}
 .layer-inspector{margin-top:auto;padding-top:12px;border-top:1px solid var(--stroke);font-size:13px}
 .inspector-label{color:var(--muted)}
@@ -298,11 +298,11 @@ td{color:var(--soft)}
 .stage-exploded .scene-art{transform:translateY(36px)}
 .stage-actions{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;border-top:1px solid var(--stroke);font-size:14px}
 .stage-actions p{margin:0}
-.stage-actions button{min-height:44px;padding:0 16px;background:var(--paper);color:var(--ink);border:0;border-radius:6px;font:600 14px var(--font);cursor:pointer}
+.stage-actions button{min-height:44px;padding:0 16px;background:var(--paper);color:var(--ink);border:1px solid transparent;border-radius:6px;font:600 14px var(--font);cursor:pointer}
 .mobile-property{display:none}
 
 /* Footer */
-.site-footer{border-top:1px solid #2c2e2a;padding:56px 0 32px;font-size:15px}
+.site-footer{border-top:1px solid #2c2e2a;padding:56px env(safe-area-inset-right,0px) calc(32px + env(safe-area-inset-bottom,0px)) env(safe-area-inset-left,0px);font-size:15px}
 .footer-grid{display:grid;grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr));gap:32px}
 .footer-brand p{margin:14px 0 0;font-size:20px;color:#dcdcd3}
 .footer-nav{display:flex;flex-direction:column;align-items:flex-start}
@@ -477,7 +477,7 @@ td{color:var(--soft)}
   .has-navigation .menu-button{margin-left:0;padding-inline:10px}
   .has-navigation .nav a[href="/#ai"]{display:none}
   .nav{flex-wrap:wrap;gap:4px}
-  .has-navigation .nav{inset:100% 0 auto;z-index:15;flex-wrap:nowrap;flex-direction:column;align-items:stretch;max-height:calc(100dvh - 65px);overflow:auto;padding:14px var(--gutter) 18px;background:var(--ink);border-bottom:1px solid var(--stroke)}
+  .has-navigation .nav{inset:100% 0 auto;z-index:15;flex-wrap:nowrap;flex-direction:column;align-items:stretch;max-height:calc(100dvh - 65px - env(safe-area-inset-top,0px));overflow:auto;padding:14px max(var(--gutter),env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) max(var(--gutter),env(safe-area-inset-left,0px));background:var(--ink);border-bottom:1px solid var(--stroke)}
   .nav a:not(.button){justify-content:flex-start}
   .has-navigation .nav a:not(.button){flex:none;font-size:16px}
   .has-navigation .header-inner{flex-wrap:nowrap}
@@ -587,6 +587,8 @@ td{color:var(--soft)}
   .article li a:not(.button):not(.text-link),.edition>p a:not(.button):not(.text-link){display:inline-flex;align-items:center;gap:4px;min-height:44px;min-width:44px;vertical-align:middle}
   .article p a:not(.button):not(.text-link),.faq-list p a,.download-details a,.credit a,.chapter-figure figcaption a,.chapter-head p a,.closing-support a,.pages-note a,.hero .lead a{padding-block:13px}
 }
+/* Keep full-bleed bands and page sections clear of hardware cutouts in landscape */
+.site-header,.hero,.assistant,.launch-film,.pages,.film,.page-hero,.reading-surface,section.wrap{padding-inline:env(safe-area-inset-left,0px) env(safe-area-inset-right,0px)}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{animation:none!important;transition:none!important}.button:hover,.button:active,.text-link:hover span{transform:none}}
 
 @media(max-width:380px){
@@ -602,9 +604,16 @@ td{color:var(--soft)}
 }
 /* Keep current-page and selection indicators visible when the OS strips backgrounds and shadows */
 @media(forced-colors:active){
+  .button,.stage-actions button{border-color:ButtonBorder}
   .page-rail a[aria-current=true]{border-left:3px solid Highlight}
   .nav a[aria-current=page]{border-bottom:2px solid Highlight}
+  .header-download[aria-current=page]{border:2px solid Highlight}
+  .footer-nav a[aria-current=page]{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px}
   .workspace-tab[aria-current=true],.amounts button[aria-pressed=true],.layer[aria-pressed=true]{border:2px solid Highlight}
   .selection-scenery .artboard{border:2px solid Highlight}
+  .amount-input:has(:focus-visible){outline:2px solid Highlight;outline-offset:3px}
   :focus-visible{outline:2px solid Highlight;outline-offset:3px}
+}
+@media(forced-colors:active) and (max-width:1100px){
+  .page-rail a[aria-current=true]{border-left:0;border-bottom:3px solid Highlight}
 }
