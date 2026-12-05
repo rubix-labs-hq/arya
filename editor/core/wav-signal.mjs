@@ -123,3 +123,30 @@ export async function wavPauses(file, { thresholdDb = PAUSE_DBFS, minSeconds = P
   } catch { return null }
   finally { await handle?.close().catch(() => {}) }
 }
+
+/**
+ * Waveform peaks of mono 16-bit little-endian PCM fed in pieces of any size: one value from 0 to 255
+ * per `bucket` samples, the loudest sample in it, and a last value for a shorter final bucket. Only the
+ * peaks are kept, so a recording of any length fits in memory.
+ */
+export function createPeakReducer(bucket) {
+  const peaks = []
+  let loudest = 0, count = 0, carry = null
+  return {
+    push(chunk) {
+      const data = carry ? Buffer.concat([carry, chunk]) : chunk
+      const usable = data.length & ~1
+      for (let i = 0; i < usable; i += 2) {
+        const value = Math.abs(data.readInt16LE(i))
+        if (value > loudest) loudest = value
+        if (++count === bucket) { peaks.push(Math.round((loudest / 32768) * 255)); loudest = 0; count = 0 }
+      }
+      // An odd byte left over starts the next piece.
+      carry = usable < data.length ? Buffer.from(data.subarray(usable)) : null
+    },
+    finish() {
+      if (count) { peaks.push(Math.round((loudest / 32768) * 255)); loudest = 0; count = 0 }
+      return peaks
+    },
+  }
+}

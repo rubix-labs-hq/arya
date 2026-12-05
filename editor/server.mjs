@@ -33,6 +33,7 @@ import { colorCapabilities } from './routes/color.mjs'
 import { createDerivativeWaiters } from './core/derivative-waiters.mjs'
 import { createProcessingAdmission, captureProcessingIdentity, processingCancelled } from './core/processing-admission.mjs'
 import { runProcessingProcess } from './core/processing-process.mjs'
+import { createPeakReducer } from './core/wav-signal.mjs'
 import { reserveProcessingWorker, armProcessingWorkerCancellation, acknowledgeProcessingWorkerExit, createProcessingWorkerHost, workerClosedMessage, createWorkerWatchdog, noteWorkerActivity, noteWorkerSetupStep, frameJobDeadline, ASSISTANT_FRAME_QUEUE_MS, queuedJobWait, workerClock, WORKER_CHECK_MS } from './core/processing-worker.mjs'
 import { exportFileName, validateExportSpec } from './core/processing-export.js'
 import { ProjectRecovery, recoveryProject } from './core/project-recovery.mjs'
@@ -529,7 +530,9 @@ async function probe(rel) {
 // A proxy waits for a processing slot. An import of more than 8 files used to fill the queue in one
 // tick: the proxies past the eighth were refused and never made, and an export started in the same
 // second was refused too. At most 2 proxies sit in the queue at a time; a file that needs none takes no slot.
-const proxyWaiters = createDerivativeWaiters({ what: 'proxies', share: 2, maxWait: Infinity, admit: work => processing.submit(work, captureProcessing()).promise })
+// A proxy is cached by its source file, like a filmstrip, so an edit made while it renders must not
+// cancel it: nothing would make it again, and every export would wait for it.
+const proxyWaiters = createDerivativeWaiters({ what: 'proxies', share: 2, maxWait: Infinity, admit: admitSourceDerivative })
 async function ensureProxy(rel, asset) {
   if (!asset?.proxy || fs.existsSync(path.join(ROOT, asset.proxy))) return
   return proxyWaiters.run(() => makeProxy(rel, asset))
@@ -541,7 +544,12 @@ async function makeProxy(rel, asset) {
   if (fs.existsSync(out)) return
   fs.mkdirSync(guardedOutput(ROOT, path.dirname(out)), { recursive: true })
   const abs = resolveMedia(rel)
+  // probe() names a proxy after its source's path, size and modification time. A file replaced since
+  // then is not cached under that name: it would show as the old file's preview later.
+  const source = path.basename(asset.proxy, path.extname(asset.proxy))
+  const unchanged = async () => { if (await cacheKey(abs) !== source) throw new Error(`${rel} changed while its preview copy was being made. Import it again to make a new one.`) }
   await once(`proxy:${out}`, async () => {
+    await unchanged()
     pushActivity('reel', `making a playable proxy for ${rel}`)
     const tmp = guardedOutput(ROOT, `${out}.${randomUUID()}.part${path.extname(out)}`)
     try {
@@ -549,6 +557,7 @@ async function makeProxy(rel, asset) {
       else {
         await run('ffmpeg', ['-nostdin', '-y', '-loglevel', 'error', '-i', abs, '-map', '0:v:0', '-map', '0:a?', '-vf', "scale='min(1920,iw)':-2", '-c:v', 'h264_videotoolbox', '-b:v', '12M', '-g', '15', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmp])
       }
+      await unchanged()
       assertAssistantPublication()
       fs.renameSync(guardedOutput(ROOT, tmp), guardedOutput(ROOT, out))
       broadcast('media', { src: rel, proxy: asset.proxy })
@@ -644,21 +653,11 @@ async function peaks(rel) {
     fs.mkdirSync(guardedOutput(ROOT, dir), { recursive: true })
     const rate = 16000
     const perSec = 100
-    const { stdout } = await run('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', abs, '-vn', '-ac', '1', '-ar', String(rate), '-f', 's16le', 'pipe:1'], { encoding: 'buffer' })
-    const samples = new Int16Array(stdout.buffer, stdout.byteOffset, Math.floor(stdout.length / 2))
-    const bucket = rate / perSec
-    const n = Math.ceil(samples.length / bucket)
-    const out = new Array(n)
-    for (let i = 0; i < n; i++) {
-      let max = 0
-      const end = Math.min(samples.length, (i + 1) * bucket)
-      for (let j = i * bucket; j < end; j++) {
-        const v = Math.abs(samples[j])
-        if (v > max) max = v
-      }
-      out[i] = Math.round((max / 32768) * 255)
-    }
-    const data = { perSec, peaks: out }
+    // The decoded sound is reduced to peaks as it arrives. Kept whole, a recording longer than about
+    // 35 minutes passed the 64 MB output limit and its clips never showed a waveform.
+    const reducer = createPeakReducer(rate / perSec)
+    await run('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', abs, '-vn', '-ac', '1', '-ar', String(rate), '-f', 's16le', 'pipe:1'], { encoding: 'buffer', keepStdout: false, onStdout: chunk => reducer.push(chunk) })
+    const data = { perSec, peaks: reducer.finish() }
     assertAssistantPublication()
     const temporary = guardedOutput(ROOT, path.join(dir, `peaks-${randomUUID()}.part.json`))
     try {

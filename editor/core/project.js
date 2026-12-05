@@ -1016,8 +1016,10 @@ export function applyOps(source, ops) {
       case 'move': {
         const { track, clip } = clipOf(op.id)
         if (!Number.isFinite(op.start)) throw new Error('move needs a finite start time')
-        const delta = snapToFrame(Math.max(0, op.start), p.fps) - clip.start
         const movers = [{ track, clip }, ...(op.unlinked ? [] : linkedOf(p, clip).filter(o => !o.track.locked))]
+        // The group stops where its earliest clip reaches 0, so the sound of a J cut and its picture
+        // move by the same amount and stay in sync.
+        const delta = Math.max(snapToFrame(Math.max(0, op.start), p.fps) - clip.start, -Math.min(...movers.map(m => m.clip.start)))
         for (const m of movers) m.clip.start = round(Math.max(0, m.clip.start + delta))
         if (op.track && op.track !== track.id) {
           const target = trackOf(p, op.track)
