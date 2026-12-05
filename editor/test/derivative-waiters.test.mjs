@@ -87,10 +87,53 @@ test('a list for proxies names proxies when it refuses, and never gives up on a 
 test('the server sends import proxies and pre-warmed filmstrips through the waiting lists', async () => {
   const fs = await import('node:fs')
   const server = fs.readFileSync(new URL('../server.mjs', import.meta.url), 'utf8')
-  assert.match(server, /const proxyWaiters = createDerivativeWaiters\(\{ what: 'proxies', share: 2, maxWait: Infinity, admit: work => processing\.submit\(work, captureProcessing\(\)\)\.promise \}\)/)
+  assert.match(server, /const proxyWaiters = createDerivativeWaiters\(\{ what: 'proxies', share: 2, maxWait: Infinity, admit: admitSourceDerivative \}\)/)
   assert.match(server, /async function ensureProxy\(rel, asset\) \{\n  if \(!asset\?\.proxy \|\| fs\.existsSync\(path\.join\(ROOT, asset\.proxy\)\)\) return\n  return proxyWaiters\.run\(\(\) => makeProxy\(rel, asset\)\)\n\}/)
   assert.match(server, /if \(asset\.hasVideo && !asset\.proxy\) waitForSourceDerivative\(\(\) => filmstrip\(src\)\)\.catch\(\(\) => \{\}\)/)
   assert.equal(server.match(/processing\.submit\(\(\) => makeProxy/g), null, 'no proxy goes straight to the queue')
+})
+
+// A proxy is cached by its source file and never written into the project. An edit made while one
+// rendered used to cancel it, nothing made it again, and every export waited for it forever.
+test('an edit made while a proxy renders does not cancel it, and export can use the proxy', async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path')
+  const { randomUUID } = await import('node:crypto')
+  const { captureProcessingIdentity } = await import('../core/processing-admission.mjs')
+  const { guardedOutput } = await import('../core/output-path.js')
+  const { captureExportSources } = await import('../core/export-cohort.mjs')
+  const server = fs.readFileSync(new URL('../server.mjs', import.meta.url), 'utf8')
+  const pick = (from, to) => { const start = server.indexOf(from), end = server.indexOf(to, start); assert.ok(start >= 0 && end > start, from); return server.slice(start, end) }
+  const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'arya-proxy-edit-'))
+  t.after(() => fs.rmSync(ROOT, { recursive: true, force: true }))
+  fs.mkdirSync(path.join(ROOT, 'media'))
+  fs.writeFileSync(path.join(ROOT, 'media/clip.mov'), 'prores')
+  const asset = { hasVideo: true, duration: 4, proxy: '.reel/proxies/clip.mp4' }
+  const encoding = gate(), finish = gate()
+  const state = { version: 1, epoch: 1, text: 'saved project' }
+  const values = {
+    fs, path, randomUUID, guardedOutput, ROOT, createDerivativeWaiters,
+    processing: createProcessingAdmission(), assistantCalls: { getStore: () => undefined },
+    captureProcessing: () => captureProcessingIdentity(() => ({ epoch: state.epoch, version: state.version, disk: state.text })),
+    resolveMedia: rel => path.join(ROOT, rel), pushActivity() {}, broadcast() {},
+    // ffmpeg writes the proxy, then the test makes an ordinary edit before the encode returns.
+    run: async (_cmd, argv) => { fs.writeFileSync(argv.at(-1), 'h264'); encoding.open(); await finish.promise; return { stdout: '' } },
+  }
+  const made = new Function(...Object.keys(values), `let version, lastText
+    ${pick('const inflight = new Map()', '\n// ---------------------------------------------------------------- media analysis')}
+    ${pick('function assertAssistantPublication(', '\nfunction commit(')}
+    ${pick('function admitSourceDerivative(', '\n// Filmstrips and waveform peaks wait')}
+    ${pick('const proxyWaiters = createDerivativeWaiters(', '\nasync function filmstripCache(')}
+    return { ensureProxy }`)(...Object.values(values))
+  const job = made.ensureProxy('media/clip.mov', asset)
+  await encoding.promise
+  state.version++
+  state.text = 'project after an edit'
+  finish.open()
+  await job
+  assert.equal(fs.readFileSync(path.join(ROOT, asset.proxy), 'utf8'), 'h264')
+  assert.deepEqual(fs.readdirSync(path.join(ROOT, '.reel/proxies')), ['clip.mp4'], 'no part file is left behind')
+  const project = { assets: { 'media/clip.mov': asset }, tracks: [{ clips: [{ src: 'media/clip.mov' }] }] }
+  assert.doesNotThrow(() => captureExportSources(ROOT, project))
 })
 
 test('a filmstrip or waveform already in the cache is answered without waiting for a processing slot', async t => {

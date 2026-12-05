@@ -529,7 +529,9 @@ async function probe(rel) {
 // A proxy waits for a processing slot. An import of more than 8 files used to fill the queue in one
 // tick: the proxies past the eighth were refused and never made, and an export started in the same
 // second was refused too. At most 2 proxies sit in the queue at a time; a file that needs none takes no slot.
-const proxyWaiters = createDerivativeWaiters({ what: 'proxies', share: 2, maxWait: Infinity, admit: work => processing.submit(work, captureProcessing()).promise })
+// A proxy is cached by its source file, like a filmstrip, so an edit made while it renders must not
+// cancel it: nothing would make it again, and every export would wait for it.
+const proxyWaiters = createDerivativeWaiters({ what: 'proxies', share: 2, maxWait: Infinity, admit: admitSourceDerivative })
 async function ensureProxy(rel, asset) {
   if (!asset?.proxy || fs.existsSync(path.join(ROOT, asset.proxy))) return
   return proxyWaiters.run(() => makeProxy(rel, asset))
