@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { newProject, applyOps, sourceTime } from '../core/project.js'
+import { newProject, applyOps } from '../core/project.js'
 
 // In a J or L cut the sound starts before or ends after its picture. Speed and Reverse change how
 // the shot reads its recording, so they must keep the picture and its sound on the same moment,
@@ -38,6 +38,9 @@ function lSequence() {
 
 const find = (p, id) => p.tracks.flatMap(t => t.clips).find(c => c.id === id)
 const end = c => c.start + c.dur
+// The source second a clip reads at time t. Sync is about this exact mapping, which the sound plays;
+// a reversed picture then shows the frame that covers it.
+const reads = (c, t) => (c.in ?? 0) + (c.reverse ? end(c) - t : t - c.start) * (c.speed ?? 1)
 const close = (a, b, message) => assert.ok(Math.abs(a - b) < 2e-3, `${message}: ${a} vs ${b}`)
 
 /** The picture and its sound read the same second of the recording wherever both play. */
@@ -47,7 +50,7 @@ function inSync(p, picture, sound) {
   assert.ok(to - from > 0.1, `${picture} and ${sound} still overlap`)
   for (let i = 0; i <= 20; i++) {
     const t = from + ((to - from) * i) / 20 - (i === 20 ? 1e-3 : 0)
-    close(sourceTime(p, v, t), sourceTime(p, a, t), `${picture}/${sound} at ${t.toFixed(3)} s`)
+    close(reads(v, t), reads(a, t), `${picture}/${sound} at ${t.toFixed(3)} s`)
   }
 }
 

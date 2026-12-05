@@ -248,22 +248,33 @@ export function hasAudio(p, c) {
 }
 
 /**
- * Source seconds read at timeline time t (clamped to the source). A reversed clip shows the frames
- * of its trim backwards: timeline frame k shows the frame a forward clip shows at its last frame
- * minus k. So it reads one timeline frame (of `p.fps`, the clip's own timeline) before the mirrored
- * time, which would otherwise be the out point, the first frame after the trim.
+ * Source seconds read at timeline time t (clamped to the source). A reversed picture shows the
+ * frames of its trim backwards: timeline frame k shows the frame a forward clip shows at its last
+ * frame minus k. So it reads one timeline frame (of `p.fps`, the clip's own timeline) before the
+ * mirrored time, which would otherwise be the out point, the first frame after the trim. Sound has
+ * no frames, so a reversed audio clip reads the mirrored time itself, as the mixers play it.
  */
 export function sourceTime(p, c, t) {
   const speed = c.speed ?? 1
   const local = t - c.start
   const len = (c.src && p.assets[c.src]?.duration) || Infinity
-  let s = c.reverse ? (c.in ?? 0) + (c.dur - local - frameOf(p)) * speed : (c.in ?? 0) + local * speed
+  let s = c.reverse ? (c.in ?? 0) + (c.kind === 'audio' ? c.dur - local : mirroredFrame(c.dur, local, p?.fps)) * speed : (c.in ?? 0) + local * speed
   if (c.freeze !== undefined) s = c.freeze
 
   return Math.max(0, Math.min(len - 0.001, s))
 }
 
-const frameOf = p => 1 / (Number.isFinite(p?.fps) && p.fps > 0 ? p.fps : 30)
+/**
+ * Clip-local seconds a reversed picture reads at `local`: the start of the timeline frame that
+ * mirrors the one playing. `local` is snapped to its frame first, because exports sample each frame
+ * just after it starts, and on a reversed clip late on the timeline is early in the source; at high
+ * speed that would cross into the previous source frame.
+ */
+function mirroredFrame(dur, local, fps) {
+  const rate = Number.isFinite(fps) && fps > 0 ? fps : 30
+
+  return dur - (Math.floor(local * rate + 1e-3) + 1) / rate
+}
 
 /**
  * Multicam time at clip-local time `local`: the second on the angles' shared clock before each
@@ -273,9 +284,9 @@ const frameOf = p => 1 / (Number.isFinite(p?.fps) && p.fps > 0 ? p.fps : 30)
  */
 export function multicamTime(c, local, fps) {
   const speed = Number.isFinite(c.speed) && c.speed > 0 ? c.speed : 1
-  const frame = c.reverse && fps !== undefined ? frameOf({ fps }) : 0
+  const reversed = fps === undefined ? c.dur - local : mirroredFrame(c.dur, local, fps)
 
-  return (c.in ?? 0) + (c.reverse ? c.dur - local - frame : local) * speed
+  return (c.in ?? 0) + (c.reverse ? reversed : local) * speed
 }
 
 // ---------------------------------------------------------------- keyframes and easing
@@ -1414,7 +1425,8 @@ export function applyOps(source, ops) {
         if (!Number.isFinite(hold) || hold < minDur) throw new Error('freeze duration must be positive')
         const tiny = halfFrame(p)
         if (at < clip.start - tiny || at > clipEnd(clip) + tiny) throw new Error(`freeze time ${at}s is outside clip ${clip.id}`)
-        const held = sourceTime(p, clip, at)
+        // The hold shows the clip's last frame when frozen at its very end, not the frame after it.
+        const held = sourceTime(p, clip, Math.min(at, clipEnd(clip) - 1 / p.fps))
         // The hold shows the frame the clip shows at the freeze point, look included: crop, transform,
         // opacity, blend, effects, grade, masks and nodes. Taken before the split, which edits the clip.
         const look = freezeLook(p, clip, at - clip.start)

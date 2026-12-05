@@ -152,7 +152,8 @@ test('Shift-Z leaves settings and text drafts alone', () => {
 
 for (const [name, fields, expected] of [
   ['forward speed', { in: 3, speed: 2 }, 5],
-  ['reverse', { in: 3, reverse: true }, 6],
+  // A reversed clip shows the frame one timeline frame before the mirrored time (6 s).
+  ['reverse', { in: 3, reverse: true }, 6 - 1 / 30],
   ['freeze', { in: 3, reverse: true, freeze: 17.25 }, 17.25],
   ['source tail', { in: 29, speed: 2 }, 29.999],
 ]) test(`Match Frame follows rendered ${name} source timing`, () => {

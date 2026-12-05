@@ -18,6 +18,10 @@ const cases=[
  {name:'quarter speed keeps source in point',comp:'k1',primary:'v',selected:['v'],at:5,set:{speed:0.25},expected:12.5},
  // A reversed clip shows the frame one timeline frame (1/30 s at 2x, so 2/30 s of source) before the mirrored time.
  {name:'reverse playback maps from the last frame of the source span',comp:'k1',primary:'v',selected:['v'],at:5,set:{reverse:true},expected:24-2/30},
+ // Sound has no frames: a reversed audio clip reads the mirrored time itself.
+ {name:'reversed audio maps from the mirrored source time',comp:'k1',primary:'a',selected:['a'],at:5,set:{reverse:true},expected:24},
+ // Off a frame boundary, a reversed picture reads the frame that is playing, not a later one.
+ {name:'reverse playback between frames reads the frame playing',comp:'k1',primary:'v',selected:['v'],at:5.02,set:{reverse:true},expected:24-2/30},
  {name:'freeze overrides reverse and scalar timing',comp:'k1',primary:'v',selected:['v'],at:5,set:{reverse:true,freeze:17.25},expected:17.25},
  {name:'source tail clamps before media duration',comp:'k1',primary:'v',selected:['v'],at:5,set:{in:59},expected:59.999},
  {name:'negative freeze clamps to source zero',comp:'k1',primary:'v',selected:['v'],at:5,set:{freeze:-2},expected:0},

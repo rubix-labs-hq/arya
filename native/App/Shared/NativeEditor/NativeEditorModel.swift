@@ -457,10 +457,12 @@ enum NativeMatchFrame {
               let range = NativeSourceRange(duration: sourceDuration, fps: fps) else {
             throw Failure("This source has no valid duration or frame rate. Reimport it before matching a frame.")
         }
-        // A reversed clip shows its trim's frames backwards, one timeline frame before the mirrored
-        // time (sourceTime in core/project.js), so it never shows the frame after its out point.
-        let timelineFPS = scope.number("fps", project.fps), frame = timelineFPS.isFinite && timelineFPS > 0 ? 1 / timelineFPS : 1.0 / 30
-        var seconds = input + (clip.fields.flag("reverse") ? duration - (at - start) - frame : at - start) * speed
+        // A reversed picture shows its trim's frames backwards: the start of the timeline frame that
+        // mirrors the one playing (sourceTime in core/project.js), so it never shows the frame after
+        // its out point. Sound has no frames and reads the mirrored time itself.
+        let timelineFPS = scope.number("fps", project.fps), rate = timelineFPS.isFinite && timelineFPS > 0 ? timelineFPS : 30
+        let mirrored = clip.kind == "audio" ? duration - (at - start) : duration - ((((at - start) * rate) + 0.001).rounded(.down) + 1) / rate
+        var seconds = input + (clip.fields.flag("reverse") ? mirrored : at - start) * speed
         if clip.fields["freeze"] != nil { seconds = try number(clip.fields, "freeze") }
         guard seconds.isFinite else { throw Failure("The source frame is outside the supported timing range.") }
         seconds = asset.kind == "image" ? 0 : max(0, min(asset.duration - 0.001, seconds))

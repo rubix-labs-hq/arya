@@ -55,7 +55,7 @@ if (typeof document !== 'undefined' && !document.getElementById('mc-style')) {
 // ---------------------------------------------------------------- helpers
 
 /** Multicam time at timeline time t, read backwards on a reversed clip as the picture is. */
-export const mcTime = (c, t) => multicamTime(c, t - c.start)
+export const mcTime = (c, t, fps) => multicamTime(c, t - c.start, fps)
 /** Timeline time of multicam time mt. */
 const tlTime = (c, mt) => {
   const local = (mt - (c.in ?? 0)) / (Number.isFinite(c.speed) && c.speed > 0 ? c.speed : 1)
@@ -269,7 +269,7 @@ function AngleViewer({ p, rect }) {
       if (!cur) return
       const { c: clip, p: view } = cur
       const playing = player.playing && player.rate > 0
-      const mt = mcTime(clip, player.t)
+      const mt = mcTime(clip, player.t, view.fps)
       const changed = mt !== lastMt || clip !== lastClip || playing !== lastPlaying
       if (!playing && !changed && now - lastDraw < 250) return
       const draw = playing ? now - lastDraw > 30 : changed || now - lastDraw > 250
@@ -467,7 +467,7 @@ function MulticamInspector({ clip }) {
     ops.push({ op: 'update', id: clip.id, set: { mute: true } }, { op: 'link', ids: [clip.id, dry.created[0]] })
     edit(ops, `audio angle of ${clip.id} on ${free.id}`)
   }
-  const mtNow = mcTime(clip, t)
+  const mtNow = mcTime(clip, t, p.fps)
   const nowAngle = t >= clip.start && t < clipEnd(clip) ? angleAt(clip, mtNow) : null
 
   return html`

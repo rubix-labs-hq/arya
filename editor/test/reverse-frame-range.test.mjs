@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { newProject } from '../core/project.js'
+import { applyOps, newProject } from '../core/project.js'
 import { framePlan } from '../core/render-plan.js'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -39,10 +39,11 @@ function project({ fps = 30, sourceFps = 30, speed = 1, reverse = false, kind = 
 }
 
 // The source frames each timeline frame of the clip shows, from the shared plan and the browser engine.
-function frames(options) {
+// `late` samples each frame just after it starts, as both exports do ((i + 0.0001) / fps).
+function frames(options, late = 0) {
   const p = project(options), c = p.tracks.flatMap(t => t.clips)[0], n = Math.round(c.dur * p.fps), out = []
   for (let k = 0; k < n; k++) {
-    const t = c.start + k / p.fps
+    const t = c.start + (k + late) / p.fps
     const plan = framePlan(p, t).layers.find(layer => layer.clip?.id === 'v').clip
     const browser = neededVideos(p, t).find(item => item.clip.id === 'v')
     const sourceFps = p.assets['a.mp4'].fps
@@ -60,15 +61,22 @@ const cases = [
   { name: '60 fps source on a 25 fps timeline at 1.5x', fps: 25, sourceFps: 60, speed: 1.5 },
   { name: 'multicam', kind: 'multicam' },
   { name: 'multicam at double speed', kind: 'multicam', speed: 2 },
+  { name: '12x', speed: 12 },
+  { name: '20x', speed: 0.5 * 40, dur: 0.5 },
+  { name: '60 fps source on a 24 fps timeline at 5x', fps: 24, sourceFps: 60, speed: 5 },
+  { name: 'multicam at 12x', kind: 'multicam', speed: 12 },
 ]
 
 for (const spec of cases) {
   test(`a reversed clip shows its forward frames backwards and stays inside its trim: ${spec.name}`, () => {
-    const forward = frames(spec), reversed = frames({ ...spec, reverse: true })
-    const sourceFps = spec.sourceFps ?? 30, speed = spec.speed ?? 1
-    const first = frameIndex(3, sourceFps), after = frameIndex(3 + 1 * speed, sourceFps)
-    for (const index of reversed) assert.ok(index >= first && index < after, `frame ${index} is outside the trim [${first}, ${after})`)
-    assert.deepEqual(reversed, [...forward].reverse())
+    const sourceFps = spec.sourceFps ?? 30, speed = spec.speed ?? 1, dur = spec.dur ?? 1
+    const first = frameIndex(3, sourceFps), after = frameIndex(3 + dur * speed, sourceFps)
+    // At each frame's start, as the viewer draws it, and just after, as exports sample it.
+    for (const late of [0, 1e-4]) {
+      const forward = frames(spec, late), reversed = frames({ ...spec, reverse: true }, late)
+      for (const index of reversed) assert.ok(index >= first && index < after, `frame ${index} is outside the trim [${first}, ${after}) sampling ${late} frames late`)
+      assert.deepEqual(reversed, [...forward].reverse(), `sampling ${late} frames late`)
+    }
   })
 }
 
@@ -77,4 +85,11 @@ test('a reversed clip opens on the last frame of its trim, not the first frame a
   const plan = framePlan(p, 2).layers.find(layer => layer.clip?.id === 'v').clip
   // The trim reads source 3 s to 4 s, frames 90 to 119.
   assert.equal(frameIndex(plan.srcTime, 30), 119)
+})
+
+test('a freeze at the very end of a reversed clip holds its last frame, the in point', () => {
+  const p = project({ reverse: true, dur: 5, inPoint: 2 })
+  const { project: frozen } = applyOps(p, [{ op: 'freeze', id: 'v', at: 7 }])
+  const hold = frozen.tracks.flatMap(t => t.clips).find(c => c.freeze !== undefined)
+  assert.equal(frameIndex(hold.freeze, 30), 60)
 })
