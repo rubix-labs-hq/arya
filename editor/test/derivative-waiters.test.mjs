@@ -99,11 +99,11 @@ test('a filmstrip or waveform already in the cache is answered without waiting f
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arya-cached-strip-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const pick = (from, to) => { const start = server.indexOf(from), end = server.indexOf(to, start); assert.ok(start >= 0 && end > start, from); return server.slice(start, end) }
-  const cachedStrip = pick('async function cachedFilmstrip(', '\nasync function filmstrip('), cachedWave = pick('async function cachedPeaks(', '\nasync function peaks(')
+  const cachedStrip = pick('function readCachedFilmstrip(', '\nasync function filmstrip('), cachedWave = pick('async function cachedPeaks(', '\nasync function peaks(')
   const routes = `${pick("  'GET /api/strip':", "\n  'POST /api/analyze'")}`
-  const waited = [], meta = path.join(dir, 'strip.json'), wave = path.join(dir, 'peaks.json')
+  const waited = [], meta = path.join(dir, 'strip.json'), jpeg = path.join(dir, 'strip.jpg'), wave = path.join(dir, 'peaks.json')
   const values = { fs, path, project: { assets: { 'media/a.mp4': { hasVideo: true, hasAudio: true } } }, waited,
-    filmstripCache: async () => ({ meta }), peaksCache: async () => ({ file: wave, out: wave, meta: wave }),
+    filmstripCache: async () => ({ meta, jpeg }), peaksCache: async () => ({ file: wave, out: wave, meta: wave }),
     filmstrip: async () => ({ made: 'strip' }), peaks: async () => ({ made: 'peaks' }),
     // The queue is busy: a request that asks for a slot never gets one in this test.
     waitForSourceDerivative: work => { waited.push(work); return new Promise(() => {}) } }
@@ -112,8 +112,8 @@ test('a filmstrip or waveform already in the cache is answered without waiting f
   const settled = promise => Promise.race([promise.then(value => ({ value })), new Promise(resolve => setTimeout(() => resolve({ waiting: true }), 50))])
   assert.deepEqual(await settled(made['GET /api/strip']({}, query)), { waiting: true }, 'a strip that has to be made waits for a slot')
   assert.equal(waited.length, 1)
-  fs.writeFileSync(meta, JSON.stringify({ frames: 12, cached: true }))
-  assert.deepEqual(await settled(made['GET /api/strip']({}, query)), { value: { frames: 12, cached: true } })
+  fs.writeFileSync(meta, JSON.stringify({ url: '/cache/a/strip.jpg', frames: 12, cached: true })); fs.writeFileSync(jpeg, 'strip')
+  assert.deepEqual(await settled(made['GET /api/strip']({}, query)), { value: { url: '/cache/a/strip.jpg', frames: 12, cached: true } })
   assert.equal(waited.length, 1, 'the cached strip asked for no slot')
   assert.deepEqual(await settled(made['GET /api/strip']({}, new URLSearchParams({ src: 'media/unknown.mp4' }))), { waiting: true }, 'an unknown source goes to the queued path, which reports it')
 })
