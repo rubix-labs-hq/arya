@@ -230,11 +230,12 @@ export class BrowserBackend {
     await job.writes.catch(error => { body.error ??= error.message })
     try {
       if (body.error || job.cancelled) {
-        await job.writer.abort(); job.state = job.cancelled ? 'cancelled' : 'failed'; job.error = body.error ?? 'Cancelled'
+        // Disposal below handles abort, even if the output stream is already closed or errored.
+        job.state = job.cancelled ? 'cancelled' : 'failed'; job.error = job.cancelled ? 'Cancelled' : body.error
       } else {
         await job.writer.close()
         const file = await job.writer.file()
-        if (job.cancelled) { await job.writer.abort().catch(() => {}); job.state = 'cancelled'; job.error = 'Cancelled'; return this.publicJob(job) }
+        if (job.cancelled) { job.state = 'cancelled'; job.error = 'Cancelled'; return this.publicJob(job) }
         if (!file.size || file.size !== job.bytes) throw new Error('The completed export file does not match its writes.')
         const previous = this.record, row = { id: job.id, output: job.output, key: `export-${job.id}`, size: file.size, preset: job.spec.preset, provenance: 'completed', available: true, completed: Date.now() }
         const record = { ...copy(previous), deliveries: [...previous.deliveries, row], version: previous.version + 1, updated: Date.now() }
