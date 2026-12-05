@@ -36,6 +36,7 @@
   "assets/site.css",
   "assets/site.mjs",
   "favicon.ico",
+  "site.webmanifest",
   "config.json",
   "download/index.html",
   "index.html",

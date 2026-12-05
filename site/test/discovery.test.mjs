@@ -44,7 +44,9 @@ test('generated share metadata and structured data identify the canonical page',
     assert.deepEqual([page.primaryImageOfPage.width, page.primaryImageOfPage.height], dimensions);
     const org = data['@graph'].find(item => item['@type'] === 'Organization');
     assert.equal(org.logo.url, `${config.siteURL}/assets/brand/icon.png`);
+    assert.deepEqual([org.logo.width, org.logo.height], [1024, 1024]);
     assert.deepEqual(org.sameAs, [config.publicSourceURL]);
+    if (route === 'privacy/') assert.equal(page.dateModified, '2026-12-04');
     if (route === '' || route === 'download/') {
       assert.equal(apps.length, 3);
       assert.deepEqual(page.mainEntity, apps.map(app => ({ '@id': app['@id'] })));
@@ -52,6 +54,7 @@ test('generated share metadata and structured data identify the canonical page',
         [`${config.siteURL}/download/#mac`, config.mobileRelease.appStoreURL, `${config.siteURL}/editor/`]);
       assert.equal(apps[0].downloadUrl, config.release.macURL);
       assert.equal(apps[0].fileSize, config.release.size);
+      assert.equal(apps[0].processorRequirements, config.release.architectures);
       assert.equal(apps[0].installUrl, `${config.siteURL}/install/`);
       assert.equal(apps[0].releaseNotes, `${config.publicSourceURL}/releases/tag/v${config.release.version}`);
       assert.match(apps[0].description, /Native macOS/);
@@ -97,6 +100,11 @@ test('unavailable native releases are not represented as downloadable structured
   const apps = metadata['@graph'].filter(item => item['@type'] === 'SoftwareApplication');
   assert.deepEqual(apps.map(app => app.operatingSystem), ['Web']);
   assert.equal(apps[0].license, undefined);
+  const nonProMobile = structuredMetadata({ ...config, mobileRelease: { ...config.mobileRelease, pro: false } },
+    { canonical: config.siteURL + '/', route: '', title: 'Arya', description: 'Editor' });
+  const iosNonPro = nonProMobile['@graph'].find(item => item['@id'] === `${config.siteURL}/#ios`);
+  assert.match(iosNonPro.description, /Free to edit and export/);
+  assert.doesNotMatch(iosNonPro.description, /Arya Pro/);
   assert.equal(structuredMetadata({ ...config, siteURL: 'http://unsafe.example' }, { canonical: '/'}), null);
 });
 

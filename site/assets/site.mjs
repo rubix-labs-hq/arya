@@ -21,6 +21,9 @@ document.addEventListener('keydown', event => {
 navigationHeader?.addEventListener('focusout', event => {
   if (menuButton?.getAttribute('aria-expanded') === 'true' && !navigationHeader.contains(event.relatedTarget)) closeNavigation();
 });
+document.addEventListener('click', event => {
+  if (menuButton?.getAttribute('aria-expanded') === 'true' && !navigationHeader?.contains(event.target)) closeNavigation();
+});
 menu?.querySelectorAll('a').forEach(anchor => anchor.addEventListener('click', event => {
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   if (menuButton?.getAttribute('aria-expanded') !== 'true') return;
@@ -81,19 +84,25 @@ const releaseAction = document.querySelector('#release-action');
 const releaseDetails = document.querySelector('#release-details');
 const currentDownload = document.querySelector('#release-action a');
 const copyChecksum = document.querySelector('#copy-checksum');
+const copyChecksumStatus = document.querySelector('#copy-checksum-status');
 if (copyChecksum && typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
   copyChecksum.hidden = false;
   let copyTimer = 0;
   copyChecksum.addEventListener('click', async () => {
     const value = document.querySelector('#release-checksum')?.textContent?.trim();
     if (!value) return;
+    clearTimeout(copyTimer);
     try {
       await navigator.clipboard.writeText(value);
       copyChecksum.textContent = 'Copied';
-      clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => { copyChecksum.textContent = 'Copy SHA-256'; }, 2000);
+      if (copyChecksumStatus) copyChecksumStatus.textContent = 'SHA-256 checksum copied to clipboard.';
+      copyTimer = setTimeout(() => {
+        copyChecksum.textContent = 'Copy SHA-256';
+        if (copyChecksumStatus) copyChecksumStatus.textContent = '';
+      }, 2000);
     } catch {
       copyChecksum.textContent = 'Copy failed';
+      if (copyChecksumStatus) copyChecksumStatus.textContent = 'Could not copy SHA-256 checksum.';
     }
   });
 }
@@ -250,9 +259,16 @@ if (feedbackForm) {
   const feedbackState = feedbackForm.querySelector('#feedback-state');
   const feedbackSubmit = feedbackForm.querySelector('[type=submit]');
 
+  const clearFeedbackError = field => {
+    field.removeAttribute('aria-invalid');
+    if (feedbackState?.classList.contains('error')) {
+      feedbackState.classList.remove('error');
+      feedbackState.textContent = '';
+    }
+  };
   feedbackForm.querySelectorAll('input, select, textarea, [type=submit]').forEach(control => { control.disabled = false; });
-  feedbackMessage?.addEventListener('input', () => { feedbackMessage.removeAttribute('aria-invalid'); feedbackState?.classList.remove('error'); });
-  feedbackEmail?.addEventListener('input', () => { feedbackEmail.removeAttribute('aria-invalid'); feedbackState?.classList.remove('error'); });
+  feedbackMessage?.addEventListener('input', () => clearFeedbackError(feedbackMessage));
+  feedbackEmail?.addEventListener('input', () => clearFeedbackError(feedbackEmail));
 
   feedbackForm.addEventListener('submit', async event => {
     event.preventDefault();

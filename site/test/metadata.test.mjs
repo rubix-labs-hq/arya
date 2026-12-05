@@ -95,3 +95,29 @@ test('the home screen icon is a 180 pixel opaque PNG, so iOS does not fill its c
   assert.equal(png.readUInt8(25), 2);
   assert.ok(!png.includes(Buffer.from('tRNS')), 'a transparency chunk would add alpha back');
 });
+
+test('every page links site.webmanifest, which is published and declares verified icons', async () => {
+  assert.ok(published.has('site.webmanifest'), 'site.webmanifest must be in public-files.json');
+  for (const html of [...pages.map(page => page.html), notFound]) {
+    assert.deepEqual(links(html, 'manifest'), ['/site.webmanifest']);
+  }
+  const manifest = JSON.parse(await readFile(join(root, 'site.webmanifest'), 'utf8'));
+  assert.equal(manifest.name, config.brand);
+  assert.equal(manifest.short_name, config.brand);
+  assert.equal(manifest.start_url, '/');
+  assert.equal(manifest.display, 'browser');
+  assert.equal(manifest.theme_color, '#151615');
+  assert.equal(manifest.background_color, '#151615');
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 2);
+  for (const icon of manifest.icons) {
+    assert.ok(icon.src.startsWith('/'), icon.src);
+    assert.ok(published.has(icon.src.slice(1)), `${icon.src} must be in public-files.json`);
+    const bytes = await readFile(join(root, icon.src.slice(1)));
+    if (icon.type === 'image/png') {
+      const [width, height] = icon.sizes.split('x').map(Number);
+      assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      assert.equal(bytes.readUInt32BE(16), width);
+      assert.equal(bytes.readUInt32BE(20), height);
+    }
+  }
+});

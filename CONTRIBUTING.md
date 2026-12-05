@@ -28,7 +28,7 @@ Run the browser editor against a project folder:
 node editor/server.mjs --root /path/to/your/project --port 4870
 ```
 
-Build the native app with `native/Reel.xcodeproj` in Xcode, or run `./script/build_and_run.sh --verify`. Run `npm ci --prefix editor` first, because the build copies files from `editor/node_modules`. Use the `Reel` scheme for Mac and `Reel iOS` for iPhone and iPad.
+Build the native app with `native/Reel.xcodeproj` in Xcode, or run `./script/build_and_run.sh --verify`. Run `npm ci --prefix editor` first, because the build copies files from `editor/node_modules`. Use the `Reel` scheme for the direct Mac app, `Reel iOS` for iPhone and iPad, and `Reel Mac App Store` for the Mac App Store edition.
 
 ## Tests
 
@@ -40,6 +40,7 @@ Run the checks that fit your change.
 | Renderer output | `npm run --prefix editor renderer:regressions` and `npm run --prefix editor golden` |
 | Media processing | `npm run --prefix editor processing:smoke` |
 | Tip payment receiver | `npm test --prefix services/tips` |
+| Feedback receiver | `npm test --prefix services/feedback` |
 | Website | `npm test --prefix site` |
 | Third-party notices | `node --test scripts/test-third-party-notices.mjs` and `node scripts/check-third-party-notices.mjs` |
 | ReelKit (Swift) | `NODE="$(command -v node)" swift test --package-path native/ReelKit` |

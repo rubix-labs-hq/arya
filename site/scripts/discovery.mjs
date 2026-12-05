@@ -16,11 +16,12 @@ export function structuredMetadata(config, { canonical, title, description, imag
   const offer = { '@type': 'Offer', price: '0', priceCurrency: 'USD' };
   const graph = [
     { '@type': 'Organization', '@id': publisher['@id'], name: 'Rubix Labs', url: root,
-      logo: { '@type': 'ImageObject', url: iconURL },
+      logo: { '@type': 'ImageObject', url: iconURL, width: 1024, height: 1024 },
       ...(source ? { sameAs: [source] } : {}) },
     { '@type': 'WebSite', '@id': `${root}#website`, name: 'Arya', url: root, publisher },
     { '@type': 'WebPage', '@id': canonical, url: canonical, name: title, description,
       isPartOf: { '@id': `${root}#website` }, inLanguage: 'en',
+      ...(route === 'privacy' ? { dateModified: '2026-12-04' } : {}),
       ...(image ? { primaryImageOfPage: { '@type': 'ImageObject', contentUrl: image.url, width: image.width, height: image.height } } : {}) },
   ];
   // Breadcrumb names match the labels visitors see in the header and footer navigation.
@@ -43,13 +44,14 @@ export function structuredMetadata(config, { canonical, title, description, imag
     description: 'Native macOS video, color, motion and shorts editor. Free to edit and export in every format the Mac app supports.',
     offers: { ...offer, url: new URL('/download/#mac', root).href },
     softwareVersion: config.release.version, downloadUrl: mac, installUrl: new URL('/install/', root).href,
+    ...(config.release.architectures ? { processorRequirements: config.release.architectures } : {}),
     ...(config.release.size ? { fileSize: config.release.size } : {}),
     ...(source ? { releaseNotes: `${source}/releases/tag/v${config.release.version}` } : {}),
     url: new URL('/download/#mac', root).href });
   const mobile = mobileReleaseDestination(config);
   if (mobile) graph.push({ ...app, '@id': `${root}#ios`, name: 'Arya for iPhone and iPad', operatingSystem: 'iOS 17 or later; iPadOS 17 or later',
     offers: { ...offer, url: mobile },
-    ...(config.mobileRelease.pro === true ? { description: `${proCopy.free} ${proCopy.adds}` } : {}),
+    description: config.mobileRelease.pro === true ? `${proCopy.free} ${proCopy.adds}` : 'Native iPhone and iPad video, color, motion and shorts editor. Free to edit and export.',
     softwareVersion: config.mobileRelease.version, downloadUrl: mobile, url: mobile });
   if (config.browserEditor === true) graph.push({ ...app, '@id': `${root}#browser`, name: 'Arya browser editor',
     description: 'Browser video, color, motion and audio editor using local browser storage. Exports H.264, HEVC, WAV and AAC up to five minutes. No AI assistant, Figma import or transcription.',

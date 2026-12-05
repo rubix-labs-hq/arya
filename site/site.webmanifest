@@ -1,0 +1,26 @@
+{
+  "name": "Arya",
+  "short_name": "Arya",
+  "description": "Open-source video, color, motion and shorts editor.",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#151615",
+  "theme_color": "#151615",
+  "icons": [
+    {
+      "src": "/assets/brand/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/assets/brand/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/assets/brand/icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png"
+    }
+  ]
+}

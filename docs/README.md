@@ -4,7 +4,9 @@ Arya was called Reel during development. Some documents still use that name, and
 
 ## Using Arya
 
+- [Downloads](https://editwitharya.app/download/): Mac installer with checksum, App Store edition and hosted browser editor.
 - [Install and first steps](https://editwitharya.app/install/): download, project folders, permissions and assistant sign-in.
+- [Help and troubleshooting](https://editwitharya.app/help/): import, playback, backups, export and direct feedback.
 - [Your data](https://editwitharya.app/privacy/): what stays on your device and what the optional connections send.
 - [Figma account connection](figma-account-setup.md): import frames with your own access token.
 - [Where each feature runs](../README.md#where-each-feature-runs): Mac app, local browser editor and hosted browser editor.

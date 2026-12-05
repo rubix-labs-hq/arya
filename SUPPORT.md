@@ -3,7 +3,7 @@
 ## Using Arya
 
 - [Install guide](https://editwitharya.app/install/): install the Mac app, choose a project folder, connect an assistant, update and roll back.
-- [Help](https://editwitharya.app/help/): import, playback, backups and export.
+- [Help](https://editwitharya.app/help/): import, playback, backups, export and direct feedback.
 - [Where each feature runs](README.md#where-each-feature-runs): what the Mac app, the local browser editor and the hosted browser editor each include.
 
 ## Questions
