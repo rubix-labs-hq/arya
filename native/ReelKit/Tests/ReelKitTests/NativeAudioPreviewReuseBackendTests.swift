@@ -48,13 +48,8 @@ final class NativeAudioPreviewReuseBackendTests: XCTestCase {
     }
 
     private func r9Fixture() async throws -> Fixture {
-        let source = try XCTUnwrap(Bundle.module.url(forResource: "Fixtures/PreviewReuseR9", withExtension: nil),
-                                   "Root must stage the three pinned R9 resources in PreviewReuseR9.")
         let folder = ProjectFolder(root: try Support.tempFolder("preview-reuse-r9"))
-        try FileManager.default.copyItem(at: source.appendingPathComponent("media"), to: folder.root.appendingPathComponent("media"))
-        let text = try String(contentsOf: source.appendingPathComponent("reel.project.json"), encoding: .utf8)
-        var fields = try XCTUnwrap(JSON.parse(text) as? [String: Any])
-        fields["master"] = master(volume: -3)
+        let fields = try await R9AudioFixture.stage(in: folder)
         let core = try ReelCore(scriptURL: Support.core())
         try core.fileText(project: JSON(any: fields).text).write(to: folder.projectFile, atomically: true, encoding: .utf8)
         return try await start(folder)
