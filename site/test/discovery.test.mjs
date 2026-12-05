@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { structuredMetadata, writeDiscoveryFiles } from '../scripts/discovery.mjs';
+import { homeFaqEntries } from '../scripts/product-home.mjs';
 
 const root = new URL('../', import.meta.url);
 const config = JSON.parse(await readFile(new URL('config.json', root), 'utf8'));
@@ -45,7 +46,10 @@ test('generated share metadata and structured data identify the canonical page',
     const org = data['@graph'].find(item => item['@type'] === 'Organization');
     assert.equal(org.logo.url, `${config.siteURL}/assets/brand/icon.png`);
     assert.deepEqual([org.logo.width, org.logo.height], [1024, 1024]);
+    assert.deepEqual(org.contactPoint, { '@type': 'ContactPoint', contactType: 'technical support', url: `${config.siteURL}/help/` });
     assert.deepEqual(org.sameAs, [config.publicSourceURL]);
+    const website = data['@graph'].find(item => item['@type'] === 'WebSite');
+    assert.equal(website.inLanguage, 'en');
     if (route === 'privacy/') assert.equal(page.dateModified, '2026-12-04');
     if (route === '' || route === 'download/') {
       assert.equal(apps.length, 3);
@@ -57,17 +61,47 @@ test('generated share metadata and structured data identify the canonical page',
       assert.equal(apps[0].processorRequirements, config.release.architectures);
       assert.equal(apps[0].installUrl, `${config.siteURL}/install/`);
       assert.equal(apps[0].releaseNotes, `${config.publicSourceURL}/releases/tag/v${config.release.version}`);
+      assert.equal(apps[0].screenshot, `${config.siteURL}/assets/product/native-mac-motion-inspector.webp`);
       assert.match(apps[0].description, /Native macOS/);
       assert.equal(apps[1].downloadUrl, config.mobileRelease.appStoreURL);
+      assert.equal(apps[1].screenshot, `${config.siteURL}/assets/product/native-iphone-edit-ask-arya.webp`);
       assert.match(apps[1].description, /1080p.*Arya Pro/);
+      assert.equal(apps[2].screenshot, `${config.siteURL}/assets/product/edit-workspace.webp`);
       assert.match(apps[2].description, /five minutes.*No AI assistant/);
       for (const app of apps) {
+        assert.equal(app.applicationSubCategory, 'Video Editing Software');
         assert.equal(app.softwareHelp, `${config.siteURL}/help/`);
         assert.equal(app.license, 'https://opensource.org/licenses/MIT');
       }
     } else {
       assert.equal(apps.length, 0);
       assert.equal(page.mainEntity, undefined);
+    }
+    const faqs = data['@graph'].filter(item => item['@type'] === 'FAQPage');
+    if (route === '' || route === 'install/') {
+      assert.equal(faqs.length, 1, route);
+      assert.equal(faqs[0]['@id'], `${canonical}#faq`);
+      assert.deepEqual(faqs[0].isPartOf, { '@id': canonical });
+      const visibleQuestions = [...html.matchAll(/<div class="faq-list">([\s\S]*?)<\/div>/g)]
+        .flatMap(m => [...m[1].matchAll(/<summary>([^<]+)<\/summary>/g)].map(q => q[1]));
+      assert.deepEqual(faqs[0].mainEntity.map(q => q.name), visibleQuestions, route);
+      for (const q of faqs[0].mainEntity) {
+        assert.equal(q['@type'], 'Question');
+        assert.equal(q.acceptedAnswer['@type'], 'Answer');
+        assert.ok(q.acceptedAnswer.text.length > 20 && !/<[^>]+>/.test(q.acceptedAnswer.text), `${route}: ${q.name}`);
+      }
+    } else {
+      assert.equal(faqs.length, 0, route);
+    }
+    const videos = data['@graph'].filter(item => item['@type'] === 'VideoObject');
+    if (route === '') {
+      assert.equal(videos.length, 1);
+      assert.equal(videos[0].contentUrl, `${config.siteURL}/assets/film/launch-film.mp4`);
+      assert.equal(videos[0].thumbnailUrl, `${config.siteURL}/assets/film/launch-film-poster.webp`);
+      assert.equal(videos[0].duration, 'PT1M15S');
+      assert.equal(videos[0].uploadDate, '2026-11-11');
+    } else {
+      assert.equal(videos.length, 0, route);
     }
     const crumbs = data['@graph'].filter(item => item['@type'] === 'BreadcrumbList');
     if (route === '') {
@@ -100,11 +134,18 @@ test('unavailable native releases are not represented as downloadable structured
   const apps = metadata['@graph'].filter(item => item['@type'] === 'SoftwareApplication');
   assert.deepEqual(apps.map(app => app.operatingSystem), ['Web']);
   assert.equal(apps[0].license, undefined);
-  const nonProMobile = structuredMetadata({ ...config, mobileRelease: { ...config.mobileRelease, pro: false } },
-    { canonical: config.siteURL + '/', route: '', title: 'Arya', description: 'Editor' });
+  assert.equal(metadata['@graph'].some(item => item['@type'] === 'VideoObject'), false);
+  const nonProMobile = structuredMetadata({ ...config, mobileRelease: { ...config.mobileRelease, version: '1.2.0', pro: false } },
+    { canonical: config.siteURL + '/', route: '', title: 'Arya', description: 'Editor',
+      screenshots: { ios: '/assets/product/native-iphone-edit.webp?v=1234567890ab' } });
   const iosNonPro = nonProMobile['@graph'].find(item => item['@id'] === `${config.siteURL}/#ios`);
   assert.match(iosNonPro.description, /Free to edit and export/);
   assert.doesNotMatch(iosNonPro.description, /Arya Pro/);
+  assert.equal(iosNonPro.screenshot, `${config.siteURL}/assets/product/native-iphone-edit.webp`);
+  const macWithoutShot = nonProMobile['@graph'].find(item => item['@id'] === `${config.siteURL}/#mac`);
+  assert.equal(macWithoutShot.screenshot, undefined);
+  const noBrowserFaq = homeFaqEntries({ releaseReady: true, version: config.release.version, browserEditor: null });
+  assert.doesNotMatch(noBrowserFaq.map(([, answer]) => answer).join(' '), /\/editor\//);
   assert.equal(structuredMetadata({ ...config, siteURL: 'http://unsafe.example' }, { canonical: '/'}), null);
 });
 

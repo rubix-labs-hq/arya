@@ -126,6 +126,25 @@ export function atLeastMinor(version, minimum) {
   return major > requiredMajor || (major === requiredMajor && minor >= requiredMinor);
 }
 
+export function homeFaqEntries({ releaseReady = false, version = null, mobileURL = null, mobileVersion = null, pro = false, scope = storeScope(null, pro), publicSource = null, accessURL = null, browserEditor = null } = {}) {
+  const downloadAnswer = releaseReady
+    ? `Yes. Arya ${version} for Mac is on the <a href="/download/">download page</a> with its version, requirements and SHA-256 checksum. It is free, signed, notarized and licensed under MIT. ${mobileURL ? `Arya ${mobileVersion} is also available on the App Store for iPhone and iPad.${pro ? ` ${scope.store}` : ''}` : 'iPhone and iPad builds are coming later.'}`
+    : `${mobileURL ? 'Not for Mac yet. The Mac app is in a private beta by invitation. It' : 'Not yet. Arya is in a private beta by invitation. The Mac app'} needs final interface checks, a signed package and Apple notarization before a public download. ${accessURL ? 'You can request beta access on the download page.' : betaRequestsClosed}${mobileURL ? ` Arya ${mobileVersion} is available on the App Store for iPhone and iPad.${pro ? ` ${scope.store}` : ''}` : ''}`;
+  const hostedDiff = browserEditor
+    ? ' The hosted browser editor at /editor/ runs entirely in your browser storage with no AI assistant, Figma import, transcription, captions, audio cleanup, multicam audio sync or FCPXML and OTIO interchange.'
+    : ' A hosted browser editor is not enabled on this site.';
+  const hostedFootage = browserEditor
+    ? ' In the hosted browser editor, files stay in your browser profile storage.'
+    : '';
+  return [
+    ['Can I download Arya now?', downloadAnswer],
+    ['What is the difference between the Mac app and the browser editor?', `The Mac app and the local browser editor (run from source) support local project folders, AI assistant connections, Figma imports and local transcription.${hostedDiff}`],
+    assistantCopy.faq,
+    ['Where does my footage go?', `On Mac, your project file and media stay in the local folder you choose.${hostedFootage} Nothing is uploaded unless you send a prompt to your connected AI provider, or the Mac app transcribes a language your Mac cannot recognize on device, which sends that audio to Apple. Read the <a href="/privacy/">privacy policy</a> for details.`],
+    ['Is Arya really free and open source?', publicSource ? (pro ? `Arya is open source under the MIT license, and the full source code is on GitHub. The Mac download from this site and the browser editor are free, with no subscriptions, watermarks or paid tiers. ${scope.edition}, editing and export up to 1080p are free, with no watermark, ads or account. ${proCopy.adds} ${proCopy.plans}` : 'Yes. Arya is released under the MIT license with no subscriptions, watermarks or paid tiers. The full source code is on GitHub.') : 'The repository is currently private. The plan is to publish it after a review of history, dependencies and licenses.'],
+  ];
+}
+
 export function productHome({ button, link, faq, stage, shots, figures, native, film = null, releaseURL = null, releaseReady = Boolean(releaseURL), publicSource = null, accessURL = null, browserEditor = null, mobileURL = null, mobileVersion = null, mobileProviderToken = null, pro = false, scope = storeScope(null, pro), contributionsConfigured = false, version = null, size = '104 MB', minimumOS = 'macOS 14', architectures = 'Apple silicon and Intel' }) {
   if (!Array.isArray(shots) || shots.length !== 4 || shots[0].id !== 'edit') throw new Error('The home gallery needs four verified captures, starting with Edit');
   const nativeIds = ['mac-color', 'mac-edit', 'ipad-color', 'iphone-edit', 'mac-color-inspector', 'mac-motion-inspector', 'mac-media-panel', 'ipad-color-inspector', 'iphone-deliver'];
@@ -262,9 +281,7 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
     ['After Effects', 'Precompose, parenting, track mattes, masks and expressions such as wiggle and loopOut.', 'No planar tracking and no third-party plug-ins.'],
     ['Opus Clip', 'Passage suggestions quote the transcript they come from. Each short stays an editable composition.', 'Suggestion scores rank structure only. They do not predict views.'],
   ].map(([from, carries, missing]) => `<tr role="row"><th scope="row" role="rowheader">${from}</th><td role="cell"><span class="comparison-label" aria-hidden="true">Carries over</span>${carries}</td><td role="cell"><span class="comparison-label" aria-hidden="true">Not yet</span>${missing}</td></tr>`).join('');
-  const downloadAnswer = releaseReady
-    ? `Yes. Arya ${version} for Mac is on the <a href="/download/">download page</a> with its version, requirements and SHA-256 checksum. It is free, signed, notarized and licensed under MIT. ${mobileURL ? `Arya ${mobileVersion} is also available on the App Store for iPhone and iPad.${pro ? ` ${scope.store}` : ''}` : 'iPhone and iPad builds are coming later.'}`
-    : `${mobileURL ? 'Not for Mac yet. The Mac app is in a private beta by invitation. It' : 'Not yet. Arya is in a private beta by invitation. The Mac app'} needs final interface checks, a signed package and Apple notarization before a public download. ${accessURL ? 'You can request beta access on the download page.' : betaRequestsClosed}${mobileURL ? ` Arya ${mobileVersion} is available on the App Store for iPhone and iPad.${pro ? ` ${scope.store}` : ''}` : ''}`;
+  const faqEntries = homeFaqEntries({ releaseReady, version, mobileURL, mobileVersion, pro, scope, publicSource, accessURL, browserEditor });
 
   // The assistant's points. The iPad and iPhone point shows only while the App Store release is live.
   const askOnMobile = Boolean(mobileURL) && atLeastMinor(mobileVersion, '1.3');
@@ -365,15 +382,9 @@ ${figure('shorts', '')}
 </section>
 <section class="faq-section wrap" id="faq" aria-labelledby="faq-heading">
 <h2 id="faq-heading">Questions before you start</h2>
-${faq([
-  ['Can I download Arya now?', downloadAnswer],
-  ['What is the difference between the Mac app and the browser editor?', 'The Mac app and the local browser editor (run from source) support local project folders, AI assistant connections, Figma imports and local transcription. The hosted browser editor at /editor/ runs entirely in your browser storage with no AI assistant, Figma import, transcription, captions, audio cleanup, multicam audio sync or FCPXML and OTIO interchange.'],
-  assistantCopy.faq,
-  ['Where does my footage go?', 'On Mac, your project file and media stay in the local folder you choose. In the hosted browser editor, files stay in your browser profile storage. Nothing is uploaded unless you send a prompt to your connected AI provider, or the Mac app transcribes a language your Mac cannot recognize on device, which sends that audio to Apple. Read the <a href="/privacy/">privacy policy</a> for details.'],
-  ['Is Arya really free and open source?', publicSource ? (pro ? `Arya is open source under the MIT license, and the full source code is on GitHub. The Mac download from this site and the browser editor are free, with no subscriptions, watermarks or paid tiers. ${scope.edition}, editing and export up to 1080p are free, with no watermark, ads or account. ${proCopy.adds} ${proCopy.plans}` : 'Yes. Arya is released under the MIT license with no subscriptions, watermarks or paid tiers. The full source code is on GitHub.') : 'The repository is currently private. The plan is to publish it after a review of history, dependencies and licenses.'],
-])}
+${faq(faqEntries)}
 </section>
-<section class="layer-study-section wrap"><details class="layer-study"><summary>Explore the editable-layer illustration<span>An interactive brand study</span></summary><div class="layer-study-body"><noscript><p>Layer controls need JavaScript. The artwork remains available to view.</p></noscript><p>Afterlight is a separate illustration of editable layers. It does not run the Arya application or call an agent.</p>${stage}</div></details></section>
+<section class="layer-study-section wrap" aria-label="Editable-layer illustration"><details class="layer-study"><summary>Explore the editable-layer illustration<span>An interactive brand study</span></summary><div class="layer-study-body"><noscript><p>Layer controls need JavaScript. The artwork remains available to view.</p></noscript><p>Afterlight is a separate illustration of editable layers. It does not run the Arya application or call an agent.</p>${stage}</div></details></section>
 <section class="closing wrap" aria-labelledby="closing-heading">
 <div class="closing-copy"><h2 id="closing-heading">${mobileURL ? 'Start your first cut.' : 'Start cutting on your Mac.'}</h2><p class="closing-meta">${releaseReady ? `Arya ${version} for Mac is a ${size ? `${size} ` : ''}notarized universal DMG for ${minimumOS} or later.${mobileURL ? ` Arya ${mobileVersion} for iPhone and iPad is on the App Store.` : ''}${pro && mobileURL ? ` Arya is MIT licensed, and the Mac download is free. ${scope.store}` : ' Arya is free and MIT licensed.'}` : releaseLine}${browserEditor ? ` ${assistantCopy.hostedLimit}` : ''}</p></div>
 <div class="closing-actions">${button(action.href, action.label)}${mobileURL ? button(appStoreCampaignURL(mobileURL, 'site-home-closing', mobileProviderToken), 'Download on the App Store', 'secondary closing-ios') : ''}${browserEditor ? button(browserEditor, 'Open browser editor (limited)', 'secondary') : ''}</div>

@@ -77,6 +77,13 @@ test('focus, reduced motion and readable color tokens exist',async()=>{
   assert.ok(css.includes('.feedback-form input::placeholder,.feedback-form textarea::placeholder{color:#9ca096;opacity:1}'));
   assert.ok(css.includes('.feedback-form [aria-invalid=true]{border-color:#ff9b8a}'));
   assert.ok(css.includes('.amount-input:has([aria-invalid=true]){border-color:#ff9b8a}'));
+  assert.ok(css.includes('.amount-input:has(:focus-visible){outline:2px solid var(--amber);outline-offset:3px}'));
+  assert.ok(css.includes('.reading-surface .button.secondary:hover{'));
+  assert.ok(css.includes('@media(forced-colors:active){'));
+  assert.ok(css.includes('.workspace-tab[aria-current=true],.amounts button[aria-pressed=true],.layer[aria-pressed=true]{border:2px solid Highlight}'));
+  assert.ok(css.includes(':focus-visible{outline:2px solid Highlight;outline-offset:3px}'));
+  assert.ok(!css.includes('.hero-actions:has(.hero-ios) .button:not(.secondary),.closing-actions:has(.closing-ios) .button:not(.secondary){background:#ffffff08;color:var(--paper);border-color:var(--stroke)}'), 'mobile secondary Mac button must not use low-contrast --stroke border');
+  assert.ok(css.includes('.hero-actions:has(.hero-ios) .button:not(.secondary),.closing-actions:has(.closing-ios) .button:not(.secondary){background:#ffffff08;color:var(--paper);border-color:rgba(242,240,233,.38)}'));
 });
 test('375px phone layout prevents horizontal overflow and keeps tap targets at least 44px',async()=>{
   const css=await readFile(join(root,'assets/site.css'),'utf8');
@@ -94,6 +101,16 @@ test('375px phone layout prevents horizontal overflow and keeps tap targets at l
   assert.ok(css.includes('@media(pointer:coarse){'), 'touch devices wider than phones must also keep 44px link targets');
   assert.match(help, /id="feedback-message"[^>]*aria-describedby="feedback-state"/);
   assert.match(help, /id="feedback-email"[^>]*aria-describedby="feedback-state"/);
+  assert.match(help, /<form class="feedback-form" id="feedback-form" novalidate aria-labelledby="feedback">/);
+  const support = await readFile(join(root, 'support/index.html'), 'utf8');
+  assert.match(support, /<form class="contribution" id="contribution-form" novalidate aria-labelledby="support-heading"><h2 id="support-heading">/);
+  const home = await readFile(join(root, 'index.html'), 'utf8');
+  assert.match(home, /<section class="layer-study-section wrap" aria-label="Editable-layer illustration">/);
+  for (const route of ['download', 'install', 'help', 'support', 'privacy', 'project']) {
+    const pageHtml = await readFile(join(root, route, 'index.html'), 'utf8');
+    const footer = pageHtml.slice(pageHtml.indexOf('<footer'));
+    assert.ok(footer.includes(`href="/${route}/" aria-current="page"`), `footer on /${route}/ must mark current page`);
+  }
   assert.match(download, /class="button small header-download" href="\/download\/" aria-current="page">Downloads<\/a>/);
 });
 test('font distributions include their actual licenses',async()=>{
@@ -132,9 +149,13 @@ test('public site copy, scripts and README avoid em dashes and distinguish Mac A
   for (const name of files) {
     assert.ok(!(await readFile(join(root, name), 'utf8')).includes('—'), `em dash in site/${name}`);
   }
-  for (const name of ['../README.md', '../CONTRIBUTING.md', '../SUPPORT.md', '../docs/README.md']) {
+  for (const name of ['../README.md', '../CONTRIBUTING.md', '../SUPPORT.md', '../docs/README.md', '../docs/figma-account-setup.md', '../docs/native-release.md']) {
     assert.ok(!(await readFile(join(root, name), 'utf8')).includes('—'), `em dash in ${name}`);
   }
+  const figmaDoc = await readFile(join(root, '../docs/figma-account-setup.md'), 'utf8');
+  assert.ok(figmaDoc.includes('In the native apps (Mac, iPhone and iPad), open Settings → Figma.'));
+  const nativeReleaseDoc = await readFile(join(root, '../docs/native-release.md'), 'utf8');
+  assert.ok(nativeReleaseDoc.includes('npm test --prefix services/feedback'));
   const contributing = await readFile(join(root, '../CONTRIBUTING.md'), 'utf8');
   assert.ok(contributing.includes('Reel Mac App Store'));
   assert.ok(contributing.includes('npm test --prefix services/feedback'));
