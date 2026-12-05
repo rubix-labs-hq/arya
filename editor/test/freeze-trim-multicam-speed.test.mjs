@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyOps, newProject } from '../core/project.js'
 import { framePlan } from '../core/render-plan.js'
+import { toEDL } from '../core/edl.js'
 
 // A freeze frame holds one source frame, so trimming or retiming it must not be capped by how much
 // media follows the held frame. A hold near the end of a clip used to collapse to the media left
@@ -43,6 +44,34 @@ test('a freeze at the very start of a clip can be extended to the left', () => {
   assert.equal(clip(grown, hold.id).dur, 3)
   assert.equal(clip(grown, hold.id).freeze, 0)
   assert.equal(clip(grown, hold.id).in, 0)
+})
+
+test('a reversed freeze frame can be trimmed longer on the right', () => {
+  const { project, hold } = frozen(0.1)
+  const reversed = applyOps(project, [{ op: 'speed', id: hold.id, speed: 1, reverse: true }]).project
+  const h = clip(reversed, hold.id)
+  const longer = applyOps(reversed, [{ op: 'trim', id: hold.id, edge: 'right', to: h.start + 4, ripple: true }]).project
+  assert.equal(clip(longer, hold.id).dur, 4)
+})
+
+test('splitting a freeze frame keeps both halves on the held frame, in the EDL too', () => {
+  const { project, hold } = frozen(9)
+  const split = applyOps(project, [{ op: 'split', id: hold.id, at: hold.start + 1 }]).project
+  const halves = split.tracks[0].clips.filter(c => c.freeze !== undefined)
+  assert.equal(halves.length, 2)
+  for (const c of halves) { assert.equal(c.freeze, 9); assert.equal(c.in, 9) }
+  const events = toEDL(split, '/project').split('\n').filter(line => /^\d{3} /.test(line))
+  // Source 9 s at 30 fps is 00:00:09:00 for the original, the hold and the split hold.
+  assert.equal(events.length, 4)
+  for (const line of events.slice(1, 3)) assert.match(line, /C {8}00:00:09:00 00:00:09:01 /)
+})
+
+test('the EDL reads a freeze frame from its held time even when `in` has drifted', () => {
+  const { project, hold } = frozen(9)
+  const drifted = structuredClone(project)
+  clip(drifted, hold.id).in = 12
+  const events = toEDL(drifted, '/project').split('\n').filter(line => /^\d{3} /.test(line))
+  assert.match(events[1], /C {8}00:00:09:00 00:00:09:01 /)
 })
 
 // Multicam cuts are stored on the angles' clock, which runs at the clip's speed. A browser or

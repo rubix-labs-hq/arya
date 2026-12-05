@@ -579,8 +579,8 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
       const cut = to - c.start
       tail.start = round(to, 5)
       tail.dur = round(end - to)
-      if (c.in !== undefined && backward(c)) c.in = round(c.in + (end - from) * (c.speed ?? 1))
-      else if (tail.in !== undefined) tail.in = round((c.in ?? 0) + cut * (c.speed ?? 1))
+      if (timed(c) && backward(c)) c.in = round(c.in + (end - from) * (c.speed ?? 1))
+      else if (timed(tail)) tail.in = round((c.in ?? 0) + cut * (c.speed ?? 1))
       shiftKeys(tail, -cut)
       delete tail.fadeIn
       delete tail.transitionIn
@@ -593,7 +593,7 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
       continue
     }
     if (keepHead) {
-      if (c.in !== undefined && backward(c)) c.in = round(c.in + (end - from) * (c.speed ?? 1))
+      if (timed(c) && backward(c)) c.in = round(c.in + (end - from) * (c.speed ?? 1))
       c.dur = round(from - c.start)
       boundCaptionWords(c, p.fps)
       out.push(c)
@@ -602,7 +602,7 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
     if (keepTail) {
       // The clip keeps its id, as it does when it starts exactly on the range.
       const cut = to - c.start
-      if (c.in !== undefined && !backward(c)) c.in = round((c.in ?? 0) + cut * (c.speed ?? 1))
+      if (timed(c) && !backward(c)) c.in = round((c.in ?? 0) + cut * (c.speed ?? 1))
       shiftKeys(c, -cut)
       c.start = round(to, 5)
       c.dur = round(end - to)
@@ -1074,7 +1074,7 @@ export function applyOps(source, ops) {
             clip.dur = round(end - start)
             if (op.ripple) plans.push({ track, from: end, delta: -shift, except: clip })
           } else {
-            const maxDur = backward(clip) ? clip.dur + (clip.in ?? 0) / speed : (sourceLength(p, clip) - (clip.in ?? 0)) / speed
+            const maxDur = backward(clip) && timed(clip) ? clip.dur + (clip.in ?? 0) / speed : (sourceLength(p, clip) - (clip.in ?? 0)) / speed
             const nextDur = round(Math.max(minDur, Math.min(to - clip.start, maxDur)))
             const change = nextDur - clip.dur
             if (backward(clip) && timed(clip)) clip.in = round(Math.max(0, clip.in - change * speed))
@@ -1176,8 +1176,8 @@ export function applyOps(source, ops) {
           tail.start = at
           tail.dur = round(clip.dur - head)
           // A reversed clip plays its source backwards, so its head holds the later footage.
-          if (clip.in !== undefined && backward(clip)) clip.in = round(clip.in + tail.dur * (clip.speed ?? 1))
-          else if (tail.in !== undefined) tail.in = round((clip.in ?? 0) + head * (clip.speed ?? 1))
+          if (timed(clip) && backward(clip)) clip.in = round(clip.in + tail.dur * (clip.speed ?? 1))
+          else if (timed(tail)) tail.in = round((clip.in ?? 0) + head * (clip.speed ?? 1))
           shiftKeys(tail, -head)
           delete tail.fadeIn
           delete tail.transitionIn
