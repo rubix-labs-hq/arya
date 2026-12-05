@@ -1748,21 +1748,30 @@ function applyMotionOp(p, op, ctx) {
       const t0 = Math.min(...picks.map(x => x.clip.start))
       const t1 = Math.max(...picks.map(x => clipEnd(x.clip)))
       const id = nextId(p, 'k')
+      const order = p.tracks.map(t => t.id)
+      // The composition clip goes on the top picked video track, preferring one that is neither
+      // hidden nor muted: the host's settings apply to everything in the composition, so a hidden
+      // or muted host would hide or silence the clips that came from shown, audible tracks.
+      const videoTracks = picks.filter(x => x.track.kind === 'video').map(x => x.track).sort((a, b) => order.indexOf(b.id) - order.indexOf(a.id))
+      const host = videoTracks.find(t => !t.hidden && !t.muted) ?? videoTracks[0] ?? picks[0].track
       const tracks = []
       for (const { track, clip } of picks) {
         let tt = tracks.find(x => x.id === track.id)
         if (!tt) {
-          tt = { id: track.id, kind: track.kind, name: track.name, clips: [] }
+          // Each track inside keeps the settings of the track its clips came from (mute, hide,
+          // volume, pan, effects, caption burn-in and style), so the precomposition looks and sounds
+          // as before. The host track still applies its own settings to the composition clip, so its
+          // copy starts neutral. The edit lock is not a playback setting and stays outside.
+          const { clips: _clips, locked: _locked, ...settings } = track
+          tt = track === host ? { id: track.id, kind: track.kind, name: track.name, clips: [] } : { ...sanitizeClone(settings), clips: [] }
           tracks.push(tt)
         }
         track.clips = track.clips.filter(c => c !== clip)
         tt.clips.push({ ...clip, start: round(clip.start - t0) })
       }
-      const order = p.tracks.map(t => t.id)
       tracks.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
       for (const tt of tracks) sortTrack(tt)
       p.comps[id] = { id, name: op.name ?? 'Precomp', width: p.width, height: p.height, fps: p.fps, duration: round(t1 - t0), background: 'transparent', markers: [], tracks }
-      const host = picks.filter(x => x.track.kind === 'video').map(x => x.track).sort((a, b) => order.indexOf(b.id) - order.indexOf(a.id))[0] ?? picks[0].track
       const clipId = nextId(p, 'c')
       host.clips.push({ id: clipId, kind: 'comp', comp: id, start: round(t0), dur: round(t1 - t0), in: 0, label: p.comps[id].name })
       sortTrack(host)
