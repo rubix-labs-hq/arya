@@ -88,3 +88,16 @@ test('hover previews coalesce without seeking and a late skim cannot replace the
   seeks[2].resolve(); await turn()
   assert.deepEqual(comp.frames.map(frame => frame.t), [7, 3])
 })
+
+test('seeking during reverse shuttle moves the playhead instead of snapping back to the old clock', async () => {
+  globalThis.requestAnimationFrame ??= () => 0
+  globalThis.cancelAnimationFrame ??= () => {}
+  const { player } = fixture()
+  player.t = 10
+  await player.play(-1)
+  assert.equal(player.playing, true)
+  player.seek(4)
+  player.tick()
+  assert.ok(Math.abs(player.t - 4) < 0.05, `playhead stayed at ${player.t}`)
+  player.pause()
+})

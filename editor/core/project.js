@@ -444,10 +444,13 @@ function sortTrack(track) {
 // A reversed composition still advances in + local * speed and mirrors the result (compTime in
 // render-plan.js), so edits keep the forward rule for it.
 const backward = c => Boolean(c.reverse) && c.kind !== 'comp'
+// A freeze frame shows one source frame (`freeze`) for as long as it lasts, so its length is not
+// bounded by its media and edge edits leave its source time alone.
+const timed = c => c.in !== undefined && c.freeze === undefined
 
 function sourceLength(p, c) {
   if (c.kind === 'comp') return compDuration(p.comps?.[c.comp])
-  if (c.kind !== 'video' && c.kind !== 'audio') return Infinity
+  if (c.kind !== 'video' && c.kind !== 'audio' || c.freeze !== undefined) return Infinity
 
   return (c.src && p.assets[c.src]?.duration) || Infinity
 }
@@ -576,8 +579,8 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
       const cut = to - c.start
       tail.start = round(to, 5)
       tail.dur = round(end - to)
-      if (c.in !== undefined && backward(c)) c.in = round(c.in + (end - from) * (c.speed ?? 1))
-      else if (tail.in !== undefined) tail.in = round((c.in ?? 0) + cut * (c.speed ?? 1))
+      if (timed(c) && backward(c)) c.in = round(c.in + (end - from) * (c.speed ?? 1))
+      else if (timed(tail)) tail.in = round((c.in ?? 0) + cut * (c.speed ?? 1))
       shiftKeys(tail, -cut)
       delete tail.fadeIn
       delete tail.transitionIn
@@ -590,7 +593,7 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
       continue
     }
     if (keepHead) {
-      if (c.in !== undefined && backward(c)) c.in = round(c.in + (end - from) * (c.speed ?? 1))
+      if (timed(c) && backward(c)) c.in = round(c.in + (end - from) * (c.speed ?? 1))
       c.dur = round(from - c.start)
       boundCaptionWords(c, p.fps)
       out.push(c)
@@ -599,7 +602,7 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
     if (keepTail) {
       // The clip keeps its id, as it does when it starts exactly on the range.
       const cut = to - c.start
-      if (c.in !== undefined && !backward(c)) c.in = round((c.in ?? 0) + cut * (c.speed ?? 1))
+      if (timed(c) && !backward(c)) c.in = round((c.in ?? 0) + cut * (c.speed ?? 1))
       shiftKeys(c, -cut)
       c.start = round(to, 5)
       c.dur = round(end - to)
@@ -712,14 +715,14 @@ function edgeBounds(p, track, clip, edge, moving, minDur) {
   let lo = -Infinity, hi = Infinity
   if (edge === 'right') {
     lo = minDur - clip.dur
-    if (clip.in !== undefined && backward(clip)) hi = Math.min(hi, clip.in / speed)
-    else if (clip.in !== undefined && Number.isFinite(len)) hi = Math.min(hi, (len - clip.in) / speed - clip.dur)
+    if (timed(clip) && backward(clip)) hi = Math.min(hi, clip.in / speed)
+    else if (timed(clip) && Number.isFinite(len)) hi = Math.min(hi, (len - clip.in) / speed - clip.dur)
     const next = track.clips.filter(c => c !== clip && !moving.has(c) && c.start >= clipEnd(clip) - EDGE_EPS).reduce((m, c) => Math.min(m, c.start), Infinity)
     hi = Math.min(hi, next - clipEnd(clip))
   } else {
     hi = clip.dur - minDur
-    if (clip.in !== undefined && backward(clip)) { if (Number.isFinite(len)) lo = Math.max(lo, -((len - clip.in) / speed - clip.dur)) }
-    else if (clip.in !== undefined) lo = Math.max(lo, -clip.in / speed)
+    if (timed(clip) && backward(clip)) { if (Number.isFinite(len)) lo = Math.max(lo, -((len - clip.in) / speed - clip.dur)) }
+    else if (timed(clip)) lo = Math.max(lo, -clip.in / speed)
     const prev = track.clips.filter(c => c !== clip && !moving.has(c) && clipEnd(c) <= clip.start + EDGE_EPS).reduce((m, c) => Math.max(m, clipEnd(c)), 0)
     lo = Math.max(lo, prev - clip.start)
   }
@@ -737,10 +740,10 @@ function moveBounds(track, clip, moving) {
 function moveEdge(clip, edge, d, fps) {
   // A reversed media clip reads its source from the end, so its right edge owns `in`.
   if (edge === 'right') {
-    if (clip.in !== undefined && backward(clip)) clip.in = round(clip.in - d * (clip.speed ?? 1))
+    if (timed(clip) && backward(clip)) clip.in = round(clip.in - d * (clip.speed ?? 1))
     clip.dur = round(clip.dur + d)
   } else {
-    if (clip.in !== undefined && !backward(clip)) clip.in = round(clip.in + d * (clip.speed ?? 1))
+    if (timed(clip) && !backward(clip)) clip.in = round(clip.in + d * (clip.speed ?? 1))
     shiftKeys(clip, -d)
     clip.start = round(clip.start + d)
     clip.dur = round(clip.dur - d)
@@ -1061,20 +1064,20 @@ export function applyOps(source, ops) {
           if (op.edge === 'left') {
             let start = Math.min(to, end - minDur)
             if (backward(clip)) start = Math.max(start, end - (sourceLength(p, clip) - (clip.in ?? 0)) / speed)
-            else if (clip.in !== undefined && clip.in + (start - clip.start) * speed < 0) start = clip.start - clip.in / speed
+            else if (timed(clip) && clip.in + (start - clip.start) * speed < 0) start = clip.start - clip.in / speed
             if (!op.ripple) start = Math.max(0, start)
             const shift = start - clip.start
-            if (clip.in !== undefined && !backward(clip)) clip.in = round(clip.in + shift * speed)
+            if (timed(clip) && !backward(clip)) clip.in = round(clip.in + shift * speed)
             shiftKeys(clip, -shift)
             const originalStart = clip.start
             clip.start = round(op.ripple ? originalStart : start)
             clip.dur = round(end - start)
             if (op.ripple) plans.push({ track, from: end, delta: -shift, except: clip })
           } else {
-            const maxDur = backward(clip) ? clip.dur + (clip.in ?? 0) / speed : (sourceLength(p, clip) - (clip.in ?? 0)) / speed
+            const maxDur = backward(clip) && timed(clip) ? clip.dur + (clip.in ?? 0) / speed : (sourceLength(p, clip) - (clip.in ?? 0)) / speed
             const nextDur = round(Math.max(minDur, Math.min(to - clip.start, maxDur)))
             const change = nextDur - clip.dur
-            if (backward(clip) && clip.in !== undefined) clip.in = round(Math.max(0, clip.in - change * speed))
+            if (backward(clip) && timed(clip)) clip.in = round(Math.max(0, clip.in - change * speed))
             clip.dur = nextDur
             if (op.ripple) plans.push({ track, from: end, delta: change, except: clip })
           }
@@ -1109,7 +1112,7 @@ export function applyOps(source, ops) {
       case 'slip': {
         needNumber(op.delta, 'slip needs a finite delta in seconds')
         withLinked(op.id, ({ clip }) => {
-          if (clip.in === undefined) return
+          if (!timed(clip)) return
           const len = sourceLength(p, clip)
           const span = clip.dur * (clip.speed ?? 1)
           clip.in = round(Math.max(0, Math.min(len - span, clip.in + op.delta)))
@@ -1173,8 +1176,8 @@ export function applyOps(source, ops) {
           tail.start = at
           tail.dur = round(clip.dur - head)
           // A reversed clip plays its source backwards, so its head holds the later footage.
-          if (clip.in !== undefined && backward(clip)) clip.in = round(clip.in + tail.dur * (clip.speed ?? 1))
-          else if (tail.in !== undefined) tail.in = round((clip.in ?? 0) + head * (clip.speed ?? 1))
+          if (timed(clip) && backward(clip)) clip.in = round(clip.in + tail.dur * (clip.speed ?? 1))
+          else if (timed(tail)) tail.in = round((clip.in ?? 0) + head * (clip.speed ?? 1))
           shiftKeys(tail, -head)
           delete tail.fadeIn
           delete tail.transitionIn
@@ -2052,7 +2055,10 @@ function applyMotionOp(p, op, ctx) {
       // playhead. The native Multicam panel refuses these clips too.
       if (clip.reverse) throw new Error(`${op.id} plays in reverse. Turn off Reverse to cut its angles.`)
       needNumber(op.at, 'multicam_cut needs a finite time in at')
-      const t = snapToFrame((op.local ? op.at : op.at - clip.start) + (clip.in ?? 0), p.fps)
+      // `at` is a timeline time; `local: true` (the native panel) gives seconds after `in` on the
+      // angles' clock, already scaled by speed. Cuts are stored on that clock, which runs at the
+      // clip's speed, so a timeline time goes through multicamTime like the renderer's lookup does.
+      const t = snapToFrame(op.local ? op.at + (clip.in ?? 0) : multicamTime(clip, op.at - clip.start), p.fps)
       if (!Number.isInteger(op.angle) || op.angle < 0 || op.angle >= clip.angles.length) throw new Error(`angle must be a whole number from 0 to ${clip.angles.length - 1}`)
       clip.cuts = [...clip.cuts.filter(c => Math.abs(c.t - t) > 1e-4), { t, angle: op.angle }].sort((a, b) => a.t - b.t)
       // Drop cuts that switch to the angle already showing.

@@ -67,7 +67,8 @@ export function toEDL(project, root = '', options = {}) {
     if (c.enabled === false) continue
     if (!['video', 'image'].includes(c.kind) || !c.src) { skipped.add(edlText(c.kind, 32)); continue }
     const speed = Number(c.speed ?? 1)
-    const inPoint = c.kind === 'image' ? 0 : Number(c.in ?? 0)
+    // A freeze frame shows its `freeze` source time for its whole length; `in` is not its frame.
+    const inPoint = c.kind === 'image' ? 0 : Number(c.freeze ?? c.in ?? 0)
     if (![c.start, c.dur, inPoint, speed].every(Number.isFinite) || c.dur <= 0 || speed <= 0) { warnings.push(`${edlText(c.id, 32)} has invalid timing and is left out of the EDL.`); continue }
     n++
     const sourceIn = frames(inPoint)
