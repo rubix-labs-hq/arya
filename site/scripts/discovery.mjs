@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { safeDestination, releaseDestination, mobileReleaseDestination } from '../assets/config.mjs';
 import { proCopy, storeScope } from './product-home.mjs';
 
-export function structuredMetadata(config, { canonical, title, description, image }) {
+export function structuredMetadata(config, { canonical, title, description, image, route }) {
   const base = safeDestination(config.siteURL, config.externalHosts);
   if (!base || !canonical) return null;
   const root = new URL('/', base).href;
@@ -14,18 +14,25 @@ export function structuredMetadata(config, { canonical, title, description, imag
     { '@type': 'WebSite', '@id': `${root}#website`, name: 'Arya', url: root, publisher },
     { '@type': 'WebPage', '@id': canonical, url: canonical, name: title, description,
       isPartOf: { '@id': `${root}#website` }, inLanguage: 'en',
-      ...(image ? { primaryImageOfPage: { '@type': 'ImageObject', contentUrl: image, width: 1200, height: 630 } } : {}) },
+      ...(image ? { primaryImageOfPage: { '@type': 'ImageObject', contentUrl: image.url, width: image.width, height: image.height } } : {}) },
   ];
+  if (route !== '' && route !== 'download') return { '@context': 'https://schema.org', '@graph': graph };
   const app = { '@type': 'SoftwareApplication', applicationCategory: 'MultimediaApplication', publisher,
-    isAccessibleForFree: true, offers: { ...offer, url: new URL('/download/', root).href } };
+    isAccessibleForFree: true };
   const mac = releaseDestination(config);
-  if (mac) graph.push({ ...app, '@id': `${root}#mac`, name: 'Arya for Mac', operatingSystem: config.release.minimumOS,
+  if (mac) graph.push({ ...app, '@id': `${root}#mac`, name: 'Arya for Mac', operatingSystem: `${config.release.minimumOS} or later`,
+    offers: { ...offer, url: new URL('/download/#mac', root).href },
     softwareVersion: config.release.version, downloadUrl: mac, url: new URL('/download/#mac', root).href });
   const mobile = mobileReleaseDestination(config);
   if (mobile) graph.push({ ...app, '@id': `${root}#ios`, name: 'Arya for iPhone and iPad', operatingSystem: 'iOS 17 or later; iPadOS 17 or later',
+    offers: { ...offer, url: mobile },
+    ...(config.mobileRelease.pro === true ? { description: `${proCopy.free} ${proCopy.adds}` } : {}),
     softwareVersion: config.mobileRelease.version, downloadUrl: mobile, url: mobile });
   if (config.browserEditor === true) graph.push({ ...app, '@id': `${root}#browser`, name: 'Arya browser editor',
+    offers: { ...offer, url: new URL('/editor/', root).href },
     operatingSystem: 'Web', browserRequirements: 'Current Chrome or Edge with JavaScript enabled', url: new URL('/editor/', root).href });
+  const entities = graph.slice(3).map(item => ({ '@id': item['@id'] }));
+  if (entities.length) graph[2].mainEntity = entities;
   return { '@context': 'https://schema.org', '@graph': graph };
 }
 
