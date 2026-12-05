@@ -578,8 +578,13 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
   sortTrack(track)
 }
 
+// Clip starts keep 5 decimals and lengths 4, so the clip after a cut on frame 65 at 30 fps starts at
+// 2.16667 while the clip before it ends at 2.1667. A clip that starts within 0.0001 s before a
+// ripple point counts as after it, or a ripple edit on the head of such a cut would leave its tail behind.
+const AFTER_EPS = 1e-4
+
 function shiftAfter(track, from, delta, except) {
-  for (const c of track.clips) if (c !== except && c.start >= from - 1e-6) c.start = round(Math.max(0, c.start + delta))
+  for (const c of track.clips) if (c !== except && c.start >= from - AFTER_EPS) c.start = round(Math.max(0, c.start + delta))
 }
 
 /**
@@ -595,7 +600,7 @@ function rippleTracks(p, plans, unlinked = false) {
   const shift = new Map()
   for (const { track, from, delta, except } of plans) {
     if (!delta) continue
-    for (const c of track.clips) if (c !== except && c.start >= from - 1e-6) shift.set(c, (shift.get(c) ?? 0) + delta)
+    for (const c of track.clips) if (c !== except && c.start >= from - AFTER_EPS) shift.set(c, (shift.get(c) ?? 0) + delta)
   }
   if (!shift.size) return
   if (!unlinked) {
