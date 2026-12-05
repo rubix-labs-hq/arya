@@ -126,7 +126,7 @@ test('the assistant leads navigation, the phone hero can lead with the App Store
   const home=await readFile(join(root,'index.html'),'utf8'),install=await readFile(join(root,'install/index.html'),'utf8'),css=await readFile(join(root,'assets/site.css'),'utf8');
   assert.ok(home.includes('aria-label="Main navigation"><a href="/#ai">Assistant</a><a href="/#suite">Workspaces</a>'));
   if(config.mobileRelease?.ready===true){
-    assert.match(home,/<div class="actions hero-actions"><a class="button[^>]*>[^<]+<\/a><a class="button secondary hero-ios" href="https:\/\/apps\.apple\.com\/[^"]+">Download on the App Store<\/a><\/div>/);
+    assert.match(home,/<div class="actions hero-actions"><a class="button[^>]*>[^<]+<\/a><a class="button secondary hero-ios" href="https:\/\/apps\.apple\.com\/[^"]+">App Store for iPhone and iPad<\/a><\/div>/);
     assert.ok(css.includes('.hero-actions .hero-ios,.closing-actions .closing-ios{order:-1;'));
   }
   assert.ok(install.includes('choose <strong>Continue with ChatGPT</strong> and sign in on OpenAI’s page. If Arya does not switch to ChatGPT by itself, choose <strong>Use ChatGPT</strong>.'));

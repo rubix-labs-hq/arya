@@ -330,7 +330,7 @@ test('a build without a version or a size prints no missing value, and a not-rea
     assert.doesNotMatch(visible(html), /\bnull\b|\bundefined\b/, `${name} prints a missing value`);
     assert.doesNotMatch(html, /\.dmg"|releases\/download/, `${name} links an installer`);
   }
-  assert.ok(unreleased.pages.download.includes('<h1>Arya editions and beta access</h1><p class="lead">See which editions are available.</p>'));
+  assert.ok(unreleased.pages.download.includes('<h1>Arya editions and beta access</h1><p class="lead">Get Arya for iPhone and iPad on the App Store. Edit in Chrome or Edge without installing.</p>'));
   const unsized = await buildFixture({ ...publicConfig, release: { ...publicConfig.release, size: null } });
   assert.equal(unsized.result.status, 0, unsized.result.stderr);
   for (const [name, html] of Object.entries(unsized.pages)) assert.doesNotMatch(visible(html), /\bnull\b|\bundefined\b/, `${name} prints a missing value`);

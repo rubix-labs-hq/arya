@@ -180,7 +180,7 @@ export function productHome({ button, link, faq, stage, shots, figures, native, 
     releaseReady && releaseURL
       ? `<a class="button" href="${releaseURL}" data-direct-download>Download Arya for Mac</a>`
       : button(action.href, action.label),
-    mobileURL ? button(appStoreCampaignURL(mobileURL, 'site-home-hero', mobileProviderToken), 'Download on the App Store', 'secondary hero-ios') : '',
+    mobileURL ? button(appStoreCampaignURL(mobileURL, 'site-home-hero', mobileProviderToken), 'App Store for iPhone and iPad', 'secondary hero-ios') : '',
   ].join('');
 
   // The app on each device. iPad and iPhone screens appear only while the App Store release is live.
@@ -301,8 +301,8 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
 <div class="hero-side">
 <p class="lead">Work by hand on a timeline, or tell the <a href="#ai">built-in assistant</a> what should change. Every change is an ordinary edit you can adjust and undo.</p>
 <div class="actions hero-actions">${heroActions}</div>
-<p class="hero-meta">${releaseReady ? `<span id="hero-release">Free Mac download · ${minimumOS} or later.</span>` : releaseLine}${browserEditor ? ` ${assistantCopy.hostedLimit}` : ''}</p>
-<div class="actions hero-links">${browserEditor ? link(browserEditor, 'Open browser editor') : ''}${link('/download/', releaseReady ? 'All downloads' : 'Release status')}</div>
+<p class="hero-meta">${releaseReady ? `<span id="hero-release">Free Mac download · ${minimumOS} or later · Apple silicon and Intel.</span>` : releaseLine}${browserEditor ? ` ${assistantCopy.hostedLimit}` : ''}</p>
+<div class="actions hero-links">${browserEditor ? link(browserEditor, 'Open browser editor (no install)') : ''}${link('/download/', releaseReady ? 'All downloads' : 'Release status')}</div>
 <ul class="craft-pills" aria-label="Editing workflow highlights">${heroCraft}</ul>
 </div>
 </div>

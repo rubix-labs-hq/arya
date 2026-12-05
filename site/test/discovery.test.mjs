@@ -19,24 +19,53 @@ test('llms.txt sends contact questions to Help, not to the tips page', async () 
 });
 
 test('generated share metadata and structured data identify the canonical page', async () => {
-  for (const route of ['', 'download/', 'install/', 'support/', 'privacy/', 'project/']) {
+  const image = await readFile(new URL('assets/brand/link-preview.png', root));
+  assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  const dimensions = [image.readUInt32BE(16), image.readUInt32BE(20)];
+  assert.deepEqual(dimensions, [1200, 630]);
+  const sitemap = await readFile(new URL('sitemap.xml', root), 'utf8');
+  const robots = await readFile(new URL('robots.txt', root), 'utf8');
+  assert.ok(robots.includes(`Sitemap: ${config.siteURL}/sitemap.xml`));
+  for (const route of ['', 'download/', 'install/', 'support/', 'privacy/', 'project/', 'help/']) {
     const html = await readFile(new URL(`${route}index.html`, root), 'utf8');
     const canonical = new URL(route, config.siteURL + '/').href;
     assert.ok(html.includes(`rel="canonical" href="${canonical}"`));
+    assert.ok(html.includes(`property="og:url" content="${canonical}"`));
+    assert.ok(sitemap.includes(`<loc>${canonical}</loc>`));
     assert.match(html, /name="twitter:image" content="https:\/\/editwitharya.app\/assets\/brand\/link-preview\.png"/);
     assert.match(html, /property="og:image:width" content="1200"/);
     assert.match(html, /property="og:image:height" content="630"/);
     const data = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
     assert.equal(data['@context'], 'https://schema.org');
-    assert.ok(data['@graph'].some(item => item['@type'] === 'WebPage' && item.url === canonical));
+    const page = data['@graph'].find(item => item['@type'] === 'WebPage');
+    const apps = data['@graph'].filter(item => item['@type'] === 'SoftwareApplication');
+    assert.equal(page.url, canonical);
+    assert.equal(page.primaryImageOfPage.contentUrl, `${config.siteURL}/assets/brand/link-preview.png`);
+    assert.deepEqual([page.primaryImageOfPage.width, page.primaryImageOfPage.height], dimensions);
+    if (route === '' || route === 'download/') {
+      assert.equal(apps.length, 3);
+      assert.deepEqual(page.mainEntity, apps.map(app => ({ '@id': app['@id'] })));
+      assert.deepEqual(apps.map(app => app.offers.url),
+        [`${config.siteURL}/download/#mac`, config.mobileRelease.appStoreURL, `${config.siteURL}/editor/`]);
+      assert.equal(apps[0].downloadUrl, config.release.macURL);
+      assert.equal(apps[1].downloadUrl, config.mobileRelease.appStoreURL);
+      assert.match(apps[1].description, /1080p.*Arya Pro/);
+    } else {
+      assert.equal(apps.length, 0);
+      assert.equal(page.mainEntity, undefined);
+    }
     assert.ok(!JSON.stringify(data).includes('aggregateRating'));
   }
+  const notFound = await readFile(new URL('404.html', root), 'utf8');
+  assert.match(notFound, /name="robots" content="noindex"/);
+  assert.doesNotMatch(notFound, /rel="canonical"|og:image|twitter:card|application\/ld\+json/);
+  assert.doesNotMatch(sitemap, /404/);
 });
 
 test('unavailable native releases are not represented as downloadable structured offers', () => {
   const metadata = structuredMetadata({ ...config, release: { ...config.release, ready: false },
     mobileRelease: { ...config.mobileRelease, ready: false } },
-  { canonical: config.siteURL + '/', title: 'Arya', description: 'Editor' });
+  { canonical: config.siteURL + '/', route: '', title: 'Arya', description: 'Editor' });
   const apps = metadata['@graph'].filter(item => item['@type'] === 'SoftwareApplication');
   assert.deepEqual(apps.map(app => app.operatingSystem), ['Web']);
   assert.equal(structuredMetadata({ ...config, siteURL: 'http://unsafe.example' }, { canonical: '/'}), null);
