@@ -296,8 +296,8 @@ if (feedbackForm) {
       }
       feedbackMessage.value = '';
       feedbackState.textContent = result.id
-        ? `Thanks — your feedback was sent (reference ${result.id}).`
-        : 'Thanks — your feedback was sent.';
+        ? `Thanks. Your feedback was sent (reference ${result.id}).`
+        : 'Thanks. Your feedback was sent.';
     } catch {
       feedbackState.textContent = 'Could not reach the feedback server. Please try again or use the GitHub issue tracker below.';
       feedbackState.classList.add('error');

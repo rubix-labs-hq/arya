@@ -63,7 +63,7 @@ The official website is https://editwitharya.app. Browser projects are stored pe
 ## Features
 
 **Edit**
-- Blade, ripple, roll, slip and slide on a multitrack timeline.
+- Blade, ripple, roll, slip and slide on a multitrack timeline. The native app also adds a toggleable magnetic timeline and live skimming.
 - Snapping, markers, automatic proxies and nested compositions.
 - Multicam with audio sync for up to nine angles.
 - Import and export FCPXML, OpenTimelineIO, SRT and WebVTT. Export CMX 3600 EDL for individual video tracks.
@@ -96,7 +96,7 @@ The official website is https://editwitharya.app. Browser projects are stored pe
 - Transcription uses whisper.cpp in the browser editor and Apple speech recognition in the native app.
 
 **Figma import**
-- Import a frame with your own Figma access token in the Mac app or local editor. The Claude Code plugin can also import frame data supplied by the Figma MCP server; the Mac app accepts pasted MCP data.
+- Import a frame with your own Figma access token in the native apps (Mac, iPhone and iPad) or the local browser editor. The Claude Code plugin can also import frame data supplied by the Figma MCP server; the native apps accept pasted MCP data.
 - Text, rectangles, ellipses and nested frames arrive as editable layers. Other layers arrive as rendered images.
 - Smart Animate turns two frames into an animated transition.
 - Public Figma sign-in is not available yet. See [Figma account connection](docs/figma-account-setup.md).
@@ -106,8 +106,8 @@ The official website is https://editwitharya.app. Browser projects are stored pe
 - The assistant reads the project, can look at rendered frames and edits through the same operations as the timeline. Undo reverses its edits.
 - In the local browser editor, each request also carries your first request and the latest messages of the conversation, and the assistant can read older saved messages when it needs them.
 - Use your own AI account. Arya includes no AI credits, and your provider sets model access, limits and billing.
-  - **Mac app and local browser editor:** sign in with ChatGPT, or connect Claude Code, Codex or Google Antigravity (CLI 1.4.6 or newer). Install the CLI from its provider first, then sign in through Arya's Assistant settings.
-  - **iPhone and iPad:** sign in with ChatGPT, add an Anthropic API key (billed by Anthropic), or connect to Arya on a Mac over HTTPS to use a CLI account. Desktop CLIs cannot run on the device.
+  - **Direct Mac download and local browser editor:** sign in with ChatGPT, or connect Claude Code, Codex or Google Antigravity (CLI 1.4.6 or newer, with a model chosen in Manual mode). Install the CLI from its provider first, then sign in through Arya's Assistant settings. The direct Mac download also accepts an Anthropic API key under Advanced (billed by Anthropic).
+  - **iPhone, iPad and Mac App Store edition:** sign in with ChatGPT, add an Anthropic API key (billed by Anthropic), or connect to Arya on a Mac over HTTPS to use a CLI account. Desktop CLIs cannot run on iPhone or iPad, and the Mac App Store build does not launch local CLIs directly.
   - Arya has no Claude account sign-in button. Use Claude through Claude Code or an Anthropic API key.
   - Setup steps are in the [install guide](https://editwitharya.app/install/#accounts).
 - Optional. Editing and export never need an assistant.
@@ -196,7 +196,7 @@ Open `native/Reel.xcodeproj` in Xcode, or build and launch the Mac app from the 
 ./script/build_and_run.sh --verify
 ```
 
-The Xcode project includes Mac, iPad and iPhone targets. The `Reel` scheme builds the Mac app and the `Reel iOS` scheme builds the iPhone and iPad app. To build for the iOS Simulator from the command line:
+The Xcode project includes Mac, iPad and iPhone targets. The `Reel` scheme builds the direct Mac app, `Reel iOS` builds the iPhone and iPad app, and `Reel Mac App Store` builds the Mac App Store edition. To build for the iOS Simulator from the command line:
 
 ```bash
 xcodebuild -project native/Reel.xcodeproj -scheme "Reel iOS" -destination 'generic/platform=iOS Simulator' -derivedDataPath build/DerivedData build
@@ -213,8 +213,9 @@ npm run --prefix editor renderer:regressions
 npm run --prefix editor processing:smoke
 npm run --prefix editor golden
 
-# Website and its optional tip receiver
+# Website and its optional tip and feedback receivers
 npm test --prefix services/tips
+npm test --prefix services/feedback
 npm test --prefix site
 
 # Third-party notices
@@ -249,9 +250,10 @@ Type-checking the plugin needs the Claude Code API declarations. Run `/plugin-ty
 | `script/` | `build_and_run.sh` builds and opens the Mac app. |
 | `scripts/` | Repository checks, including the third-party notices check. |
 | `site/` | The static website. |
+| `services/` | Optional serverless receivers packaged with the website deploy: Stripe tip webhook (`services/tips/`) and feedback form (`services/feedback/`). |
 | `docs/` | Project format, build, release and design documents. |
 
-The native app has its own assistant connection and exports without the Node server. iPhone and iPad can connect to an explicitly configured HTTPS companion. They cannot run desktop CLIs locally.
+The native app has its own assistant connection and exports without the Node server. iPhone, iPad and the Mac App Store edition do not launch desktop CLIs locally and can connect to an explicitly configured HTTPS companion.
 
 ## Security model
 
@@ -265,6 +267,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - [Project format and backend API](docs/format.md)
 - [Native builds and distribution](docs/native-release.md)
 - [Mac distribution and installation](docs/arya-distribution.md)
+- [App Store release](docs/app-store-release.md)
 - [Native roadmap](docs/native-roadmap.md)
 - [Subscription agent bridge](docs/subscription-agent-bridge.md)
 - [Assistant accounts and model routing](docs/assistant-routing.md)

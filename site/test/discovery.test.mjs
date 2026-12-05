@@ -42,14 +42,26 @@ test('generated share metadata and structured data identify the canonical page',
     assert.equal(page.url, canonical);
     assert.equal(page.primaryImageOfPage.contentUrl, `${config.siteURL}/assets/brand/link-preview.png`);
     assert.deepEqual([page.primaryImageOfPage.width, page.primaryImageOfPage.height], dimensions);
+    const org = data['@graph'].find(item => item['@type'] === 'Organization');
+    assert.equal(org.logo.url, `${config.siteURL}/assets/brand/icon.png`);
+    assert.deepEqual(org.sameAs, [config.publicSourceURL]);
     if (route === '' || route === 'download/') {
       assert.equal(apps.length, 3);
       assert.deepEqual(page.mainEntity, apps.map(app => ({ '@id': app['@id'] })));
       assert.deepEqual(apps.map(app => app.offers.url),
         [`${config.siteURL}/download/#mac`, config.mobileRelease.appStoreURL, `${config.siteURL}/editor/`]);
       assert.equal(apps[0].downloadUrl, config.release.macURL);
+      assert.equal(apps[0].fileSize, config.release.size);
+      assert.equal(apps[0].installUrl, `${config.siteURL}/install/`);
+      assert.equal(apps[0].releaseNotes, `${config.publicSourceURL}/releases/tag/v${config.release.version}`);
+      assert.match(apps[0].description, /Native macOS/);
       assert.equal(apps[1].downloadUrl, config.mobileRelease.appStoreURL);
       assert.match(apps[1].description, /1080p.*Arya Pro/);
+      assert.match(apps[2].description, /five minutes.*No AI assistant/);
+      for (const app of apps) {
+        assert.equal(app.softwareHelp, `${config.siteURL}/help/`);
+        assert.equal(app.license, 'https://opensource.org/licenses/MIT');
+      }
     } else {
       assert.equal(apps.length, 0);
       assert.equal(page.mainEntity, undefined);
@@ -77,11 +89,14 @@ test('generated share metadata and structured data identify the canonical page',
 });
 
 test('unavailable native releases are not represented as downloadable structured offers', () => {
-  const metadata = structuredMetadata({ ...config, release: { ...config.release, ready: false },
+  const metadata = structuredMetadata({ ...config, publicSourceURL: null, release: { ...config.release, ready: false },
     mobileRelease: { ...config.mobileRelease, ready: false } },
   { canonical: config.siteURL + '/', route: '', title: 'Arya', description: 'Editor' });
+  const org = metadata['@graph'].find(item => item['@type'] === 'Organization');
+  assert.equal(org.sameAs, undefined);
   const apps = metadata['@graph'].filter(item => item['@type'] === 'SoftwareApplication');
   assert.deepEqual(apps.map(app => app.operatingSystem), ['Web']);
+  assert.equal(apps[0].license, undefined);
   assert.equal(structuredMetadata({ ...config, siteURL: 'http://unsafe.example' }, { canonical: '/'}), null);
 });
 

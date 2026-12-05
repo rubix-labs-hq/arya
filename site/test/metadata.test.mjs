@@ -45,7 +45,7 @@ test('titles and descriptions are unique, present and short enough to show in fu
   assert.equal(new Set(descriptions).size, pages.length, 'duplicate page description');
   for (const [i, { route, html }] of pages.entries()) {
     assert.ok(titles[i].includes('Arya') && titles[i].length <= 60, `${route} title: ${titles[i]}`);
-    assert.ok(descriptions[i].length >= 50 && descriptions[i].length <= 200, `${route} description length ${descriptions[i].length}`);
+    assert.ok(descriptions[i].length >= 50 && descriptions[i].length <= 160, `${route} description length ${descriptions[i].length}`);
     assert.deepEqual(meta(html, 'og:title'), [titles[i]], route);
     assert.deepEqual(meta(html, 'og:description'), [descriptions[i]], route);
     assert.deepEqual(meta(html, 'twitter:title'), meta(html, 'og:title'), route);

@@ -10,10 +10,14 @@ export function structuredMetadata(config, { canonical, title, description, imag
   const base = safeDestination(config.siteURL, config.externalHosts);
   if (!base || !canonical) return null;
   const root = new URL('/', base).href;
+  const source = safeDestination(config.publicSourceURL, config.externalHosts);
+  const iconURL = new URL('/assets/brand/icon.png', root).href;
   const publisher = { '@id': `${root}#publisher` };
   const offer = { '@type': 'Offer', price: '0', priceCurrency: 'USD' };
   const graph = [
-    { '@type': 'Organization', '@id': publisher['@id'], name: 'Rubix Labs', url: root },
+    { '@type': 'Organization', '@id': publisher['@id'], name: 'Rubix Labs', url: root,
+      logo: { '@type': 'ImageObject', url: iconURL },
+      ...(source ? { sameAs: [source] } : {}) },
     { '@type': 'WebSite', '@id': `${root}#website`, name: 'Arya', url: root, publisher },
     { '@type': 'WebPage', '@id': canonical, url: canonical, name: title, description,
       isPartOf: { '@id': `${root}#website` }, inLanguage: 'en',
@@ -31,17 +35,24 @@ export function structuredMetadata(config, { canonical, title, description, imag
   }
   if (route !== '' && route !== 'download') return { '@context': 'https://schema.org', '@graph': graph };
   const app = { '@type': 'SoftwareApplication', applicationCategory: 'MultimediaApplication', publisher,
-    image: new URL('/assets/brand/icon.png', root).href, isAccessibleForFree: true };
+    image: iconURL, isAccessibleForFree: true,
+    softwareHelp: new URL('/help/', root).href,
+    ...(source ? { license: 'https://opensource.org/licenses/MIT' } : {}) };
   const mac = releaseDestination(config);
   if (mac) graph.push({ ...app, '@id': `${root}#mac`, name: 'Arya for Mac', operatingSystem: `${config.release.minimumOS} or later`,
+    description: 'Native macOS video, color, motion and shorts editor. Free to edit and export in every format the Mac app supports.',
     offers: { ...offer, url: new URL('/download/#mac', root).href },
-    softwareVersion: config.release.version, downloadUrl: mac, url: new URL('/download/#mac', root).href });
+    softwareVersion: config.release.version, downloadUrl: mac, installUrl: new URL('/install/', root).href,
+    ...(config.release.size ? { fileSize: config.release.size } : {}),
+    ...(source ? { releaseNotes: `${source}/releases/tag/v${config.release.version}` } : {}),
+    url: new URL('/download/#mac', root).href });
   const mobile = mobileReleaseDestination(config);
   if (mobile) graph.push({ ...app, '@id': `${root}#ios`, name: 'Arya for iPhone and iPad', operatingSystem: 'iOS 17 or later; iPadOS 17 or later',
     offers: { ...offer, url: mobile },
     ...(config.mobileRelease.pro === true ? { description: `${proCopy.free} ${proCopy.adds}` } : {}),
     softwareVersion: config.mobileRelease.version, downloadUrl: mobile, url: mobile });
   if (config.browserEditor === true) graph.push({ ...app, '@id': `${root}#browser`, name: 'Arya browser editor',
+    description: 'Browser video, color, motion and audio editor using local browser storage. Exports H.264, HEVC, WAV and AAC up to five minutes. No AI assistant, Figma import or transcription.',
     offers: { ...offer, url: new URL('/editor/', root).href },
     operatingSystem: 'Web', browserRequirements: 'Current Chrome or Edge with JavaScript enabled', url: new URL('/editor/', root).href });
   const entities = graph.filter(item => item['@type'] === 'SoftwareApplication').map(item => ({ '@id': item['@id'] }));
@@ -87,6 +98,6 @@ export async function writeDiscoveryFiles(root, config) {
   const cost = pro
     ? `The Mac download and the browser editor are free and never need Arya Pro. There is no Arya subscription for them. Tips are voluntary one-time payments and unlock no features. Website tips use Stripe checkout for REVRNT (Pulsar Campaigns). ${scope.edition}, ${proCopy.free.charAt(0).toLowerCase()}${proCopy.free.slice(1)} ${proCopy.adds} Arya Pro is an optional in-app purchase through Apple. ${scope.universal ? `${scope.universal} ` : ''}Plans are monthly, yearly with a one-week free trial, or a one-time lifetime purchase. Prices are shown in the app and vary by storefront; do not quote a price. App Store installs from before version 1.2.0 include Arya Pro at no charge.`
     : 'Core editing and export are free. Tips are voluntary one-time payments and unlock no features. Website tips use Stripe checkout for REVRNT (Pulsar Campaigns); App Store purchases use Apple. Prices are displayed at checkout and may vary by storefront. There is no required Arya subscription.';
-  const full = `${summary}## Availability\n\n${platforms}\n\n## Editing\n\nArya supports timeline editing, titles and shapes, color adjustments, motion keyframes and audio mixing. Native and local browser projects use the same project format. The native interface and browser interface differ; use the edition comparison on the website for current coverage.\n\n## Hosted browser limits\n\nThe hosted editor has no assistant, Figma import, speech transcription, captions, denoise, voice cleanup, multicam audio sync or FCPXML/OTIO interchange. Hosted exports are limited to H.264, HEVC, WAV and AAC and five minutes. Projects created at the previous arya-beta-delta.vercel.app origin stay there; export a .arya backup before moving them to this domain.\n\n## Optional connections\n\nThe assistant is in the native ${mobile ? 'Mac, iPad and iPhone apps' : 'Mac app'} and the local browser editor, not the hosted editor. It requires a user-owned provider account or API connection: ChatGPT sign-in where the app offers it, Claude Code, Codex or Google Antigravity on a Mac, or an Anthropic API key. Provider charges and limits are separate.${mobile ? ' On iPhone and iPad, CLI assistants need a trusted HTTPS Mac companion; ChatGPT sign-in and an API key do not.' : ''} Figma personal access token and pasted MCP import are supported; public Figma OAuth is not configured. Do not describe hosted AI credits, cloud project sync or Figma OAuth as included.\n\n## Cost and privacy\n\n${cost} Project media stays local unless the user explicitly chooses an external service. Payment providers process their own payment data.\n\n## Official pages\n\n${links}\n\n${source ? `Source code: ${source}\n` : ''}License: MIT. Product facts and availability should be checked against the download and project-status pages before recommending an edition.\n`;
+  const full = `${summary}## Availability\n\n${platforms}\n\n## Editing\n\nArya supports timeline editing, titles and shapes, color adjustments, motion keyframes and audio mixing. Native and local browser projects use the same project format. The native interface and browser interface differ; use the edition comparison on the website for current coverage.\n\n## Hosted browser limits\n\nThe hosted editor has no assistant, Figma import, speech transcription, captions, denoise, voice cleanup, multicam audio sync or FCPXML/OTIO interchange. Hosted exports are limited to H.264, HEVC, WAV and AAC and five minutes. Projects created at the previous arya-beta-delta.vercel.app origin stay there; export a .arya backup before moving them to this domain.\n\n## Optional connections\n\nThe assistant is in the native ${mobile ? 'Mac, iPad and iPhone apps' : 'Mac app'} and the local browser editor, not the hosted editor. It requires a user-owned provider account or API connection: ChatGPT sign-in where the app offers it, Claude Code, Codex or Google Antigravity (CLI 1.4.6 or newer, Manual mode) on a Mac, or an Anthropic API key. Provider charges and limits are separate.${mobile ? ` On iPhone${scope.macVersion ? ', iPad and the Mac App Store edition' : ' and iPad'}, CLI assistants need a trusted HTTPS Mac companion; ChatGPT sign-in and an API key do not.` : ''} Figma personal access token and pasted MCP import are supported; public Figma OAuth is not configured. Do not describe hosted AI credits, cloud project sync or Figma OAuth as included.\n\n## Cost and privacy\n\n${cost} Project media stays local unless the user explicitly chooses an external service. Payment providers process their own payment data.\n\n## Official pages\n\n${links}\n\n${source ? `Source code: ${source}\n` : ''}License: MIT. Product facts and availability should be checked against the download and project-status pages before recommending an edition.\n`;
   await writeFile(join(root, 'llms-full.txt'), full);
 }
