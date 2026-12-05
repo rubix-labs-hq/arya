@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { captureExportSources, prepareExportCohort, createExportDestination } from '../core/export-cohort.mjs'
+import { captureExportSources, prepareExportCohort, createExportDestination, exportSourceReferences } from '../core/export-cohort.mjs'
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'arya-export-cohort-'))
@@ -206,4 +206,56 @@ test('a missing source that is not a preview copy keeps its own error', t => {
   // A proxy path that exists but is not a regular file is still refused as before.
   fs.rmSync(path.join(other.root, 'media/proxy.mp4')); fs.mkdirSync(path.join(other.root, 'media/proxy.mp4'))
   assert.throws(() => captureExportSources(other.root, other.project), /not a regular file/)
+})
+
+// An export reads only what the timeline uses. A file in Media that no clip uses, or an original
+// kept only so a denoise, deshake or retime can be undone, must not block or slow every export.
+test('a missing file that no clip uses does not block export', async t => {
+  const { root, project } = fixture(t)
+  project.assets['media/old-take.mov'] = { hasVideo: true }
+  const captured = captureExportSources(root, project)
+  assert.deepEqual(captured.records.map(r => r.value).sort(), ['media/audio.wav', 'media/grade.cube', 'media/proxy.mp4', 'media/video.mp4'])
+  const cohort = await prepareExportCohort(root, captured)
+  await cohort.assertCurrent(); cohort.cleanup()
+})
+
+test('a file that no clip uses is not copied, and its unfinished preview copy does not block export', t => {
+  const { root, project } = fixture(t)
+  fs.writeFileSync(path.join(root, 'media/unused.mov'), Buffer.alloc(1024 * 1024))
+  project.assets['media/unused.mov'] = { hasVideo: true, proxy: '.reel/proxies/unused.mp4' }
+  const captured = captureExportSources(root, project)
+  assert.ok(!captured.records.some(r => r.value === 'media/unused.mov' || r.value === '.reel/proxies/unused.mp4'))
+  // A preview copy still being made for media on the timeline is still reported as not ready.
+  project.tracks[0].clips.push({ src: 'media/unused.mov' })
+  assert.throws(() => captureExportSources(root, project), error => error.code === 'ARYA_PROXY_PENDING')
+})
+
+for (const kept of ['noiseReduction', 'deshake', 'retime']) test(`a deleted original kept for undoing ${kept} does not block export`, t => {
+  const { root, project } = fixture(t)
+  project.tracks[0].clips[0][kept] = { src: 'media/original-before-processing.mov', in: 0 }
+  const captured = captureExportSources(root, project)
+  assert.ok(!captured.records.some(r => r.value === 'media/original-before-processing.mov'))
+})
+
+test('a missing file that a clip uses still refuses export', t => {
+  const { root, project } = fixture(t)
+  project.tracks[0].clips.push({ src: 'media/missing.mov' })
+  assert.throws(() => captureExportSources(root, project), /ENOENT/)
+  project.tracks[0].clips.pop()
+  project.comps.nested.tracks[0].clips.push({ kind: 'multicam', angles: [{ src: 'media/missing-angle.mov' }] })
+  assert.throws(() => captureExportSources(root, project), /ENOENT/)
+})
+
+test('files that are not copied for an export are still protected from being written over', t => {
+  const { project } = fixture(t)
+  project.assets['media/old-take.mov'] = { proxy: '.reel/proxies/old-take.mp4' }
+  project.tracks[0].clips[0].noiseReduction = { src: 'media/original-before-processing.mov', in: 0 }
+  const protectedPaths = exportSourceReferences(project)
+  for (const value of ['media/old-take.mov', '.reel/proxies/old-take.mp4', 'media/original-before-processing.mov', 'media/video.mp4']) assert.ok(protectedPaths.includes(value), value)
+})
+
+test('a composition whose id matches a kept-original field is still copied for export', t => {
+  const { root, project } = fixture(t)
+  project.comps = { retime: project.comps.nested }
+  assert.ok(captureExportSources(root, project).records.some(r => r.value === 'media/audio.wav'))
 })

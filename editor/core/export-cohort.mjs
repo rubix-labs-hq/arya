@@ -36,16 +36,39 @@ function checkDirectories(root, records) {
   }
 }
 
+// Every file the project names: all of Media with its preview copies, and every path the timeline
+// and its compositions name. An export or interchange file must never be written over any of them.
 export function exportSourceReferences(project) {
-  const paths = new Set(Object.entries(project.assets ?? {}).flatMap(([src, asset]) => [src, asset?.proxy].filter(value => typeof value === 'string' && value)))
+  return collectReferences(project, { renderedOnly: false })
+}
+
+// Denoise, deshake and optical-flow retime point the clip at a processed copy and keep the original
+// here only so the step can be undone. The render never reads it.
+const RETAINED_ORIGINALS = new Set(['noiseReduction', 'deshake', 'retime'])
+
+// The files a render can read: every path the timeline and its compositions name, and the preview
+// copy of each of those media files. Media that no clip uses is left out, so a file deleted from
+// Media or a preview copy still being made for unused media does not block the export.
+export function renderSourceReferences(project) {
+  return collectReferences(project, { renderedOnly: true })
+}
+
+function collectReferences(project, { renderedOnly }) {
+  const assets = project.assets ?? {}
+  const paths = new Set(renderedOnly ? [] : Object.entries(assets).flatMap(([src, asset]) => [src, asset?.proxy].filter(value => typeof value === 'string' && value)))
   const visit = value => {
     if (!value || typeof value !== 'object') return
     for (const [key, item] of Object.entries(value)) {
       if ((key === 'src' || key === 'proxy' || key === 'lut') && typeof item === 'string' && item) paths.add(item)
-      else visit(item)
+      else if (!renderedOnly || !RETAINED_ORIGINALS.has(key)) visit(item)
     }
   }
-  visit(project.tracks); visit(project.comps)
+  // Compositions are visited one by one, so a composition id is never read as a clip field.
+  visit(project.tracks); for (const comp of Object.values(project.comps ?? {})) visit(comp)
+  if (renderedOnly) for (const src of [...paths]) {
+    const proxy = Object.hasOwn(assets, src) ? assets[src]?.proxy : null
+    if (typeof proxy === 'string' && proxy) paths.add(proxy)
+  }
   if (paths.size > 10000) throw new Error('Too many export sources')
   return [...paths]
 }
@@ -64,7 +87,7 @@ function admitted(root, project, value) {
 }
 
 export function captureExportSources(root, project) {
-  const records = exportSourceReferences(project).map(value => { const source = admitted(root, project, value); return { value, ...source, directories: directories(root, source.file) } })
+  const records = renderSourceReferences(project).map(value => { const source = admitted(root, project, value); return { value, ...source, directories: directories(root, source.file) } })
   if (records.reduce((sum, record) => sum + record.bytes, 0) > MAX_BYTES) throw new Error('Export source copies exceed the 64 GiB limit')
   return { project: structuredClone(project), records, rootIdentity: directoryStamp(fs.lstatSync(root, { bigint: true })) }
 }
