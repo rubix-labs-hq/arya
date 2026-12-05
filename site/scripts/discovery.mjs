@@ -1,12 +1,17 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { safeDestination, releaseDestination, mobileReleaseDestination } from '../assets/config.mjs';
-import { proCopy, storeScope } from './product-home.mjs';
+import { launchFilmCopy, proCopy, storeScope } from './product-home.mjs';
 
 const breadcrumbNames = { download: 'Downloads', install: 'Install', help: 'Help', support: 'Support',
   privacy: 'Privacy policy', project: 'Project status' };
+const plainText = html => String(html)
+  .replace(/<[^>]+>/g, '')
+  .replace(/&(?:amp|lt|gt|quot|#39);/g, entity => ({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" }[entity]))
+  .replace(/\s+/g, ' ')
+  .trim();
 
-export function structuredMetadata(config, { canonical, title, description, image, route }) {
+export function structuredMetadata(config, { canonical, title, description, image, route, faqEntries = null, screenshots = null }) {
   const base = safeDestination(config.siteURL, config.externalHosts);
   if (!base || !canonical) return null;
   const root = new URL('/', base).href;
@@ -17,8 +22,9 @@ export function structuredMetadata(config, { canonical, title, description, imag
   const graph = [
     { '@type': 'Organization', '@id': publisher['@id'], name: 'Rubix Labs', url: root,
       logo: { '@type': 'ImageObject', url: iconURL, width: 1024, height: 1024 },
+      contactPoint: { '@type': 'ContactPoint', contactType: 'technical support', url: new URL('/help/', root).href },
       ...(source ? { sameAs: [source] } : {}) },
-    { '@type': 'WebSite', '@id': `${root}#website`, name: 'Arya', url: root, publisher },
+    { '@type': 'WebSite', '@id': `${root}#website`, name: 'Arya', url: root, inLanguage: 'en', publisher },
     { '@type': 'WebPage', '@id': canonical, url: canonical, name: title, description,
       isPartOf: { '@id': `${root}#website` }, inLanguage: 'en',
       ...(route === 'privacy' ? { dateModified: '2026-12-04' } : {}),
@@ -34,14 +40,32 @@ export function structuredMetadata(config, { canonical, title, description, imag
       { '@type': 'ListItem', position: 2, name: crumb, item: canonical },
     ] });
   }
+  if (Array.isArray(faqEntries) && faqEntries.length) {
+    graph.push({
+      '@type': 'FAQPage',
+      '@id': `${canonical}#faq`,
+      url: canonical,
+      isPartOf: { '@id': canonical },
+      inLanguage: 'en',
+      mainEntity: faqEntries.map(([question, answer]) => ({
+        '@type': 'Question',
+        name: plainText(question),
+        acceptedAnswer: { '@type': 'Answer', text: plainText(answer) },
+      })),
+    });
+  }
   if (route !== '' && route !== 'download') return { '@context': 'https://schema.org', '@graph': graph };
-  const app = { '@type': 'SoftwareApplication', applicationCategory: 'MultimediaApplication', publisher,
+  const app = { '@type': 'SoftwareApplication', applicationCategory: 'MultimediaApplication',
+    applicationSubCategory: 'Video Editing Software', publisher,
     image: iconURL, isAccessibleForFree: true,
     softwareHelp: new URL('/help/', root).href,
     ...(source ? { license: 'https://opensource.org/licenses/MIT' } : {}) };
+  const screenshotURL = path => path ? new URL(path.split('?')[0], root).href : null;
   const mac = releaseDestination(config);
+  const macShot = screenshotURL(screenshots?.mac);
   if (mac) graph.push({ ...app, '@id': `${root}#mac`, name: 'Arya for Mac', operatingSystem: `${config.release.minimumOS} or later`,
     description: 'Native macOS video, color, motion and shorts editor. Free to edit and export in every format the Mac app supports.',
+    ...(macShot ? { screenshot: macShot } : {}),
     offers: { ...offer, url: new URL('/download/#mac', root).href },
     softwareVersion: config.release.version, downloadUrl: mac, installUrl: new URL('/install/', root).href,
     ...(config.release.architectures ? { processorRequirements: config.release.architectures } : {}),
@@ -49,14 +73,35 @@ export function structuredMetadata(config, { canonical, title, description, imag
     ...(source ? { releaseNotes: `${source}/releases/tag/v${config.release.version}` } : {}),
     url: new URL('/download/#mac', root).href });
   const mobile = mobileReleaseDestination(config);
+  const iosShot = screenshotURL(screenshots?.ios);
   if (mobile) graph.push({ ...app, '@id': `${root}#ios`, name: 'Arya for iPhone and iPad', operatingSystem: 'iOS 17 or later; iPadOS 17 or later',
+    ...(iosShot ? { screenshot: iosShot } : {}),
     offers: { ...offer, url: mobile },
     description: config.mobileRelease.pro === true ? `${proCopy.free} ${proCopy.adds}` : 'Native iPhone and iPad video, color, motion and shorts editor. Free to edit and export.',
     softwareVersion: config.mobileRelease.version, downloadUrl: mobile, url: mobile });
+  const browserShot = screenshotURL(screenshots?.browser);
   if (config.browserEditor === true) graph.push({ ...app, '@id': `${root}#browser`, name: 'Arya browser editor',
     description: 'Browser video, color, motion and audio editor using local browser storage. Exports H.264, HEVC, WAV and AAC up to five minutes. No AI assistant, Figma import or transcription.',
+    ...(browserShot ? { screenshot: browserShot } : {}),
     offers: { ...offer, url: new URL('/editor/', root).href },
     operatingSystem: 'Web', browserRequirements: 'Current Chrome or Edge with JavaScript enabled', url: new URL('/editor/', root).href });
+  // Launch film VideoObject appears only on Home and under the exact same gate as the rendered video element.
+  if (route === '' && mac && mobile && source) {
+    graph.push({
+      '@type': 'VideoObject',
+      '@id': `${root}#launch-film`,
+      name: launchFilmCopy.heading,
+      description: launchFilmCopy.description,
+      thumbnailUrl: new URL('/assets/film/launch-film-poster.webp', root).href,
+      contentUrl: new URL('/assets/film/launch-film.mp4', root).href,
+      uploadDate: '2026-11-11',
+      duration: 'PT1M15S',
+      width: launchFilmCopy.width,
+      height: launchFilmCopy.height,
+      inLanguage: 'en',
+      publisher,
+    });
+  }
   const entities = graph.filter(item => item['@type'] === 'SoftwareApplication').map(item => ({ '@id': item['@id'] }));
   if (entities.length) graph[2].mainEntity = entities;
   return { '@context': 'https://schema.org', '@graph': graph };

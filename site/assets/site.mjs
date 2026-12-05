@@ -183,8 +183,8 @@ form?.addEventListener('submit',async event=>{
   input.removeAttribute('aria-invalid');
   const capturedAmount=input.value;
   state.textContent='Checking contribution setup. No payment has been taken.';
-  const submit=form.querySelector('[type=submit]');submit.disabled=true;
-  await configLoad;submit.disabled=false;
+  const submit=form.querySelector('[type=submit]');submit.disabled=true;submit.setAttribute('aria-busy','true');
+  try{await configLoad;}finally{submit.disabled=false;submit.removeAttribute('aria-busy');}
   if(!config){state.textContent='Contribution setup could not be loaded. No payment has been taken. Try reloading this page.';return;}
   if(input.value!==capturedAmount){state.textContent='Your amount changed. Check contribution options again before continuing.';return;}
   const checkout=checkoutDestination(config,capturedAmount);
@@ -235,7 +235,10 @@ document.querySelectorAll('[data-workspace]').forEach(button=>button.addEventLis
 const accessForm=document.querySelector('#access-form');
 const accessEmail=document.querySelector('#access-email');
 const accessState=document.querySelector('#access-state');
-accessEmail?.addEventListener('input',()=>{accessEmail.removeAttribute('aria-invalid');accessState?.classList.remove('error');});
+accessEmail?.addEventListener('input',()=>{
+  accessEmail.removeAttribute('aria-invalid');
+  if(accessState?.classList.contains('error')){accessState.classList.remove('error');accessState.textContent='';}
+});
 accessForm?.addEventListener('submit',event=>{
   event.preventDefault();
   if(!accessEmail||!accessState)return;
@@ -274,6 +277,8 @@ if (feedbackForm) {
     event.preventDefault();
     if (!feedbackMessage || !feedbackState || !feedbackSubmit) return;
     feedbackState.classList.remove('error');
+    feedbackMessage.removeAttribute('aria-invalid');
+    feedbackEmail?.removeAttribute('aria-invalid');
     const message = String(feedbackMessage.value).trim();
     const email = String(feedbackEmail?.value ?? '').trim();
     if (message.length < 5) {
@@ -291,6 +296,7 @@ if (feedbackForm) {
       return;
     }
     feedbackSubmit.disabled = true;
+    feedbackSubmit.setAttribute('aria-busy', 'true');
     feedbackState.textContent = 'Sending feedback…';
     try {
       const response = await fetch('/api/feedback', {
@@ -319,6 +325,7 @@ if (feedbackForm) {
       feedbackState.classList.add('error');
     } finally {
       feedbackSubmit.disabled = false;
+      feedbackSubmit.removeAttribute('aria-busy');
     }
   });
 }

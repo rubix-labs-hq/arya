@@ -204,6 +204,43 @@ test('editing a feedback field clears stale validation error text from the share
   assert.equal(message.getAttribute('aria-invalid'), null);
   assert.ok(!state.classes.has('error'));
   assert.equal(state.textContent, '');
+  // Invalid email sets aria-invalid on email; a subsequent message error clears stale aria-invalid on email.
+  email.value = 'not-an-email';
+  await form.listeners.submit({ preventDefault() {} });
+  assert.equal(email.getAttribute('aria-invalid'), 'true');
+  assert.equal(message.getAttribute('aria-invalid'), null);
+  message.value = 'no';
+  await form.listeners.submit({ preventDefault() {} });
+  assert.equal(message.getAttribute('aria-invalid'), 'true');
+  assert.equal(email.getAttribute('aria-invalid'), null);
+});
+
+test('submitting feedback toggles aria-busy around the network request', async () => {
+  const message = new Element({ value: 'Please add AV1 export' });
+  const email = new Element({ value: '' });
+  const state = new Element({ textContent: '' });
+  const submit = new Element();
+  const children = { '#feedback-message': message, '#feedback-email': email, '#feedback-state': state, '[type=submit]': submit };
+  const form = new Element({ querySelector: s => children[s] ?? null, querySelectorAll: () => [message, email, submit] });
+  const document = { documentElement: new Element(), activeElement: null, querySelector: s => s === '#feedback-form' ? form : null, querySelectorAll: () => [], addEventListener() {}, createTextNode: textContent => new Element({ textContent }), createElement: () => new Element() };
+  for (const el of [form, message, email, state, submit]) el.ownerDocument = document;
+  let resolvePost;
+  const fetch = url => url === '/api/feedback'
+    ? new Promise(resolve => { resolvePost = () => resolve({ ok: true, json: async () => ({ received: true, id: 'fb_test' }) }); })
+    : Promise.resolve({ ok: true, json: async () => defaults });
+  const context = { document, contributionAmount, checkoutDestination, releaseDestination, safeDestination, AbortController, fetch, setTimeout: () => 1, clearTimeout() {} };
+  vm.createContext(context);
+  vm.runInContext(`${source}\nglobalThis.loaded = configLoad;`, context);
+  await context.loaded;
+  const pending = form.listeners.submit({ preventDefault() {} });
+  assert.equal(submit.getAttribute('aria-busy'), 'true');
+  assert.equal(form.getAttribute('aria-busy'), null, 'form must not silence its nested live status region');
+  assert.equal(submit.disabled, true);
+  resolvePost();
+  await pending;
+  assert.equal(submit.getAttribute('aria-busy'), null);
+  assert.equal(submit.disabled, false);
+  assert.match(state.textContent, /fb_test/);
 });
 
 async function generated(config) {

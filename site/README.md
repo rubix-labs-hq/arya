@@ -101,4 +101,4 @@ The navigation disclosure closes when keyboard focus leaves its header. Escape r
 
 ## Search and AI discovery
 
-The build derives JSON-LD application records, `llms.txt` and `llms-full.txt` from the same release configuration as the download buttons. Unavailable editions are not advertised as released. Keep edition limits, current version numbers, privacy disclosures and the 1200 × 630 social preview accurate when updating a release.
+The build derives JSON-LD application records (including screenshots), FAQPage markup on Home and Install, launch-film VideoObject markup on Home, `llms.txt` and `llms-full.txt` from the same release configuration as the download buttons and visible page content. Unavailable editions and gated media are not advertised as released. Keep edition limits, current version numbers, privacy disclosures and the 1200 × 630 social preview accurate when updating a release.

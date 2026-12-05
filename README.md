@@ -35,7 +35,7 @@ Pick the option that fits how you want to start.
 - **Mac download.** Download the notarized DMG from [GitHub Releases](https://github.com/rubix-labs-hq/arya/releases/latest). Free. Requires macOS 14 or later, Apple silicon or Intel. The [download page](https://editwitharya.app/download/) lists checksums, and the [install guide](https://editwitharya.app/install/) covers setup, assistant sign-in and updates.
 - **Build from source.** Run the full browser editor locally, use the Claude Code plugin, or build the native apps. See [Quick start for developers](#quick-start-for-developers).
 
-Help with import, playback, backups and export is at [editwitharya.app/help](https://editwitharya.app/help/).
+Help with import, playback, backups, export and direct feedback is at [editwitharya.app/help](https://editwitharya.app/help/).
 
 ### Moving browser projects to the new domain
 
@@ -114,7 +114,7 @@ The official website is https://editwitharya.app. Browser projects are stored pe
 
 ### Where each feature runs
 
-The Mac app and the local browser editor share the same project format and editing operations. The hosted browser editor runs entirely in your browser, with no server, so it leaves out anything that needs ffmpeg, a speech model or an agent CLI.
+The native apps (Mac, iPhone and iPad) and the local browser editor share the same project format and editing operations. On iPhone, iPad and the Mac App Store edition, desktop CLIs require a paired Mac over HTTPS (ChatGPT sign-in and an Anthropic API key work directly on the device), new mobile projects default to Arya's Projects folder in Files, and exports above 1080p, ProRes and HDR use Arya Pro (see [Pricing](#pricing)). The hosted browser editor runs entirely in your browser, with no server, so it leaves out anything that needs ffmpeg, a speech model or an agent CLI.
 
 | | Mac app | Browser editor, run locally | Hosted browser editor |
 | --- | --- | --- | --- |

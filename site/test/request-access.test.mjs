@@ -18,7 +18,7 @@ class Element {
   constructor(properties = {}) {
     this.listeners = {}; this.attributes = {}; this.children = []; this.dataset = {};
     this.classes = new Set(); this.disabled = true; this.textContent = ''; this.value = '';
-    this.classList = { add: (...values) => values.forEach(value => this.classes.add(value)), remove: (...values) => values.forEach(value => this.classes.delete(value)), toggle: (value, enabled) => enabled ? this.classes.add(value) : this.classes.delete(value) };
+    this.classList = { add: (...values) => values.forEach(value => this.classes.add(value)), remove: (...values) => values.forEach(value => this.classes.delete(value)), contains: value => this.classes.has(value), toggle: (value, enabled) => enabled ? this.classes.add(value) : this.classes.delete(value) };
     Object.assign(this, properties);
   }
   addEventListener(type, callback) { this.listeners[type] = callback; }
@@ -80,6 +80,8 @@ test('the public default has no access destination and the download page shows a
   assert.ok(!/\saction=/.test(form), 'the placeholder form has no submission destination');
   assert.ok(!/\smethod=/.test(form));
   assert.match(form, /<strong>Placeholder\.<\/strong> This form is not connected yet\. Nothing you type is sent or stored\./);
+  assert.ok(form.includes('aria-labelledby="access"'), 'the access form must be a named form landmark');
+  assert.match(form, /<input disabled id="access-email"[^>]*\brequired\b/, 'access email must declare required');
   for (const control of ['<input disabled id="access-email"', '<select disabled id="access-tools"', '<textarea disabled id="access-project"', 'type="submit" disabled']) assert.ok(form.includes(control), control);
   assert.match(form, /<noscript><p>This form needs JavaScript and is not connected yet\.<\/p><\/noscript>/);
   for (const page of ['', 'download', 'install', 'support', 'privacy', 'project']) {
@@ -111,6 +113,8 @@ test('the placeholder handler validates in the browser and never sends what was 
   assert.match(f.state.textContent, /Enter an email address/);
   f.email.listeners.input();
   assert.equal(f.email.getAttribute('aria-invalid'), null);
+  assert.ok(!f.state.classes.has('error'));
+  assert.equal(f.state.textContent, '');
   f.email.value = ' editor@example.com ';
   f.tools.value = 'DaVinci Resolve';
   assert.equal(f.submitForm(), true);

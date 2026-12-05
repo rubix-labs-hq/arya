@@ -8,7 +8,7 @@ Arya was called Reel during development. Some documents still use that name, and
 - [Install and first steps](https://editwitharya.app/install/): download, project folders, permissions and assistant sign-in.
 - [Help and troubleshooting](https://editwitharya.app/help/): import, playback, backups, export and direct feedback.
 - [Your data](https://editwitharya.app/privacy/): what stays on your device and what the optional connections send.
-- [Figma account connection](figma-account-setup.md): import frames with your own access token.
+- [Figma account connection](figma-account-setup.md): import frames with your own access token in the native apps (Mac, iPhone and iPad) or the local browser editor.
 - [Where each feature runs](../README.md#where-each-feature-runs): Mac app, local browser editor and hosted browser editor.
 
 ## Project format and architecture
@@ -27,7 +27,7 @@ Arya was called Reel during development. Some documents still use that name, and
 
 ## Assistant and integrations
 
-- [Subscription agent bridge](subscription-agent-bridge.md): how the companion runs Claude Code, Codex and custom CLIs.
+- [Subscription agent bridge](subscription-agent-bridge.md): how the companion runs Claude Code, Codex, Google Antigravity and custom CLIs, plus Sign in with ChatGPT in the local browser editor.
 - [Assistant accounts and model routing](assistant-routing.md): provider status and model selection.
 - [Figma account connection](figma-account-setup.md): the Figma sign-in broker and its setup.
 

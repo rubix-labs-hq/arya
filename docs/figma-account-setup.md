@@ -6,15 +6,15 @@ Public-facing product and registration copy use Arya. Existing `reelfigma` callb
 
 ## Connect today
 
-In the Mac app, open Settings → Figma. In the local browser editor, open Settings → Figma or More → Figma. Create a personal access token with File content (read), `file_content:read`, and Current user (read), `current_user:read`, then connect. Public Figma sign-in is offered only when a working sign-in service is configured. The hosted browser beta cannot connect to Figma; use the Mac app or run the editor locally.
+In the native apps (Mac, iPhone and iPad), open Settings → Figma. In the local browser editor, open Settings → Figma or More → Figma. Create a personal access token with File content (read), `file_content:read`, and Current user (read), `current_user:read`, then connect. Public Figma sign-in is offered only when a working sign-in service is configured. The hosted browser editor cannot connect to Figma; use a native app or run the browser editor locally.
 
-The Mac app stores its token in this device's Keychain. The local browser editor stores its token on the computer running the editor, in `~/.reel/figma-token.json` (or `REEL_CONFIG_DIR`), with owner-only file permissions. The token never goes in the project. These are separate connections: connecting one does not connect the other.
+The native apps store the token in your device's Keychain. The local browser editor stores its token on the computer running the editor, in `~/.reel/figma-token.json` (or `REEL_CONFIG_DIR`), with owner-only file permissions. The token never goes in the project. These are separate connections: connecting one does not connect the other.
 
 ## Figma MCP import
 
 In Claude Code with the Figma MCP server connected, run `/reel` and ask Claude to import a frame. Claude obtains the frame data from Figma MCP and passes it to `reel_figma` with `action: "import-mcp"`. This uses the Figma connection in that Claude session. Editor chat starts a separate restricted CLI run and cannot access that session's Figma MCP server.
 
-In the Mac app, Figma → Import editable layers accepts pasted XML or node JSON supplied by Figma MCP. The local browser Figma panel uses an access token; it does not connect directly to Figma MCP. Imported layers are copies, with the supported-layer and rendered-fallback limits described below.
+In the native apps (Mac, iPhone and iPad), Figma → Import editable layers accepts pasted XML or node JSON supplied by Figma MCP. The local browser Figma panel uses an access token; it does not connect directly to Figma MCP. Imported layers are copies, with the supported-layer and rendered-fallback limits described below.
 
 ## Implemented flow
 
