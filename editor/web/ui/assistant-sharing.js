@@ -82,26 +82,43 @@ export function createAssistantSharingGate({ api, present, busy }) {
 }
 
 export function AssistantSharingReview({ review, busy = false, onAllow, onDecline, onStop }) {
-  const dialog = useRef(null)
+  const dialog = useRef(null), trapRef = useRef(null)
   useEffect(() => {
     const previous = document.activeElement
     dialog.current?.querySelector('[data-sharing-decline]')?.focus()
-    return () => previous?.focus?.()
+    const onDocKey = event => {
+      const el = dialog.current
+      if (event.defaultPrevented || !el?.getClientRects?.().length) return
+      if (el.contains?.(event.target)) return
+      const modals = [...(document.querySelectorAll?.('[aria-modal="true"]') ?? [])].filter(n => n.getClientRects?.().length)
+      if (modals.length && modals.at(-1) !== el) return
+      trapRef.current?.(event)
+    }
+    document.addEventListener?.('keydown', onDocKey)
+    return () => {
+      document.removeEventListener?.('keydown', onDocKey)
+      if (previous?.isConnected !== false) previous?.focus?.()
+    }
   }, [])
   const scope = review.scope, endpoint = new URL(scope.companion)
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
   const directAPI = scope.providers.length === 1 && scope.providers[0] === 'anthropic' && endpoint.origin === 'https://api.anthropic.com'
   const trap = event => {
+    const el = dialog.current
+    if (!el) return
     event.stopPropagation()
     if (event.key === 'Escape') { event.preventDefault(); if (busy) onStop(); else onDecline(); return }
     if (event.key !== 'Tab') return
-    const elements = [...dialog.current.querySelectorAll('button:not(:disabled), summary, a[href], [tabindex="0"]')].filter(element => element.getClientRects().length)
+    const elements = [...el.querySelectorAll('button:not(:disabled), summary, a[href], [tabindex="0"]')].filter(element => element.getClientRects().length)
     const first = elements[0], last = elements.at(-1)
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
+    const outside = el.contains ? (!el.contains(document.activeElement) || document.activeElement === el) : false
+    if (!first) { event.preventDefault(); el.focus?.(); return }
+    if (event.shiftKey && (document.activeElement === first || outside)) { event.preventDefault(); last?.focus() }
+    else if (!event.shiftKey && (document.activeElement === last || outside)) { event.preventDefault(); first?.focus() }
   }
+  trapRef.current = trap
   return html`<div class="modal-back assistant-sharing-back">
-    <section class="assistant-sharing-dialog" role="dialog" aria-modal="true" aria-labelledby="assistant-sharing-title" aria-describedby="assistant-sharing-purpose" ref=${dialog} onKeyDown=${trap}>
+    <section class="assistant-sharing-dialog" role="dialog" aria-modal="true" aria-labelledby="assistant-sharing-title" aria-describedby="assistant-sharing-purpose" tabIndex="-1" ref=${dialog} onKeyDown=${trap}>
       <h2 id="assistant-sharing-title">Review assistant sharing</h2>
       <p id="assistant-sharing-purpose">These recipients use your request and project data to answer and edit your project.</p>
       <h3>AI recipients</h3><ul>${scope.providers.map(provider => html`<li><b>${PROVIDERS[provider]}</b></li>`)}</ul>

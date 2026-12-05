@@ -7,6 +7,8 @@ import htm from 'htm'
 import { Inspector } from '../inspector.js'
 import { set, useStore } from '../store.js'
 import { Icon } from '../icons.js'
+import { useWorkspaceWidth } from '../layout.js'
+import { ScrollTabs } from '../scroll-tabs.js'
 import { Viewer } from '../viewer.js'
 import { CompList } from './comps.js'
 import { LayerTimeline } from './layers.js'
@@ -61,10 +63,7 @@ function LeftPanel() {
 
   return html`
     <div class="panel mo-left">
-      <div class="tabs">
-        <button class=${tab === 'comps' ? 'on' : ''} onClick=${() => mset({ leftTab: 'comps' })}>Compositions</button>
-        <button class=${tab === 'presets' ? 'on' : ''} onClick=${() => mset({ leftTab: 'presets' })}>Presets</button>
-      </div>
+      <${ScrollTabs} tabs=${[['comps', 'Compositions'], ['presets', 'Presets']]} value=${tab} onChange=${leftTab => mset({ leftTab })} label="Motion panels" />
       <div class="tab-body">${tab === 'comps' ? html`<${CompList} />` : html`<${PresetsSection} key=${s.selection[0] ?? 'none'} />`}</div>
     </div>
   `
@@ -72,9 +71,11 @@ function LeftPanel() {
 
 export function MotionPage() {
   const s = useStore()
+  const workspace = useWorkspaceWidth()
+  const sizeClass = Number.isFinite(workspace.width) ? (workspace.width <= 900 ? 'mo-narrow' : workspace.width <= 1100 ? 'mo-medium' : '') : ''
 
   return html`
-    <div class=${`page motion ${s.chatOpen ? 'with-chat' : ''}`} onContextMenu=${e => showContext(e, selectedTarget('motion', { properties: ms().reveal?.props ?? [] }))}>
+    <div ref=${workspace.ref} class=${`page motion ${s.chatOpen ? 'with-chat' : ''} ${sizeClass}`} onContextMenu=${e => showContext(e, selectedTarget('motion', { properties: ms().reveal?.props ?? [] }))}>
       <div class="mo-upper">
         <${LeftPanel} />
         <div class="mo-center"><${ToolBar} /><${Viewer} /></div>

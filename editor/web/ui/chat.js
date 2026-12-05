@@ -556,6 +556,26 @@ export function ChatPanel() {
     </div>` : null}
   </section>`
 
+  const switchSideTab = next => {
+    set({ sideTab: next })
+    if (typeof cancelAnimationFrame === 'function' && globalThis.__aryaSideTabFrame) cancelAnimationFrame(globalThis.__aryaSideTabFrame)
+    const run = () => {
+      globalThis.__aryaSideTabFrame = 0
+      const doc = globalThis.document
+      if (!doc || store.page !== 'edit' || !store.chatOpen) return
+      if ((store.sideTab === 'inspector' ? 'inspector' : 'assistant') !== next) return
+      if ([...(doc.querySelectorAll?.('[aria-modal="true"]') ?? [])].some(el => el.getClientRects?.().length)) return
+      ;[...(doc.querySelectorAll?.(`.side-tabs [role="tab"][data-side-tab="${next}"][aria-selected="true"]`) ?? [])].find(el => el.getClientRects?.().length)?.focus()
+    }
+    if (typeof requestAnimationFrame === 'function') globalThis.__aryaSideTabFrame = requestAnimationFrame(run)
+    else queueMicrotask(run)
+  }
+  const sideTabKey = (event, current) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault(); event.stopPropagation()
+    const next = event.key === 'Home' ? 'assistant' : event.key === 'End' ? 'inspector' : current === 'assistant' ? 'inspector' : 'assistant'
+    switchSideTab(next)
+  }
   return html`
     <section class=${`panel chat${collapsed ? ' collapsed' : ''}`} id="editor-assistant" aria-label="Assistant">
       <div class="chat-head">
@@ -570,7 +590,7 @@ export function ChatPanel() {
         <button class="ghost tiny" aria-label="Close assistant" onClick=${closePanel}><${Icon} name="close" /></button>
       </div>
       ${/* Shown by CSS between 901 and 1439px on the Edit page, where this panel takes the inspector's column. */ null}
-      <div class="side-tabs" role="tablist" aria-label="Side panel"><button type="button" role="tab" aria-selected="true" class="on">Assistant</button><button type="button" role="tab" aria-selected="false" onClick=${() => set({ sideTab: 'inspector' })}>Inspector</button></div>
+      <div class="side-tabs" role="tablist" aria-label="Side panel"><button type="button" role="tab" data-side-tab="assistant" aria-selected="true" aria-controls="editor-assistant" tabIndex="0" class="on" onKeyDown=${e => sideTabKey(e, 'assistant')}>Assistant</button><button type="button" role="tab" data-side-tab="inspector" aria-selected="false" aria-controls="edit-panel-inspector" tabIndex="-1" onClick=${() => switchSideTab('inspector')} onKeyDown=${e => sideTabKey(e, 'inspector')}>Inspector</button></div>
       ${/* These two stay pinned under the header, so a long conversation cannot scroll them away. */ null}
       <${AssistantHistoryNotice} status=${s.chatHistory} />
       ${s.caps.assistant?.pluginSession ? html`<p class="assistant-plugin-note">Typing here starts a separate ${name} run. To use this Claude session, ask in the terminal.</p>` : null}

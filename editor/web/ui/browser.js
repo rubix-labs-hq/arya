@@ -348,7 +348,7 @@ function MediaTab({ p }) {
         ${/* The hosted build cannot make music, so it says where that works instead of showing a dead button. */ host.kind === 'browser-local' ? html`<p class="muted small hosted-note">Create music is available in Arya for Mac.</p>` : html`<button type="button" class="ghost" style=${{ minHeight: '44px' }} disabled=${!store.connected} onClick=${() => showMusicDetails()}>Create music…</button>`}
       </div>
       <div class="row gap">
-        <input class="search" placeholder="Search media" value=${q} onInput=${e => setQ(e.target.value)} />
+        <input class="search" aria-label="Search media" placeholder="Search media" value=${q} onInput=${e => setQ(e.target.value)} />
         <select aria-label="Media type" value=${kind} onChange=${e => setKind(e.target.value)}><option value="all">All</option><option value="video">Video</option><option value="audio">Audio</option><option value="image">Stills</option></select>
       </div>
       ${entries.length === 0 ? html`<div class="empty-hint">${host.kind === 'browser-local' ? 'Drop your video, audio or images here, or choose Import or From folder.' : 'Drop video, audio or images anywhere in this window, use Import, or create music.'}</div>` : null}

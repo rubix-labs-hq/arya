@@ -379,24 +379,22 @@
   .page.edit.side-inspector .edit-inspector-pane .side-tabs { margin: 0; }
   /* The assistant stays mounted behind the Inspector tab, so a run, the draft and the scroll position carry on. */
   .main:has(> .page.edit.side-inspector) > :is(.chat, .workspace-divider.divider-chat) { display: none; }
-  /* The timeline toolbar keeps to one row beside the assistant: the tool name gives way and the zoom slider shortens. */
-  .app.chat-open .page.edit.customizable .tl-toolbar { flex-wrap: nowrap; }
+  /* Beside the assistant the tool name gives way and the zoom slider shortens so the toolbar stays
+     on one row when it fits (1280px+) and wraps cleanly instead of clipping at split-pane or touch widths. */
+  .app.chat-open .page.edit.customizable .tl-toolbar { flex-wrap: wrap; }
   .app.chat-open .page.edit.customizable .tl-toolbar .tool-readout { display: none; }
   .app.chat-open .page.edit.customizable .tl-toolbar input[type=range] { width: 72px; }
 }
-/* Under 1100px the column leaves less room for the timeline toolbar: the zoom slider gives way to its
-   buttons, and under 1000px the zoom controls take a second row instead of scrolling out of sight. */
+/* Under 1100px the column leaves less room for the timeline toolbar: the zoom slider gives way to its buttons. */
 @media (min-width: 901px) and (max-width: 1099px) {
   .app.chat-open .page.edit.customizable .tl-toolbar .tl-zoom input[type=range] { display: none; }
-}
-@media (min-width: 901px) and (max-width: 999px) {
-  .app.chat-open .page.edit.customizable .tl-toolbar { flex-wrap: wrap; }
 }
 @media (max-width: 900px) {
   .main > .chat.panel { position: fixed; width: min(var(--chat-width, 360px), max(38vw, 320px)); }
 }
 @media (pointer: coarse), (max-width: 720px) {
   .topbar .assistant-entry { min-height: 44px; min-width: 0; }
+  .side-tabs button { min-height: 44px; }
   .chat :is(.chat-head button, .assistant-setup-actions > *, .assistant-suggestion, .assistant-input-tools :is(select, summary, .assistant-script-import), .assistant-primary-action button, .assistant-preview-toggle, .receipt-actions button, .assistant-preview-actions button, .assistant-change button) { min-height: 44px; }
   .chat .chat-head button { min-width: 44px; }
   .chat .assistant-input-help summary { min-width: 44px; }

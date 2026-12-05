@@ -70,12 +70,11 @@ test('between 901 and 1439px an open assistant takes the inspector column and th
   // Every rule for the shared column waits for the class the page sets when it shares it, so CSS and the layout code agree.
   for (const line of mid.split('\n').filter(line => /side-tabs|chat\.panel|divider-chat/.test(line))) for (const selector of line.slice(0, line.indexOf('{')).split(/,(?![^(]*\))/)) assert.match(selector, /side-tabs button|\.side-(assistant|inspector)\b/, selector.trim())
   assert.match(mid, /\.main:has\(> \.page\.edit\.side-inspector\) > :is\(\.chat, \.workspace-divider\.divider-chat\) \{ display: none; \}/, 'the assistant stays mounted behind the Inspector tab')
-  assert.match(mid, /\.tl-toolbar \{ flex-wrap: nowrap; \}/, 'the timeline toolbar keeps to one row')
+  assert.match(mid, /\.tl-toolbar \{ flex-wrap: wrap; \}/, 'the timeline toolbar wraps cleanly instead of clipping when narrow or on touch')
   assert.match(assistantCSS, /\n\.side-tabs \{ display: none; \}/)
   // The panel is a fixed overlay at 900px and under, so the shared column starts one pixel above that.
   assert.match(assistantCSS, /@media \(max-width: 900px\) \{\s*\.main > \.chat\.panel \{ position: fixed;/)
-  assert.match(mediaBlock(assistantCSS, '(min-width: 901px) and (max-width: 1099px)'), /\.tl-zoom input\[type=range\] \{ display: none; \}/, 'the zoom slider gives way first')
-  assert.match(mediaBlock(assistantCSS, '(min-width: 901px) and (max-width: 999px)'), /\.tl-toolbar \{ flex-wrap: wrap; \}/, 'then the zoom buttons take a second row')
+  assert.match(mediaBlock(assistantCSS, '(min-width: 901px) and (max-width: 1099px)'), /\.tl-zoom input\[type=range\] \{ display: none; \}/, 'the zoom slider gives way under 1100px')
 })
 
 test('a narrow composer puts the input options above Preview first and Send, so the model name is not cut', () => {
