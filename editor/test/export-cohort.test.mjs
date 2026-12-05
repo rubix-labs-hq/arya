@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { captureExportSources, prepareExportCohort, createExportDestination } from '../core/export-cohort.mjs'
+import { captureExportSources, prepareExportCohort, createExportDestination, exportSourceReferences } from '../core/export-cohort.mjs'
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'arya-export-cohort-'))
@@ -244,4 +244,12 @@ test('a missing file that a clip uses still refuses export', t => {
   project.tracks[0].clips.pop()
   project.comps.nested.tracks[0].clips.push({ kind: 'multicam', angles: [{ src: 'media/missing-angle.mov' }] })
   assert.throws(() => captureExportSources(root, project), /ENOENT/)
+})
+
+test('files that are not copied for an export are still protected from being written over', t => {
+  const { project } = fixture(t)
+  project.assets['media/old-take.mov'] = { proxy: '.reel/proxies/old-take.mp4' }
+  project.tracks[0].clips[0].noiseReduction = { src: 'media/original-before-processing.mov', in: 0 }
+  const protectedPaths = exportSourceReferences(project)
+  for (const value of ['media/old-take.mov', '.reel/proxies/old-take.mp4', 'media/original-before-processing.mov', 'media/video.mp4']) assert.ok(protectedPaths.includes(value), value)
 })
