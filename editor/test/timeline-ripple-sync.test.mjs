@@ -179,3 +179,25 @@ for (const [label, op, end] of [
   for (const track of ['V1', 'A1']) assert.ok(Math.abs(nextAfter(project, track).start - end) < 1e-3, `${track} tail starts at ${nextAfter(project, track).start}, not ${end}`)
   assert.deepEqual(videoOverlaps(project), [])
 })
+
+// A J cut: the sound of v1 starts a second before its picture. Closing the gap in front of v1 used
+// to move the picture to 0 and stop the sound at 0 on its own, a second late for the whole clip.
+function leadingSound() {
+  const p = newProject('jcut')
+  const track = id => p.tracks.find(t => t.id === id)
+  track('V1').clips = [{ id: 'v1', kind: 'color', color: '#111', start: 5, dur: 2, link: 'L1' }, { id: 'v2', kind: 'color', color: '#222', start: 10, dur: 2, link: 'L2' }]
+  track('A1').clips = [{ id: 'a1', kind: 'audio', start: 4, dur: 3, link: 'L1' }, { id: 'a2', kind: 'audio', start: 10, dur: 2, link: 'L2' }]
+  return p
+}
+test('close gaps stops where a leading linked sound reaches 0, so a J cut stays in sync', () => {
+  const before = leadingSound(), { project } = applyOps(before, [{ op: 'close_gaps', track: 'V1' }])
+  assert.equal(start(project, 'a1'), 0); assert.equal(start(project, 'v1'), 1)
+  assert.equal(offset(project, 'v1', 'a1'), offset(before, 'v1', 'a1'))
+  assert.equal(start(project, 'v2'), 3); assert.equal(offset(project, 'v2', 'a2'), 0)
+  assert.deepEqual(videoOverlaps(project), [])
+})
+test('close gaps on an unlinked edit or with a partner on a locked track still closes the whole gap', () => {
+  const locked = leadingSound(); locked.tracks.find(t => t.id === 'A1').locked = true
+  const { project } = applyOps(locked, [{ op: 'close_gaps', track: 'V1' }])
+  assert.equal(start(project, 'v1'), 0); assert.equal(start(project, 'a1'), 4)
+})

@@ -491,6 +491,25 @@ function shiftKeys(c, delta) {
   for (const prop of Object.keys(c.anim)) c.anim[prop] = c.anim[prop].map(([t, v, e]) => (e === undefined ? [round(t + delta), v] : [round(t + delta), v, e]))
 }
 
+// A freeze frame is a silent still of one frame, so it leaves out the clip's timing, link, edges,
+// spoken words and sound settings. It keeps everything that draws the picture.
+const FREEZE_DROPS = ['id', 'start', 'dur', 'in', 'speed', 'reverse', 'freeze', 'timeMap', 'link', 'fadeIn', 'fadeOut', 'transitionIn',
+  'words', 'volume', 'pan', 'eq', 'fx', 'mute', 'audioDetached', 'audioCleanup', 'role', 'anim', 'expr']
+
+/**
+ * The look of clip `c` at clip-local time `local`, for a freeze frame of it. Keyframes and
+ * expressions are evaluated there and held as one key each, so the hold does not replay the
+ * clip's animation from its own start.
+ */
+function freezeLook(p, c, local) {
+  const look = structuredClone(c)
+  for (const field of FREEZE_DROPS) delete look[field]
+  const anim = {}
+  for (const prop of new Set([...Object.keys(c.anim ?? {}), ...Object.keys(c.expr ?? {})])) anim[prop] = [[0, valueAt(p, c, prop, local)]]
+  if (Object.keys(anim).length) look.anim = anim
+  return look
+}
+
 // A word stays in a shortened caption when enough of it is left to read as spoken: a frame and a
 // half, or at least half of the word when the word is shorter than three frames. A cut that lands
 // a frame inside a word (frame snapping makes that common) no longer keeps the whole word, and a
@@ -1283,8 +1302,9 @@ export function applyOps(source, ops) {
         const tiny = halfFrame(p)
         if (at < clip.start - tiny || at > clipEnd(clip) + tiny) throw new Error(`freeze time ${at}s is outside clip ${clip.id}`)
         const held = sourceTime(p, clip, at)
-        const src = clip.src, grade = clip.grade ? structuredClone(clip.grade) : undefined
-        const { x, y, scale } = clip
+        // The hold shows the frame the clip shows at the freeze point, look included: crop, transform,
+        // opacity, blend, effects, grade, masks and nodes. Taken before the split, which edits the clip.
+        const look = freezeLook(p, clip, at - clip.start)
         // A hold on a clip's first or last frame is not a cut (split skips it). It goes before or
         // after the whole clip, at the clip's own edge, so nothing overlaps when that edge is off the frame grid.
         const place = at - clip.start < tiny ? clip.start : clipEnd(clip) - at < tiny ? round(clipEnd(clip)) : at
@@ -1294,7 +1314,7 @@ export function applyOps(source, ops) {
         // On a clip's edge there is no cut to report: the hold is the whole edit.
         if (log[logged]?.startsWith('nothing to cut')) log.splice(logged, 1)
         const id = nextId(p, 'c')
-        const frame = { id, kind: 'video', src, start: place, dur: hold, in: held, freeze: held, mute: true, label: 'Freeze', ...(grade ? { grade } : {}), x, y, scale }
+        const frame = { ...look, id, kind: 'video', start: place, dur: hold, in: held, freeze: held, mute: true, label: 'Freeze' }
         const t2 = trackOf(p, track.id)
         // The hold is an insert: everything from the freeze point on, linked audio included, moves later together.
         // Half a frame early, so a clip that starts on this frame (a freeze on a clip's first frame,
@@ -1459,15 +1479,17 @@ export function applyOps(source, ops) {
         let cursor = 0
         const touched = new Set()
         for (const clip of track.clips) {
-          const delta = cursor - clip.start
+          const partners = linkedOf(p, clip).filter(l => !l.track.locked)
+          // A linked partner that starts first (the sound of a J cut) stops at 0, and the clip stops
+          // with it, so the pair stays in sync and a small gap stays before the clip instead.
+          const delta = Math.max(cursor - clip.start, -Math.min(clip.start, ...partners.map(l => l.clip.start)))
           if (delta < 0) {
-            for (const l of linkedOf(p, clip)) {
-              if (l.track.locked) continue
+            for (const l of partners) {
               l.clip.start = round(Math.max(0, l.clip.start + delta))
               touched.add(l.track)
             }
+            clip.start = round(clip.start + delta)
           }
-          clip.start = round(Math.min(clip.start, cursor))
           cursor = Math.max(cursor, clipEnd(clip))
         }
         for (const t of touched) sortTrack(t)
