@@ -19,9 +19,9 @@ def section(source, start, end):
 # values pin each section as it stood in the reviewed baseline, so an unreviewed edit to
 # these sections fails the check.
 BASE_SECTIONS = {
-    # Re-pinned 2026-10-21: an idle cancel() also clears partialReply, the streamed reply text
-    # added in 1.0.1. Job cancellation itself is unchanged.
-    ("    func cancel()", "    private func cancelOwnedJobs"): "fad43b38ef781dee8b69760574fe4b7530e4ead03a9a6da15f4efa83769b4500",
+    # 5c44c4e measures the stopped run’s edits after awaiting the running task.
+    # The pin covers that bookkeeping and the existing job cancellation sequence.
+    ("    func cancel()", "    private func cancelOwnedJobs"): "5d899f46fbf767db368d46229c7f4a9bf4cb8c4285dfe89dc4aae0d978f67b63",
     ("    private func cancelOwnedJobs", "    /// Call when a project closes"): "c3bc69e669205d991ad30ce26866c847e4bca15c2ab50bec784863e8c31e54b8",
     ('        if method == "POST", ["/api/export"', "        let result: JSON"): "e43c3c4b7560758dfa8aa07c682f41c46aae0c4046d4b1fda432a02d69c1d61d",
     ("    private func retireFinishedJobs", "    private func capture"): "6f49e1dc0cb88c9052d5393f98fdb462279716196e6c8d4e40f9a0511490f5b5",

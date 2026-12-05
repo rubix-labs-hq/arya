@@ -3,14 +3,11 @@ import Foundation
 import XCTest
 
 final class NativeAudioPreviewReusePCMTests: XCTestCase {
-    func testActualR9MovieAndWAVHaveBitExactFloatPCMAndMeterPrefixes() async throws {
-        let source = try XCTUnwrap(Bundle.module.url(forResource: "Fixtures/PreviewReuseR9", withExtension: nil))
+    func testR9TimelineHasBitExactFloatPCMAndMeterPrefixes() async throws {
         let folder = ProjectFolder(root: try Support.tempFolder("preview-reuse-float-parity"))
-        try FileManager.default.copyItem(at: source.appendingPathComponent("media"), to: folder.root.appendingPathComponent("media"))
         defer { try? FileManager.default.removeItem(at: folder.root.deletingLastPathComponent()) }
         let core = try ReelCore(scriptURL: Support.core())
-        var fields = try XCTUnwrap(JSON.parse(String(contentsOf: source.appendingPathComponent("reel.project.json"), encoding: .utf8)) as? [String: Any])
-        fields["master"] = ["volume": -3, "fx": [], "limiter": ["enabled": true, "ceiling": -1, "release": 60, "lookahead": 5]]
+        let fields = try await R9AudioFixture.stage(in: folder)
         let snapshot = JSON(any: fields).text
         func prepare(_ from: Double, _ to: Double) throws -> (String, NativeAudioRenderRange) {
             let overview = try core.audioPlan(project: snapshot, from: 0, to: to)
@@ -52,5 +49,39 @@ final class NativeAudioPreviewReusePCMTests: XCTestCase {
                 from = to
             }
         }
+    }
+}
+
+// Both exact-parity tests consume one decode of the original AAC. AVFoundation can
+// return slightly different Float32 samples on independent reads of the same file,
+// which can also round to different PCM16 output at a quantization boundary.
+enum R9AudioFixture {
+    static func stage(in folder: ProjectFolder) async throws -> [String: Any] {
+        let fixture = try XCTUnwrap(Bundle.module.url(forResource: "Fixtures/PreviewReuseR9", withExtension: nil))
+        try FileManager.default.copyItem(at: fixture.appendingPathComponent("media"),
+                                        to: folder.root.appendingPathComponent("media"))
+        let text = try String(contentsOf: fixture.appendingPathComponent("reel.project.json"), encoding: .utf8)
+        var fields = try XCTUnwrap(JSON.parse(text) as? [String: Any])
+        let movie = "media/qa-footage.mp4", audio = "media/r9-decoded.wav"
+        let pcm = try await NativeAudioProcessing.decode(folder.root.appendingPathComponent(movie))
+        try NativeAudioProcessing.writeFloat32(pcm, to: folder.root.appendingPathComponent(audio))
+
+        var tracks = try XCTUnwrap(fields["tracks"] as? [[String: Any]])
+        let index = try XCTUnwrap(tracks.firstIndex { $0["id"] as? String == "A1" })
+        var clips = try XCTUnwrap(tracks[index]["clips"] as? [[String: Any]])
+        XCTAssertEqual(clips.count, 3)
+        for i in clips.indices {
+            XCTAssertEqual(clips[i]["src"] as? String, movie)
+            clips[i]["src"] = audio
+        }
+        tracks[index]["clips"] = clips
+        fields["tracks"] = tracks
+
+        var assets = try XCTUnwrap(fields["assets"] as? [String: Any])
+        assets[audio] = ["hasVideo": false, "hasAudio": true, "duration": pcm.duration,
+                         "sampleRate": pcm.rate, "channels": pcm.channels.count, "codec": "pcm_f32le"]
+        fields["assets"] = assets
+        fields["master"] = ["volume": -3, "fx": [], "limiter": ["enabled": true, "ceiling": -1, "release": 60, "lookahead": 5]]
+        return fields
     }
 }
