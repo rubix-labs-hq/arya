@@ -33,6 +33,7 @@ import { colorCapabilities } from './routes/color.mjs'
 import { createDerivativeWaiters } from './core/derivative-waiters.mjs'
 import { createProcessingAdmission, captureProcessingIdentity, processingCancelled } from './core/processing-admission.mjs'
 import { runProcessingProcess } from './core/processing-process.mjs'
+import { createPeakReducer } from './core/wav-signal.mjs'
 import { reserveProcessingWorker, armProcessingWorkerCancellation, acknowledgeProcessingWorkerExit, createProcessingWorkerHost, workerClosedMessage, createWorkerWatchdog, noteWorkerActivity, noteWorkerSetupStep, frameJobDeadline, ASSISTANT_FRAME_QUEUE_MS, queuedJobWait, workerClock, WORKER_CHECK_MS } from './core/processing-worker.mjs'
 import { exportFileName, validateExportSpec } from './core/processing-export.js'
 import { ProjectRecovery, recoveryProject } from './core/project-recovery.mjs'
@@ -646,21 +647,11 @@ async function peaks(rel) {
     fs.mkdirSync(guardedOutput(ROOT, dir), { recursive: true })
     const rate = 16000
     const perSec = 100
-    const { stdout } = await run('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', abs, '-vn', '-ac', '1', '-ar', String(rate), '-f', 's16le', 'pipe:1'], { encoding: 'buffer' })
-    const samples = new Int16Array(stdout.buffer, stdout.byteOffset, Math.floor(stdout.length / 2))
-    const bucket = rate / perSec
-    const n = Math.ceil(samples.length / bucket)
-    const out = new Array(n)
-    for (let i = 0; i < n; i++) {
-      let max = 0
-      const end = Math.min(samples.length, (i + 1) * bucket)
-      for (let j = i * bucket; j < end; j++) {
-        const v = Math.abs(samples[j])
-        if (v > max) max = v
-      }
-      out[i] = Math.round((max / 32768) * 255)
-    }
-    const data = { perSec, peaks: out }
+    // The decoded sound is reduced to peaks as it arrives. Kept whole, a recording longer than about
+    // 35 minutes passed the 64 MB output limit and its clips never showed a waveform.
+    const reducer = createPeakReducer(rate / perSec)
+    await run('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', abs, '-vn', '-ac', '1', '-ar', String(rate), '-f', 's16le', 'pipe:1'], { encoding: 'buffer', keepStdout: false, onStdout: chunk => reducer.push(chunk) })
+    const data = { perSec, peaks: reducer.finish() }
     assertAssistantPublication()
     const temporary = guardedOutput(ROOT, path.join(dir, `peaks-${randomUUID()}.part.json`))
     try {
