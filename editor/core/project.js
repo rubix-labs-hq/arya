@@ -1291,22 +1291,72 @@ export function applyOps(source, ops) {
         if (op.speed != null && !Number.isFinite(op.speed)) throw new Error('speed must be a finite number, such as 0.5 or 2')
         const wasSpeed = before.speed ?? 1, wasReverse = !!before.reverse
         const plans = []
-        withLinked(op.id, ({ track, clip }) => {
-          const old = clip.speed ?? 1
-          const oldEnd = clipEnd(clip)
-          const oldDur = clip.dur
-          const speed = Math.max(0.05, Math.min(20, op.speed ?? old))
+        const members = []
+        withLinked(op.id, found => members.push(found))
+        const newSpeed = clip => Math.max(0.05, Math.min(20, op.speed ?? clip.speed ?? 1))
+        const nextStart = (track, clip, from) => track.clips.filter(c => c !== clip && c.start >= from - EDGE_EPS).reduce((m, c) => Math.min(m, c.start), Infinity)
+        // Linked picture and sound play the same moment of the recording. In a J or L cut the sound
+        // starts before or ends after the picture, so retiming each clip from its own start would pull
+        // them apart. The picture is the anchor: it retimes as a lone clip does, and each partner keeps
+        // its lead and tail on the timeline and takes its `in` from the anchor, so it reads the same
+        // moment. A partner whose lead or tail would read past its media is shortened instead.
+        const media = c => (c.kind === 'video' || c.kind === 'audio' || c.kind === 'multicam') && timed(c)
+        const anchor = members.find(m => media(m.clip) && m.clip.kind !== 'audio') ?? members.find(m => media(m.clip))
+        const reads = (c, t) => (c.in ?? 0) + (backward(c) ? clipEnd(c) - t : t - c.start) * (c.speed ?? 1)
+        const offsets = new Map()
+        if (anchor) {
+          const turned = c => op.reverse !== undefined ? Boolean(op.reverse) : Boolean(c.reverse)
+          for (const m of members) {
+            const c = m.clip
+            // A partner already out of step in speed or direction cannot share the anchor's timing.
+            if (m === anchor || !media(c) || newSpeed(c) !== newSpeed(anchor.clip) || turned(c) !== turned(anchor.clip) || (c.speed ?? 1) !== (anchor.clip.speed ?? 1) || backward(c) !== backward(anchor.clip)) continue
+            offsets.set(c, { start: c.start, end: clipEnd(c), lead: reads(c, anchor.clip.start) - reads(anchor.clip, anchor.clip.start) })
+          }
+        }
+        const anchorEnd = anchor ? clipEnd(anchor.clip) : 0
+        const retime = ({ track, clip }) => {
+          const oldEnd = clipEnd(clip), oldDur = clip.dur, old = clip.speed ?? 1, speed = newSpeed(clip)
           clip.dur = round((clip.dur * old) / speed)
           clip.speed = speed
           if (op.reverse !== undefined) clip.reverse = op.reverse || undefined
           const len = sourceLength(p, clip)
           if (Number.isFinite(len)) clip.dur = round(Math.min(clip.dur, (len - (clip.in ?? 0)) / speed))
           if (op.ripple === false) {
-            const next = track.clips.filter(c => c !== clip && c.start >= oldEnd - EDGE_EPS).reduce((m, c) => Math.min(m, c.start), Infinity)
-            clip.dur = round(Math.max(minDur, Math.min(clip.dur, next - clip.start)))
+            const scaled = clip.dur
+            clip.dur = round(Math.max(minDur, Math.min(clip.dur, nextStart(track, clip, oldEnd) - clip.start)))
+            // A reversed clip reads its `in` at its right edge, so a shorter tail moves `in` with it.
+            if (timed(clip) && backward(clip) && clip.dur < scaled) clip.in = round(clip.in + (scaled - clip.dur) * speed)
           } else if (clip.dur > oldDur || op.ripple === true) plans.push({ track, from: oldEnd, delta: clip.dur - oldDur, except: clip })
           boundCaptionWords(clip, p.fps)
-        })
+        }
+        if (anchor) retime(anchor)
+        for (const m of members) {
+          if (m === anchor) continue
+          const sync = offsets.get(m.clip)
+          if (!sync) { retime(m); continue }
+          const { track, clip } = m, a = anchor.clip
+          clip.speed = newSpeed(clip)
+          if (op.reverse !== undefined) clip.reverse = op.reverse || undefined
+          // The partner keeps its lead and tail around the anchor's new edges.
+          let from = sync.start, to = clipEnd(a) + (sync.end - anchorEnd)
+          if (op.ripple === false) to = Math.min(to, nextStart(track, clip, sync.end))
+          // The source second the partner reads at time t, in step with the anchor.
+          const at = t => reads(a, t) + sync.lead
+          const slope = backward(a) ? -a.speed : a.speed
+          const len = sourceLength(p, clip)
+          for (const bound of [0, len]) {
+            if (!Number.isFinite(bound)) continue
+            const t = a.start + (bound - at(a.start)) / slope
+            // Keep the times whose source second lies between 0 and the media length.
+            if ((bound === 0) === (slope > 0)) from = Math.max(from, t)
+            else to = Math.min(to, t)
+          }
+          clip.start = round(from)
+          clip.dur = round(Math.max(minDur, to - from))
+          clip.in = round(Math.max(0, at(backward(clip) ? clip.start + clip.dur : clip.start)))
+          if (op.ripple !== false && (op.ripple === true || clipEnd(a) > anchorEnd)) plans.push({ track, from: sync.end, delta: clipEnd(a) - anchorEnd, except: clip })
+          boundCaptionWords(clip, p.fps)
+        }
         rippleTracks(p, plans)
         // A change of direction is named, so a Reverse toggle at the same speed does not read as a retime.
         const now = clipOf(op.id).clip, nowReverse = !!now.reverse
