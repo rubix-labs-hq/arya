@@ -707,9 +707,11 @@ function rangeOnClipEdges(p, track, from, to) {
 
 // Edge edits (trim, roll, slide) move clip edges by a delta d in timeline seconds. Bounds keep
 // every moved clip at least a frame long, inside its media, and off the clips it does not move with.
+// A ripple edit moves the clips after it out of the way, so `neighbours: false` leaves out the clips
+// around it and keeps only the length and media bounds.
 const EDGE_EPS = 1e-3
 
-function edgeBounds(p, track, clip, edge, moving, minDur) {
+function edgeBounds(p, track, clip, edge, moving, minDur, neighbours = true) {
   const speed = clip.speed ?? 1
   const len = sourceLength(p, clip)
   let lo = -Infinity, hi = Infinity
@@ -717,12 +719,14 @@ function edgeBounds(p, track, clip, edge, moving, minDur) {
     lo = minDur - clip.dur
     if (timed(clip) && backward(clip)) hi = Math.min(hi, clip.in / speed)
     else if (timed(clip) && Number.isFinite(len)) hi = Math.min(hi, (len - clip.in) / speed - clip.dur)
+    if (!neighbours) return [lo, hi]
     const next = track.clips.filter(c => c !== clip && !moving.has(c) && c.start >= clipEnd(clip) - EDGE_EPS).reduce((m, c) => Math.min(m, c.start), Infinity)
     hi = Math.min(hi, next - clipEnd(clip))
   } else {
     hi = clip.dur - minDur
     if (timed(clip) && backward(clip)) { if (Number.isFinite(len)) lo = Math.max(lo, -((len - clip.in) / speed - clip.dur)) }
     else if (timed(clip)) lo = Math.max(lo, -clip.in / speed)
+    if (!neighbours) return [lo, hi]
     const prev = track.clips.filter(c => c !== clip && !moving.has(c) && clipEnd(c) <= clip.start + EDGE_EPS).reduce((m, c) => Math.max(m, clipEnd(c)), 0)
     lo = Math.max(lo, prev - clip.start)
   }
@@ -1052,11 +1056,11 @@ export function applyOps(source, ops) {
         const parts = [main, ...(op.unlinked ? [] : linkedOf(p, main.clip).filter(o => !o.track.locked))]
         const edgeOf = c => (op.edge === 'left' ? c.start : clipEnd(c))
         let delta = snapToFrame(op.to, p.fps) - edgeOf(main.clip)
-        // A plain trim stops at the neighbouring clip instead of covering it.
-        if (!op.ripple) {
-          const moving = new Set(parts.map(x => x.clip))
-          delta = clampDelta(delta, parts.map(x => edgeBounds(p, x.track, x.clip, op.edge, moving, minDur)))
-        }
+        // A plain trim stops at the neighbouring clip instead of covering it. A ripple trim moves its
+        // neighbours, but every part still stops where the first one runs out of media, so a J or L
+        // cut's picture and sound keep the same source offset and later clips move by one amount.
+        const moving = new Set(parts.map(x => x.clip))
+        delta = clampDelta(delta, parts.map(x => edgeBounds(p, x.track, x.clip, op.edge, moving, minDur, !op.ripple)))
         const plans = []
         const apply = ({ track, clip }, to) => {
           const speed = clip.speed ?? 1
@@ -1113,12 +1117,13 @@ export function applyOps(source, ops) {
       }
       case 'slip': {
         needNumber(op.delta, 'slip needs a finite delta in seconds')
-        withLinked(op.id, ({ clip }) => {
-          if (!timed(clip)) return
-          const len = sourceLength(p, clip)
-          const span = clip.dur * (clip.speed ?? 1)
-          clip.in = round(Math.max(0, Math.min(len - span, clip.in + op.delta)))
-        }, op.unlinked)
+        // Linked partners slip by one shared amount. A J or L cut's sound reads more of the media than
+        // its picture, so it reaches the start or end of the recording first, and the slip stops there.
+        const slipping = []
+        withLinked(op.id, ({ clip }) => { if (timed(clip)) slipping.push(clip) }, op.unlinked)
+        const room = slipping.map(clip => [-clip.in, Math.max(0, sourceLength(p, clip) - clip.dur * (clip.speed ?? 1)) - clip.in])
+        const delta = slipping.length === 1 ? Math.max(room[0][0], Math.min(room[0][1], op.delta)) : clampDelta(op.delta, room)
+        for (const clip of slipping) clip.in = round(clip.in + delta)
         log.push(`slipped ${op.id} by ${round(op.delta, 3)}s`)
         break
       }
