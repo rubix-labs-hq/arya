@@ -201,3 +201,11 @@ test('close gaps on an unlinked edit or with a partner on a locked track still c
   const { project } = applyOps(locked, [{ op: 'close_gaps', track: 'V1' }])
   assert.equal(start(project, 'v1'), 0); assert.equal(start(project, 'a1'), 4)
 })
+test('close gaps never stacks two pictures linked to each other on one track', () => {
+  const p = newProject('same-track link')
+  p.tracks.find(t => t.id === 'V1').clips = [{ id: 'a', kind: 'color', start: 5, dur: 1, link: 'L1' }, { id: 'b', kind: 'color', start: 15, dur: 1, link: 'L2' }, { id: 'c', kind: 'color', start: 18, dur: 2, link: 'L1' }]
+  p.tracks.find(t => t.id === 'A1').clips = [{ id: 'm', kind: 'audio', start: 2, dur: 1, link: 'L2' }]
+  const { project } = applyOps(p, [{ op: 'close_gaps', track: 'V1' }])
+  assert.deepEqual(videoOverlaps(project), [])
+  assert.equal(offset(project, 'b', 'm'), offset(p, 'b', 'm'))
+})

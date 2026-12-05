@@ -499,13 +499,16 @@ const FREEZE_DROPS = ['id', 'start', 'dur', 'in', 'speed', 'reverse', 'freeze', 
 /**
  * The look of clip `c` at clip-local time `local`, for a freeze frame of it. Keyframes and
  * expressions are evaluated there and held as one key each, so the hold does not replay the
- * clip's animation from its own start.
+ * clip's animation from its own start. A parented hold stays parented: the clip's own time stops,
+ * and its parent, another layer, keeps moving it as before.
  */
 function freezeLook(p, c, local) {
   const look = structuredClone(c)
   for (const field of FREEZE_DROPS) delete look[field]
   const anim = {}
-  for (const prop of new Set([...Object.keys(c.anim ?? {}), ...Object.keys(c.expr ?? {})])) anim[prop] = [[0, valueAt(p, c, prop, local)]]
+  for (const prop of new Set([...Object.keys(c.anim ?? {}), ...Object.keys(c.expr ?? {})])) {
+    if (prop !== 'volume' && prop !== 'pan') anim[prop] = [[0, valueAt(p, c, prop, local)]]
+  }
   if (Object.keys(anim).length) look.anim = anim
   return look
 }
@@ -1479,7 +1482,9 @@ export function applyOps(source, ops) {
         let cursor = 0
         const touched = new Set()
         for (const clip of track.clips) {
-          const partners = linkedOf(p, clip).filter(l => !l.track.locked)
+          // A partner on this track is closed up in its own turn, after the clips before it.
+          // Carried along here it could land before the cursor, on top of a clip that stops short.
+          const partners = linkedOf(p, clip).filter(l => !l.track.locked && l.track !== track)
           // A linked partner that starts first (the sound of a J cut) stops at 0, and the clip stops
           // with it, so the pair stays in sync and a small gap stays before the clip instead.
           const delta = Math.max(cursor - clip.start, -Math.min(clip.start, ...partners.map(l => l.clip.start)))

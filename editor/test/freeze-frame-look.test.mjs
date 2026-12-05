@@ -63,3 +63,12 @@ test('a freeze frame is a silent still: no link, fades, transition, speed or sou
   const linked = project.tracks.flatMap(t => t.clips).filter(c => c.link === 'L1').map(c => c.id).sort()
   assert.deepEqual(linked, ['c1', 'c1a'])
 })
+
+test('a freeze frame of a parented clip stays where its parent holds it', () => {
+  const before = styled({ parent: 'n1' })
+  before.tracks.find(t => t.id === 'V2').clips = [{ id: 'n1', kind: 'null', start: 0, dur: 8, x: 960, y: 540, rotation: 30 }]
+  before.tracks.find(t => t.id === 'V1').clips[0].parentRef = { x: 960, y: 540, rotation: 0 }
+  const { project } = applyOps(before, [{ op: 'freeze', id: 'c1', at: 2, dur: 2 }])
+  assert.equal(hold(project).parent, 'n1')
+  assert.deepEqual(look(layer(project, 3)), look(layer(before, 2)))
+})
