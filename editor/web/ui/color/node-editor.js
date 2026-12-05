@@ -114,8 +114,12 @@ export function NodeEditor({ clip }) {
   const act = nodeActions(clip, sel)
 
   useEffect(() => {
-    const ro = new ResizeObserver(() => wrap.current && setSize({ w: wrap.current.clientWidth, h: Math.max(80, wrap.current.clientHeight - 30) }))
+    // The graph takes the height left under the node bar, which grows past 30px for touch targets or wrapped actions.
+    // A graph sized taller than that space is squeezed and letterboxed, so pointer input would miss the nodes.
+    const bar = () => wrap.current?.querySelector(':scope > .node-bar')
+    const ro = new ResizeObserver(() => wrap.current && setSize({ w: wrap.current.clientWidth, h: Math.max(80, wrap.current.clientHeight - (bar()?.offsetHeight ?? 30)) }))
     ro.observe(wrap.current)
+    if (bar()) ro.observe(bar())
 
     return () => ro.disconnect()
   }, [])

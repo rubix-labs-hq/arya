@@ -50,6 +50,7 @@ try {
     ['desktop-assistant', { width: 1200, height: 900 }, true],
     ['desktop', { width: 1440, height: 900 }, false],
     ['stacked', { width: 500, height: 900 }, false],
+    ['phone-landscape-touch', { width: 844, height: 390 }, false, true],
   ]) {
     const context = await browser.newContext({ viewport, hasTouch })
     context.on('page', p => p.on('pageerror', e => failures.push(e.message)))
@@ -69,15 +70,24 @@ try {
           const r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
           return { name: b.getAttribute('aria-label') || b.title || b.textContent.trim(), left: r.left, right: r.right, top: r.top, reachable: Boolean(hit && b.contains(hit)) }
         })
-        return { workspace: { clientWidth: workspace.clientWidth, scrollWidth: workspace.scrollWidth }, side: { left: side.left, right: side.right, width: side.width }, controls }
+        const panel = document.querySelector('.node-panel').getBoundingClientRect(), bar = document.querySelector('.node-bar').getBoundingClientRect(), graph = document.querySelector('.node-graph').getBoundingClientRect()
+        const svg = document.querySelector('.node-graph')
+        const nodes = { panel: { top: panel.top, bottom: panel.bottom }, bar: { top: bar.top, bottom: bar.bottom }, graph: { top: graph.top, bottom: graph.bottom, height: graph.height, sized: svg.height.baseVal.value } }
+        return { workspace: { clientWidth: workspace.clientWidth, scrollWidth: workspace.scrollWidth }, side: { left: side.left, right: side.right, width: side.width }, controls, nodes }
       })
       assert.ok(m.workspace.scrollWidth <= m.workspace.clientWidth, `The Color workspace scrolls sideways: ${JSON.stringify(m.workspace)}`)
       for (const control of ['Node menu', ...SCOPES]) assert.ok(m.controls.some(c => c.name === control), `${control} is shown`)
       for (const c of m.controls) assert.ok(c.left >= m.side.left - 0.5 && c.right <= m.side.right + 0.5, `${c.name} (${Math.round(c.left)}-${Math.round(c.right)}) is cut off by the nodes and scopes column (${Math.round(m.side.left)}-${Math.round(m.side.right)})`)
+      // The graph is sized to the space under the node bar, however tall the bar grows. If flex squeezed it instead,
+      // the viewBox would letterbox the nodes while pointer input still maps across the full width, so taps would miss.
+      assert.ok(m.nodes.graph.top >= m.nodes.bar.bottom - 0.5 && m.nodes.graph.bottom <= m.nodes.panel.bottom + 0.5, `The node graph runs past the node panel: ${JSON.stringify(m.nodes)}`)
+      assert.ok(Math.abs(m.nodes.graph.height - m.nodes.graph.sized) <= 1, `The node graph is drawn ${Math.round(m.nodes.graph.height)}px tall but sized for ${m.nodes.graph.sized}px`)
       for (const c of m.controls) assert.ok(c.reachable, `${c.name} is hidden under another element or clipped by its bar, so a click at its centre misses it`)
+      const actionRows = new Set(m.controls.filter(c => ['+ Serial', '+ Parallel', '+ Layer', 'Fit', 'Node menu'].includes(c.name) || /^Add |^Fit the graph$/.test(c.name)).map(c => Math.round(c.top))).size
+      assert.equal(actionRows, 1, 'The node actions share one row')
       const scopeRows = new Set(m.controls.filter(c => SCOPES.includes(c.name)).map(c => Math.round(c.top))).size
       assert.equal(scopeRows, 1, 'The four scope buttons share one row')
-      results.push({ name, pass: true, evidence: { ...m, scopeRows } })
+      results.push({ name, pass: true, evidence: { ...m, scopeRows, actionRows } })
     } catch (error) { results.push({ name, pass: false, error: error.message }) }
     await page.screenshot({ path: path.join(out, `color-side-${label}.png`) })
     await context.close()

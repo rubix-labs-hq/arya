@@ -99,17 +99,26 @@ test('the nodes and scopes column keeps every scope button inside its 300px floo
   const narrow = css.match(/@container color-workspace \(max-width: (\d+)px\) \{\n  \.page\.color \.node-bar \{ gap: 4px; \}\n  \.page\.color \.node-bar > button \{ padding-inline: 4px; \}\n  \.page\.color \.scopes \.seg button \{ padding-inline: (\d+)px; \}/)
   assert.ok(narrow, 'narrow workspaces tighten the node bar and scope buttons')
   const scopeWidth = padding => Object.values(SCOPE_TEXT).reduce((sum, w) => sum + w + 2 * padding, 0) + SCOPE_CHROME
-  // The side column is 1 / 2.65 of the row after 12px of page padding and a 6px gap. The tight spacing must
-  // start before that column gets narrower than the scope buttons at their usual 9px padding.
+  // The container query measures the workspace content box, and the side column is 1 / 2.65 of it after the
+  // 6px gap. The tight spacing must start before that column gets narrower than the scope buttons at their usual padding.
   const usual = Number(fs.readFileSync(new URL('../web/styles.css', import.meta.url), 'utf8').match(/^\.seg button \{[^}]*padding: \d+px (\d+)px;/m)[1])
-  const crossover = Math.ceil(scopeWidth(usual) * 2.65 + 18)
+  const crossover = Math.ceil(scopeWidth(usual) * 2.65 + 6)
   assert.ok(Number(narrow[1]) >= crossover, `the tight spacing starts at or above ${crossover}px`)
   const needed = scopeWidth(Number(narrow[2]))
   assert.ok(needed <= floor, `four scope buttons need ${needed}px of the ${floor}px column`)
 })
 
-test('touch node actions wrap in a growing bar instead of hiding the Node menu', () => {
+test('narrow touch workspaces keep the five node actions on one row and the graph sized under the bar', () => {
   const touch = css.match(/@media \(pointer: coarse\) \{\n  @container color-workspace \(max-width: 900px\) \{\n([\s\S]*?)\n  \}\n\}/)
   assert.ok(touch, 'a coarse-pointer rule covers narrow Color workspaces')
+  // The panel title is hidden visually but kept for screen readers, so the 44px actions fit 300px.
+  assert.match(touch[1], /\.page\.color \.node-bar > b \{ position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset\(50%\); white-space: nowrap; \}/)
+  assert.doesNotMatch(touch[1], /\.node-bar > b \{[^}]*display: none/)
+  // Larger text wraps the actions rather than scrolling the Node menu out of sight.
   assert.match(touch[1], /\.page\.color \.node-bar \{ flex-wrap: wrap; height: auto; overflow: visible; \}/)
+  // The graph subtracts the bar's real height. A fixed 30px left it taller than its space, so flex squeezed it,
+  // the viewBox letterboxed the nodes, and taps mapped across the full width missed them.
+  const editor = fs.readFileSync(new URL('../web/ui/color/node-editor.js', import.meta.url), 'utf8')
+  assert.match(editor, /wrap\.current\.clientHeight - \(bar\(\)\?\.offsetHeight \?\? 30\)/)
+  assert.match(editor, /if \(bar\(\)\) ro\.observe\(bar\(\)\)/)
 })
