@@ -519,7 +519,8 @@ function correctCaptionWords(c, set) {
  * about to add, and `links` gives the tails of one split link group their own shared link.
  *
  * A part of a clip that would be kept but is shorter than half a frame is not kept: no frame can
- * show it and the timeline cannot draw it.
+ * show it and the timeline cannot draw it. A kept part that starts at `to` stores it to 5 decimals,
+ * as clip starts are, so a range end such as start + length leaves no float noise in the project.
  */
 function clearRange(p, track, from, to, created, split = { reserved: [], links: new Map() }) {
   const tiny = halfFrame(p)
@@ -541,7 +542,7 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
         tail.link = split.links.get(c.link)
       }
       const cut = to - c.start
-      tail.start = to
+      tail.start = round(to, 5)
       tail.dur = round(end - to)
       if (c.in !== undefined && backward(c)) c.in = round(c.in + (end - from) * (c.speed ?? 1))
       else if (tail.in !== undefined) tail.in = round((c.in ?? 0) + cut * (c.speed ?? 1))
@@ -568,7 +569,7 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
       const cut = to - c.start
       if (c.in !== undefined && !backward(c)) c.in = round((c.in ?? 0) + cut * (c.speed ?? 1))
       shiftKeys(c, -cut)
-      c.start = to
+      c.start = round(to, 5)
       c.dur = round(end - to)
       boundCaptionWords(c, p.fps)
       out.push(c)
@@ -886,7 +887,10 @@ export function applyOps(source, ops) {
         const end = track.clips.reduce((e, c) => Math.max(e, clipEnd(c)), 0)
         const given = op.op === 'append' ? null : op.start ?? op.at
         if (given != null && !Number.isFinite(given)) throw new Error('start must be a finite time')
-        const at = given == null ? frameAtOrAfter(end, p.fps) : Math.max(0, given)
+        // A given time goes on the frame grid before anything is cut. The new clip starts on a frame
+        // (makeClips snaps it), so an insert or overwrite that cut at a paused playhead between frames
+        // would leave the old clips overlapping it on one side and a gap on the other.
+        const at = given == null ? frameAtOrAfter(end, p.fps) : snapToFrame(Math.max(0, given), p.fps)
         // A track holds picture or sound, never both. Naming an audio track for a video file with
         // sound means its sound, the way a sound-only source edit sends kind:"audio".
         const kind = op.kind ?? assetKind(p, op.src)
