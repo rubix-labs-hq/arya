@@ -10,20 +10,36 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
-  <img alt="Platform: macOS 14+" src="https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey.svg">
+  <img alt="Platforms: macOS 14+, iOS and iPadOS 17+, web" src="https://img.shields.io/badge/platforms-macOS%2014%2B%20%7C%20iOS%2017%2B%20%7C%20web-lightgrey.svg">
   <a href="https://github.com/rubix-labs-hq/arya/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/rubix-labs-hq/arya?display_name=tag&sort=semver"></a>
 </p>
 
 <p align="center">
   <a href="https://editwitharya.app">Website</a> ·
-  <a href="https://github.com/rubix-labs-hq/arya/releases/latest">Download for Mac</a> ·
   <a href="https://editwitharya.app/editor/">Browser editor</a> ·
+  <a href="https://apps.apple.com/us/app/arya-video-editor/id6826357116">iPhone and iPad</a> ·
+  <a href="https://github.com/rubix-labs-hq/arya/releases/latest">Download for Mac</a> ·
   <a href="docs/README.md">Docs</a>
 </p>
 
 Arya is an open-source video and motion editor. Cut, grade, animate, mix and make shorts in one project. Edit by hand on a timeline, or tell an AI assistant what should change. The assistant edits the same project you do, so every change is an ordinary edit you can see, adjust and undo.
 
-Arya runs as a native SwiftUI and Metal app for Mac, iPhone and iPad, and as a browser editor. You can run the browser editor from source with a local media server and a Claude Code plugin, or try a hosted version with fewer features. All of them use the same project format and editing operations.
+Arya runs as a native SwiftUI and Metal app for Mac, iPhone and iPad, and as a browser editor. All of them use the same project format and editing operations.
+
+## Get Arya
+
+Pick the option that fits how you want to start.
+
+- **Try it in your browser, no install.** Open [editwitharya.app/editor](https://editwitharya.app/editor/) in current Chrome or Edge. The hosted editor has no assistant, Figma import or transcription, and its projects live in that browser's storage. See [Where each feature runs](#where-each-feature-runs).
+- **iPhone and iPad.** Get [Arya on the App Store](https://apps.apple.com/us/app/arya-video-editor/id6826357116). Requires iOS 17 or iPadOS 17 or later. The Mac App Store edition is on the same App Store listing. Editing and export up to 1080p are free. See [Pricing](#pricing).
+- **Mac download.** Download the notarized DMG from [GitHub Releases](https://github.com/rubix-labs-hq/arya/releases/latest). Free. Requires macOS 14 or later, Apple silicon or Intel. The [download page](https://editwitharya.app/download/) lists checksums, and the [install guide](https://editwitharya.app/install/) covers setup, assistant sign-in and updates.
+- **Build from source.** Run the full browser editor locally, use the Claude Code plugin, or build the native apps. See [Quick start for developers](#quick-start-for-developers).
+
+Help with import, playback, backups and export is at [editwitharya.app/help](https://editwitharya.app/help/).
+
+### Moving browser projects to the new domain
+
+The official website is https://editwitharya.app. Browser projects are stored per site address. Projects created at https://arya-beta-delta.vercel.app/editor/ stay at that address; opening the new domain does not move them. Keep the old editor open long enough to export your project backup, then import the backup at https://editwitharya.app/editor/. The old editor remains accessible for this migration.
 
 <p align="center">
   <img src="site/assets/product/edit-workspace.webp" alt="Arya Edit page with a scene from Tears of Steel: a viewer with a selected title, and a timeline with seven picture clips, linked dialogue, a location card and markers." width="900">
@@ -110,15 +126,6 @@ The Mac app and the local browser editor share the same project format and editi
 | AI assistant | Yes | Yes | No |
 | Where projects live | A folder you choose | A folder you choose | This browser's storage. Use backups. |
 
-## Get Arya
-
-| Option | Status |
-| --- | --- |
-| **Mac app** | Download the notarized DMG from [GitHub Releases](https://github.com/rubix-labs-hq/arya/releases/latest). Requires macOS 14 or newer, Apple silicon or Intel. Free. |
-| **Browser editor** | Try the hosted editor at [editwitharya.app/editor](https://editwitharya.app/editor/) in current Chrome or Edge. It has no assistant, transcription, captions, Figma or interchange (see [Where each feature runs](#where-each-feature-runs)). For everything, run it locally (see below). |
-| **iPhone, iPad and Mac App Store** | On the [App Store](https://apps.apple.com/us/app/arya-video-editor/id6826357116) for iPhone and iPad. The Mac App Store edition shares the same App Store record. From version 1.2.0, one Arya Pro purchase covers all three. See [Pricing](#pricing). |
-| **Build from source** | See [Quick start for developers](#quick-start-for-developers). |
-
 ## Pricing
 
 - **Mac download and browser editor.** Free, with no account, subscription, watermark or paid tier. The Mac download exports 4K and 8K, ProRes and HDR at no charge. The hosted browser editor has its own export limits; see [Where each feature runs](#where-each-feature-runs). Optional one-time tips on the [support page](https://editwitharya.app/support/) fund development. They start at $5 and unlock nothing.
@@ -129,9 +136,7 @@ The Mac app and the local browser editor share the same project format and editi
 
 Arya was called Reel during development. The Claude Code command (`/reel`), the project file (`reel.project.json`), the `ReelKit` module, the Xcode project and the bundle identifiers keep that name until a tested migration exists.
 
-### Moving browser projects to the new domain
-
-The official website is https://editwitharya.app. Browser projects are stored per site address. Projects created at https://arya-beta-delta.vercel.app/editor/ stay at that address; opening the new domain does not move them. Keep the old editor open long enough to export your project backup, then import the backup at https://editwitharya.app/editor/. The old editor remains accessible for this migration.
+The short path to a running editor: install the prerequisites, run the [install](#install) commands, then [run the browser editor](#run-the-browser-editor) on an empty folder.
 
 ### Prerequisites
 
