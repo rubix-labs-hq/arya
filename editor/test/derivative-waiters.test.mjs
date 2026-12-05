@@ -88,7 +88,7 @@ test('the server sends import proxies and pre-warmed filmstrips through the wait
   const fs = await import('node:fs')
   const server = fs.readFileSync(new URL('../server.mjs', import.meta.url), 'utf8')
   assert.match(server, /const proxyWaiters = createDerivativeWaiters\(\{ what: 'proxies', share: 2, maxWait: Infinity, admit: admitSourceDerivative \}\)/)
-  assert.match(server, /async function ensureProxy\(rel, asset\) \{\n  if \(!asset\?\.proxy \|\| fs\.existsSync\(path\.join\(ROOT, asset\.proxy\)\)\) return\n.*\n  const source = await cacheKey\(resolveMedia\(rel\)\)\n  return proxyWaiters\.run\(\(\) => makeProxy\(rel, asset, source\)\)\n\}/)
+  assert.match(server, /async function ensureProxy\(rel, asset\) \{\n  if \(!asset\?\.proxy \|\| fs\.existsSync\(path\.join\(ROOT, asset\.proxy\)\)\) return\n  return proxyWaiters\.run\(\(\) => makeProxy\(rel, asset\)\)\n\}/)
   assert.match(server, /if \(asset\.hasVideo && !asset\.proxy\) waitForSourceDerivative\(\(\) => filmstrip\(src\)\)\.catch\(\(\) => \{\}\)/)
   assert.equal(server.match(/processing\.submit\(\(\) => makeProxy/g), null, 'no proxy goes straight to the queue')
 })
