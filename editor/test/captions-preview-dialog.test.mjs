@@ -176,7 +176,7 @@ test('Media, Style and Caption track are labels of their selects', async t => {
   assert.equal(labelled(tree, 'Media'), 1); assert.equal(labelled(tree, 'Style'), 1)
   const confirmSource = source.slice(source.indexOf('function CaptionsConfirm('), source.indexOf('// ---------------------------------------------------------------- captions from a transcript'))
   const project = { fps: 30, tracks: [{ id: 'C1', kind: 'caption', clips: [] }] }
-  const Confirm = new Function('html', 'useStore', 'viewProject', 'store', 'useState', 'tc', 'edit', 'toast', 'set', `${confirmSource}; return CaptionsConfirm;`)(html, () => ({ version: 1 }), () => project, { project }, value => [value, () => {}], t => String(t), async () => ({}), () => {}, () => {})
+  const Confirm = new Function('html', 'useStore', 'viewProject', 'store', 'useState', 'useRef', 'useDialogFocus', 'tc', 'edit', 'toast', 'set', `${confirmSource}; return CaptionsConfirm;`)(html, () => ({ version: 1 }), () => project, { project }, value => [value, () => {}], value => ({ current: value }), () => {}, t => String(t), async () => ({}), () => {}, () => {})
   const props = { title: 'Captions from the transcript', items: [{ t: 0, end: 1, text: 'Hello' }], tracks: project.tracks, onClose() {} }
   const standalone = Confirm(props)
   assert.equal(labelled(standalone, 'Caption track'), 1); assert.equal(standalone.props.class, 'modal-back', 'on its own it still opens its own dialog')

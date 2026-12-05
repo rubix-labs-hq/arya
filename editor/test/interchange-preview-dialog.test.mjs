@@ -14,7 +14,7 @@ test('timeline import confirmation submits the reviewed project version and inpu
   const calls = [], updates = []
   let closed = false
   const preview = { version: 7, sourceHash: 'a'.repeat(64), project: { name: 'Reviewed', width: 1920, height: 1080, fps: 30, tracks: [], markers: [], assets: {} }, missing: [], warnings: [] }
-  const Confirm = new Function('html', 'useState', 'api', 'set', 'toast', 'tc', `${component}; return ImportConfirm;`)(html, value => [value, () => {}], async (route, body) => { calls.push({ route, body }); return { project: preview.project, version: 8 } }, value => updates.push(value), () => {}, () => '')
+  const Confirm = new Function('html', 'useState', 'useRef', 'useDialogFocus', 'api', 'set', 'toast', 'tc', `${component}; return ImportConfirm;`)(html, value => [value, () => {}], value => ({ current: value }), () => {}, async (route, body) => { calls.push({ route, body }); return { project: preview.project, version: 8 } }, value => updates.push(value), () => {}, () => '')
   const tree = Confirm({ rel: 'input.otio', preview, onClose: () => { closed = true } })
   await walk(tree).find(node => node.type === 'button' && node.props.class === 'danger').props.onClick()
   assert.deepEqual(calls, [{ route: '/api/interchange/import', body: { path: 'input.otio', apply: true, expectedVersion: 7, expectedInputHash: preview.sourceHash } }])
