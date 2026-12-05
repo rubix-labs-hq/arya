@@ -244,6 +244,34 @@ test('16 filmstrips asked for at once all arrive, an export still gets a slot, a
   await f.api('/api/jobs/cancel', { id: holding.id })
 })
 
+test('a damaged cached filmstrip is made again instead of failing every request', { timeout: 30000 }, async t => {
+  const f = await fixture(t)
+  const strip = () => f.api(`/api/strip?src=${encodeURIComponent('media/source.mp4')}&quality=high`)
+  let served = 0
+  const serve = setInterval(() => { for (; served < f.children.length; served++) { const child = f.children[served]; fs.writeFileSync(child.argv.at(-1), `strip ${served}`); child.emit('close', 0) } }, 5)
+  t.after(() => clearInterval(serve))
+  const first = await strip()
+  assert.equal(first.status, 200); assert.equal(f.children.length, 1)
+  const meta = path.join(f.root, path.dirname(first.body.url.replace(/^\/cache\//, '.reel/cache/')), 'strip.json')
+  // A crash or a sync tool can leave the cache record empty, cut short or not an object.
+  for (const damaged of ['', '{"url":"/cache/', 'null', '[]', '{"url":42}']) {
+    fs.writeFileSync(meta, damaged)
+    const before = f.children.length
+    const again = await strip()
+    assert.equal(again.status, 200, `strip.json ${JSON.stringify(damaged)} is a cache miss, not an error`)
+    assert.equal(again.body.url, first.body.url)
+    assert.equal(f.children.length, before + 1, 'the strip is made again')
+    assert.deepEqual(JSON.parse(fs.readFileSync(meta, 'utf8')), again.body, 'and the repaired record is saved')
+  }
+  // A record whose picture is gone would point the page at a missing image.
+  fs.rmSync(path.join(path.dirname(meta), 'strip.jpg'))
+  const restored = await strip()
+  assert.equal(restored.status, 200); assert.equal(f.children.length, 7, 'a strip whose picture is missing is made again')
+  assert.ok(fs.existsSync(path.join(path.dirname(meta), 'strip.jpg')))
+  const cached = await strip()
+  assert.equal(cached.status, 200); assert.equal(f.children.length, 7, 'a repaired record is served from the cache')
+})
+
 test('stopping worker connections cannot advertise replacement readiness', () => {
   const old = {}, replacement = {}, closed = []
   const oldClient = { role: 'worker', worker: old, res: { end: () => closed.push('old') } }
