@@ -1346,9 +1346,13 @@ public actor ReelBackend {
         return try ReelMetalRenderer(folder: folder, coreScriptURL: coreScript, fontURLs: urls)
     }
 
-    private func startNativeExport(_ b: [String: Any]) throws -> JSON {
-        if let expected = b["expectedProject"] as? String {
-            guard let project,
+    private func startNativeExport(_ request: [String: Any]) throws -> JSON {
+        var b = request
+        // The snapshot is a freshness precondition, not an export option. The
+        // processing lease already accounts for the current project it captures.
+        if let expected = b.removeValue(forKey: "expectedProject") as? String {
+            guard expected.utf8.count <= 32 * 1024 * 1024,
+                  let project,
                   let current = try JSON.parse(project) as? NSDictionary,
                   let captured = try JSON.parse(expected) as? NSDictionary,
                   current == captured else { throw APIError("The queued project changed. Start this export again with the current timeline.") }
