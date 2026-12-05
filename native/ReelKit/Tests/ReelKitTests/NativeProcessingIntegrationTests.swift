@@ -407,6 +407,7 @@ final class NativeProcessingIntegrationTests: XCTestCase {
         let core=try ReelCore(scriptURL:Support.core()); var p=parse(try core.newProject(name:"Native",options:"{\"width\":192,\"height\":128,\"fps\":10}"))
         p["assets"]=["media/tone.wav":["duration":0.5,"hasAudio":true]]
         p["comps"]=["k1":["width":192,"height":128,"fps":10,"tracks":[["id":"A1","kind":"audio","clips":[["id":"c1","kind":"audio","src":"media/tone.wav","start":0,"dur":0.5]]]]]]
+        p["name"] = String(repeating: "Timeline ", count: 120_000)
         try Data(JSON(any:p).text.utf8).write(to:folder.projectFile)
         let backend=try ReelBackend(folder:folder,coreScript:Support.core()) { _,_ in }; try await backend.start()
         let current = await backend.currentProject()
@@ -416,7 +417,16 @@ final class NativeProcessingIntegrationTests: XCTestCase {
         catch { XCTAssertTrue(error.localizedDescription.contains("queued project changed")) }
         let unregistered = parse(try await backend.handle(method:"GET",path:"/api/jobs",body:nil).text)
         XCTAssertTrue((unregistered["jobs"] as? [Any] ?? []).isEmpty)
-        let job=parse(try await backend.handle(method:"POST",path:"/api/export",body:"{\"comp\":\"k1\",\"name\":\"comp-audio\",\"preset\":\"audio-wav\"}").text)
+        XCTAssertGreaterThan(captured.utf8.count, 1024 * 1024)
+        var request: [String: Any] = ["comp": "k1", "name": "comp-audio", "preset": "audio-wav", "expectedProject": captured]
+        request["name"] = captured
+        do {
+            _ = try await backend.handle(method: "POST", path: "/api/export", body: JSON(any: request).text)
+            XCTFail("admitted oversized export options")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("processing request exceeds 1 MiB")) }
+        request["name"] = "comp-audio"
+        let job = parse(try await backend.handle(method: "POST", path: "/api/export", body: JSON(any: request).text).text)
+        XCTAssertNil((job["spec"] as? [String: Any])?["expectedProject"])
         let id=try XCTUnwrap(job["id"] as? String)
         let final=parse(try await backend.handle(method:"GET",path:"/api/jobs/wait?id=\(id)&timeout=60000",body:nil).text)
         XCTAssertEqual(final["state"] as? String,"done",final["error"] as? String ?? "")
