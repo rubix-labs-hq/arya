@@ -1,5 +1,6 @@
 [
   "404.html",
+  "assets/brand/apple-touch-icon.png",
   "assets/brand/icon.png",
   "assets/brand/icon.svg",
   "assets/brand/identity-board.png",
@@ -34,6 +35,7 @@
   "assets/product/shorts-workspace.webp",
   "assets/site.css",
   "assets/site.mjs",
+  "favicon.ico",
   "config.json",
   "download/index.html",
   "index.html",

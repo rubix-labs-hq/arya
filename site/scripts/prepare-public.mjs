@@ -4,6 +4,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
 
 const defaultRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
+// The site's section pages. Each is served at /<section>/ and nowhere else.
+export const sections = ['download', 'install', 'help', 'support', 'privacy', 'project']
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const relative = name => typeof name === 'string' && /^[A-Za-z0-9._/-]+$/.test(name) && !name.startsWith('/') && !name.split('/').some(part => !part || part === '.' || part === '..')
 async function confinedRead(root, name) {
@@ -31,7 +33,7 @@ export async function preparePublicOutput({ repoRoot = defaultRoot, outputRoot =
   const pages = JSON.parse(await confinedRead(root, 'site/public-files.json'))
   if (!Array.isArray(pages) || !pages.length) throw Error('Website allowlist is empty')
   for (const name of pages) {
-    if (!relative(name) || !(/^(?:index|404)\.html$/.test(name) || /^(?:download|install|help|support|privacy|project)\/index\.html$/.test(name) || ['config.json', 'robots.txt', 'llms.txt', 'llms-full.txt'].includes(name) || /^assets\/[A-Za-z0-9._/-]+\.(?:mjs|css|svg|png|jpg|webp|mp4|ttf|woff2?|json|txt)$/.test(name))) throw Error(`Unexpected website file: ${name}`)
+    if (!relative(name) || !(/^(?:index|404)\.html$/.test(name) || new RegExp(`^(?:${sections.join('|')})/index\\.html$`).test(name) || ['config.json', 'robots.txt', 'llms.txt', 'llms-full.txt', 'favicon.ico'].includes(name) || /^assets\/[A-Za-z0-9._/-]+\.(?:mjs|css|svg|png|jpg|webp|mp4|ttf|woff2?|json|txt)$/.test(name))) throw Error(`Unexpected website file: ${name}`)
     await add(`site/${name}`, name)
   }
   const indexing = JSON.parse(files.get('config.json')?.toString('utf8') ?? '{}').indexing === true
@@ -88,6 +90,10 @@ export async function preparePublicOutput({ repoRoot = defaultRoot, outputRoot =
     { src: '/((?!editor(?:/|$)).*)', headers: { 'Content-Security-Policy': marketing }, continue: true },
     { src: '/editor(?:/.*)?', headers: { 'Content-Security-Policy': editor, 'X-Robots-Tag': 'noindex, nofollow' }, continue: true },
     { src: '/assets/(.*)', headers: { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400' }, continue: true },
+    { src: '/favicon\\.ico', headers: { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400' }, continue: true },
+    // Each page has one address, the one in its canonical link and the sitemap. Without the slash a
+    // section would otherwise answer at a second URL with the same content.
+    { src: `^/(${sections.join('|')})$`, status: 308, headers: { Location: '/$1/' } },
     // Without the slash the editor page loads but its relative styles and scripts resolve against the site root.
     { src: '^/editor$', status: 308, headers: { Location: '/editor/' } },
     { handle: 'filesystem' }, { src: '/.*', dest: '/404.html', status: 404 },

@@ -4,6 +4,7 @@ import { readFile, writeFile, copyFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { renderIcons } from './render-icons.mjs';
 const require = createRequire(import.meta.url);
 const sharp = require('sharp');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -20,6 +21,7 @@ const [wordmarkWidth, wordmarkHeight] = bounds.slice(1).map(Number);
 for (const scale of [1, 2, 3]) {
   await sharp(resolve(root, 'site/assets/brand/wordmark.svg'), { density: 72 * scale }).resize(Math.round(wordmarkWidth * scale), Math.round(wordmarkHeight * scale)).png().toFile(resolve(root, `native/App/Shared/Assets.xcassets/AryaWordmark.imageset/arya-wordmark@${scale}x.png`));
 }
+await renderIcons(root);
 const manifestPath = resolve(root, 'editor/web/assets/brand/source-manifest.json');
 const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
 for (const entry of manifest.files) {
@@ -28,4 +30,4 @@ for (const entry of manifest.files) {
   entry.bytes = bytes.length;
 }
 await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
-console.log('Synchronized canonical SVGs, native wordmark scales and provenance manifest.');
+console.log('Synchronized canonical SVGs, browser and home screen icons, native wordmark scales and provenance manifest.');
