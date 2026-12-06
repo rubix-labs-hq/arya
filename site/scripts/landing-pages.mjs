@@ -245,7 +245,7 @@ ${ctaBand(
   const compareFaq = [
     ['Can I open Final Cut Pro or DaVinci Resolve timelines in Arya?', 'Yes. Arya imports and exports FCPXML (including .fcpxmld bundles) and OpenTimelineIO (OTIO). Resolve grades, Fusion compositions and Premiere XML/AAF do not import yet.'],
     ['How does Arya compare to CapCut for free editing?', pro
-      ? `Arya has zero watermarks, zero ads, no required account and no telemetry. The direct Mac download is completely free for all formats; ${scope.where.toLowerCase()}, editing and 1080p export are free while Arya Pro adds 4K–8K, ProRes and HDR.`
+      ? `Arya has zero watermarks, zero ads, no required account and no telemetry. The direct Mac download is completely free for all formats; ${scope.where.charAt(0).toLowerCase()}${scope.where.slice(1)}, editing and 1080p export are free while Arya Pro adds 4K–8K, ProRes and HDR.`
       : 'Arya has zero watermarks, zero ads, no required account and no telemetry, with local project folders you own.'],
     ['Can Arya replace After Effects or DaVinci Resolve completely?', 'Not for every studio pipeline. Arya covers timeline editing, node-based color grading, keyframe motion graphics, expressions, masks, track mattes and audio mixing in one app, but it has no planar tracker, no third-party plug-in host and no Premiere XML/AAF import.'],
     ['Can I try Arya before switching?', browserEditor

@@ -48,6 +48,9 @@ jobs:
         run: |
           npm ci
           npm test
+      - name: Verify optional feedback receiver
+        working-directory: services/feedback
+        run: npm test
       - name: Verify website build and behavior contracts
         run: |
           npm run build --prefix site
