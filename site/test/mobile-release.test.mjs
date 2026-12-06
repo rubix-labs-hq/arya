@@ -145,7 +145,7 @@ test('validated live mobile release enables the conditional App Store CTA and up
   assert.ok(pages.home.includes('Download on the App Store'));
   assert.ok(!pages.home.includes('iPhone and iPad builds are coming later.'));
   const download = pages.download;
-  assert.match(download, /App Store<\/h2>\s*<p class="edition-meta">iPhone and iPad · Version 1\.0\.5<\/p>\s*<p>Free to edit and export/);
+  assert.match(download, /App Store<\/h2><\/div>\s*<p class="edition-meta">iPhone and iPad · Version 1\.0\.5<\/p>\s*<p>Free to edit and export/);
   assert.ok(download.includes('<div id="mobile-action"><a class="button secondary" href="https://apps.apple.com/app/id6826357116?ct=site-download">Download on the App Store</a></div>'));
   assert.ok(!download.includes('is waiting for App Review'));
   // Each App Store button carries its own campaign token; no provider token is set yet.

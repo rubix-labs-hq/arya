@@ -275,9 +275,33 @@ test('high-intent landing pages, campaign attribution and device-aware conversio
   for(const [route,token] of [['mac','site-mac'],['ios','site-ios-hero'],['ai-editor','site-ai-editor'],['compare','site-compare'],['shorts','site-shorts'],['figma','site-figma']]){
     const html=await readFile(join(root,route,'index.html'),'utf8');
     assert.ok(llms.includes(`/${route}/`),`llms.txt missing /${route}/`);
+    if(config.release?.ready===true){
+      assert.ok(html.includes('id="download-next"'),`${route} missing post-click download notice`);
+    }
     if(config.mobileRelease?.ready===true){
       assert.ok(html.includes('name="apple-itunes-app"'),`${route} missing Smart App Banner`);
       assert.ok(html.includes(`ct=${token}`),`${route} missing App Store campaign token ${token}`);
     }
+  }
+  // Landing CTA rules must override .reading-surface/.article light-surface text and button styles.
+  assert.ok(css.indexOf('.reading-surface .landing-cta .button{background:var(--amber);color:var(--ink)') > css.indexOf('.reading-surface .button{background:var(--ink);color:var(--paper)}'));
+  assert.ok(css.indexOf('.reading-surface .landing-cta .button.secondary{') > css.indexOf('.reading-surface .button.secondary{'));
+  assert.ok(css.includes('.article .landing-cta p{color:var(--soft)'));
+  assert.ok(css.includes('.article .landing-cta-note a:not(.button){color:var(--amber)}'));
+  // Every /download/ edition card keeps .edition-head and places post-CTA items in .edition-more so the 5-row subgrid never overlaps.
+  const js=await readFile(join(root,'assets/site.mjs'),'utf8');
+  assert.ok(js.includes("closest?.('.edition-head')"),'recommended badge must mount inside .edition-head');
+  for(const [section] of download.matchAll(/<section class="edition"[\s\S]*?<\/section>/g)){
+    assert.ok(section.includes('<div class="edition-head">'),'edition card missing .edition-head');
+    const more=section.indexOf('<div class="edition-more">');
+    if(more>=0){
+      const beforeMore=section.slice(0,more);
+      assert.doesNotMatch(beforeMore,/id="download-next"|Mac installation guide/);
+    }
+  }
+  // No generated HTML page leaves unescaped ampersands inside href attributes.
+  for(const name of ['404.html',...routes.map(route=>join(route,'index.html'))]){
+    const html=await readFile(join(root,name),'utf8');
+    assert.doesNotMatch(html,/href="[^"]*&(?!(?:amp|lt|gt|quot|#39|#x[0-9a-fA-F]+);)[^"]*"/,`unescaped & in href in ${name}`);
   }
 });

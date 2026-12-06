@@ -145,7 +145,7 @@ export function homeFaqEntries({ releaseReady = false, version = null, mobileURL
   ];
 }
 
-export function productHome({ button, link, faq, stage, shots, figures, native, film = null, releaseURL = null, releaseReady = Boolean(releaseURL), publicSource = null, accessURL = null, browserEditor = null, mobileURL = null, mobileVersion = null, mobileProviderToken = null, pro = false, scope = storeScope(null, pro), contributionsConfigured = false, version = null, size = '104 MB', minimumOS = 'macOS 14', architectures = 'Apple silicon and Intel' }) {
+export function productHome({ esc = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char])), button, link, faq, stage, shots, figures, native, film = null, releaseURL = null, releaseReady = Boolean(releaseURL), publicSource = null, accessURL = null, browserEditor = null, mobileURL = null, mobileVersion = null, mobileProviderToken = null, pro = false, scope = storeScope(null, pro), contributionsConfigured = false, version = null, size = '104 MB', minimumOS = 'macOS 14', architectures = 'Apple silicon and Intel' }) {
   if (!Array.isArray(shots) || shots.length !== 4 || shots[0].id !== 'edit') throw new Error('The home gallery needs four verified captures, starting with Edit');
   const nativeIds = ['mac-color', 'mac-edit', 'ipad-color', 'iphone-edit', 'mac-color-inspector', 'mac-motion-inspector', 'mac-media-panel', 'ipad-color-inspector', 'iphone-deliver'];
   if (!native?.images || nativeIds.some(id => !native.images[id])) throw new Error('The home page needs every native capture listed in assets/product/native.json');
@@ -199,7 +199,7 @@ export function productHome({ button, link, faq, stage, shots, figures, native, 
     releaseReady && releaseURL
       ? `<a class="button" href="${releaseURL}" data-direct-download>Download Arya for Mac</a>`
       : button(action.href, action.label),
-    mobileURL ? button(appStoreCampaignURL(mobileURL, 'site-home-hero', mobileProviderToken), 'App Store for iPhone and iPad', 'secondary hero-ios') : '',
+    mobileURL ? button(esc(appStoreCampaignURL(mobileURL, 'site-home-hero', mobileProviderToken)), 'App Store for iPhone and iPad', 'secondary hero-ios') : '',
   ].join('');
 
   // The app on each device. iPad and iPhone screens appear only while the App Store release is live.
@@ -307,7 +307,7 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
   const platforms = [
     `<article class="platform"><h3>Mac</h3><p class="platform-state">${releaseReady ? `Arya ${version}, a ${size ? `${size} ` : ''}notarized universal DMG for ${minimumOS} or later.` : 'Private beta, by invitation.'}</p><ul><li>Local project folders with automatic proxies.</li><li>FCPXML and OpenTimelineIO interchange, with ProRes 4444 and PNG alpha export.</li><li>Assistant connections, Figma import and transcription with Apple Speech.</li></ul><div class="platform-links">${link(action.href, action.label)}${link('/mac/', 'Mac overview')}</div></article>`,
     mobileURL
-      ? `<article class="platform"><h3>iPhone and iPad</h3><p class="platform-state">Arya ${mobileVersion} for iPhone and iPad. ${pro ? proCopy.short : 'Free core editor.'}</p><ul>${pro ? `<li>${proCopy.free} ${proCopy.adds}</li><li>${proCopy.plans} ${proCopy.early}</li>` : ''}<li>${assistantCopy.card}</li><li>Add media from Files or Photos.</li><li>New projects are saved in Arya’s Projects folder in Files. You can also open project folders you choose.</li><li>Export from Deliver. Keep Arya active until the export finishes if your device does not support background export.</li></ul><div class="platform-links">${link(appStoreCampaignURL(mobileURL, 'site-home-platforms', mobileProviderToken), 'Download on the App Store')}${link('/ios/', 'iPhone and iPad overview')}</div></article>`
+      ? `<article class="platform"><h3>iPhone and iPad</h3><p class="platform-state">Arya ${mobileVersion} for iPhone and iPad. ${pro ? proCopy.short : 'Free core editor.'}</p><ul>${pro ? `<li>${proCopy.free} ${proCopy.adds}</li><li>${proCopy.plans} ${proCopy.early}</li>` : ''}<li>${assistantCopy.card}</li><li>Add media from Files or Photos.</li><li>New projects are saved in Arya’s Projects folder in Files. You can also open project folders you choose.</li><li>Export from Deliver. Keep Arya active until the export finishes if your device does not support background export.</li></ul><div class="platform-links">${link(esc(appStoreCampaignURL(mobileURL, 'site-home-platforms', mobileProviderToken)), 'Download on the App Store')}${link('/ios/', 'iPhone and iPad overview')}</div></article>`
       : `<article class="platform"><h3>iPhone and iPad</h3><p class="platform-state">Coming later. There is no public mobile download or TestFlight link yet.</p><ul><li>iPad and iPhone builds share the project format.</li></ul><div class="platform-links">${link('/ios/', 'iPhone and iPad overview')}</div></article>`,
     browserEditor ? `<article class="platform"><h3>Browser</h3><p class="platform-state">Free editing and export in Chrome and Edge. No install.</p><ul><li>Exports up to five minutes in supported formats.</li><li>Timeline editing, color grading, motion and audio, with projects kept in your browser profile.</li><li>No AI assistant, Figma import, transcription or captions.</li></ul><div class="platform-links">${link(browserEditor, 'Open browser editor')}</div></article>` : '',
   ].join('');
@@ -321,7 +321,7 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
     releaseReady && releaseURL
       ? `<a class="button" href="${releaseURL}" data-direct-download>Download Arya for Mac</a>`
       : '',
-    mobileURL ? button(appStoreCampaignURL(mobileURL, 'site-home-assistant', mobileProviderToken), 'App Store for iPhone and iPad', 'secondary hero-ios') : '',
+    mobileURL ? button(esc(appStoreCampaignURL(mobileURL, 'site-home-assistant', mobileProviderToken)), 'App Store for iPhone and iPad', 'secondary hero-ios') : '',
   ].join('');
 
   return `<section class="hero">
@@ -403,7 +403,7 @@ ${faq(faqEntries)}
 <section class="layer-study-section wrap" aria-label="Editable-layer illustration"><details class="layer-study"><summary>Explore the editable-layer illustration<span>An interactive brand study</span></summary><div class="layer-study-body"><noscript><p>Layer controls need JavaScript. The artwork remains available to view.</p></noscript><p>Afterlight is a separate illustration of editable layers. It does not run the Arya application or call an agent.</p>${stage}</div></details></section>
 <section class="closing wrap" aria-labelledby="closing-heading">
 <div class="closing-copy"><h2 id="closing-heading">${mobileURL ? 'Start your first cut.' : 'Start cutting on your Mac.'}</h2><p class="closing-meta">${releaseReady ? `Arya ${version} for Mac is a ${size ? `${size} ` : ''}notarized universal DMG for ${minimumOS} or later.${mobileURL ? ` Arya ${mobileVersion} for iPhone and iPad is on the App Store.` : ''}${pro && mobileURL ? ` Arya is MIT licensed, and the Mac download is free. ${scope.store}` : ' Arya is free and MIT licensed.'}` : releaseLine}${browserEditor ? ` ${assistantCopy.hostedLimit}` : ''}</p></div>
-<div class="closing-actions">${button(action.href, action.label)}${mobileURL ? button(appStoreCampaignURL(mobileURL, 'site-home-closing', mobileProviderToken), 'Download on the App Store', 'secondary closing-ios') : ''}${browserEditor ? button(browserEditor, 'Open browser editor (limited)', 'secondary') : ''}</div>
+<div class="closing-actions">${button(action.href, action.label)}${mobileURL ? button(esc(appStoreCampaignURL(mobileURL, 'site-home-closing', mobileProviderToken)), 'Download on the App Store', 'secondary closing-ios') : ''}${browserEditor ? button(browserEditor, 'Open browser editor (limited)', 'secondary') : ''}</div>
 ${contributionsConfigured ? (pro && mobileURL ? `<p class="closing-support">The Mac download and the browser editor are free to use. If Arya helps your work, you can <a href="/support/">support its development</a> with a one-time contribution. ${scope.where}, Arya Pro also funds development.</p>` : '<p class="closing-support">Arya is free to use. If it helps your work, you can <a href="/support/">support its development</a> with a one-time contribution.</p>') : ''}
 </section>`;
 }

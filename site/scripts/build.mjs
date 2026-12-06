@@ -56,7 +56,7 @@ const storeDetails = pro
 // Each edition card has four shared rows (name, version, summary, button). Everything after the
 // button goes in .edition-more, so opening a disclosure in one card moves nothing in the others.
 const mobileSection = `<section class="edition" aria-labelledby="mobile">
-<h2 id="mobile" data-edition="ios">App Store</h2>
+<div class="edition-head"><h2 id="mobile" data-edition="ios">App Store</h2></div>
 <p class="edition-meta">${mobilePlatforms}${mobileReady ? ` · Version ${esc(mobileVersion)}` : ''}</p>
 <p>${mobileReady ? (pro ? `${scope.store} ${proCopy.direct}` : 'Free to edit and export. Optional tips support development.') : (mobileVersion ? `Version ${esc(mobileVersion)}${mobileBuild} is waiting for App Review. It will be free to download once approved.` : 'Public downloads are coming later.')}</p>
 <div id="mobile-action">${mobileReady ? button(esc(appStoreCampaignURL(mobileURL, 'site-download', mobileProviderToken)), 'Download on the App Store', 'secondary') : ''}</div>
@@ -127,7 +127,7 @@ const accessBlock = accessURL
   ? `<div class="access-card" id="access-form-area"><h2 id="access">Request beta access</h2><p>Requests go to the form below, hosted by a separate service with its own privacy terms.</p>${button(esc(accessURL), 'Open the request form <span aria-hidden="true">↗</span>')}</div>`
   : `<form class="access-card" id="access-form" novalidate aria-labelledby="access" aria-describedby="access-placeholder"><h2 id="access">Beta access</h2><p class="placeholder-flag" id="access-placeholder"><strong>Placeholder.</strong> This form is not connected yet. Nothing you type is sent or stored.</p><noscript><p>This form needs JavaScript and is not connected yet.</p></noscript><label for="access-email">Email</label><input disabled id="access-email" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" required aria-describedby="access-state"><label for="access-tools">What do you edit with today?</label><select disabled id="access-tools" name="tools"><option value="">Choose one</option><option>Final Cut Pro</option><option>Premiere Pro</option><option>DaVinci Resolve</option><option>After Effects</option><option>Opus Clip</option><option>Something else</option></select><label for="access-project">What would you make first? <span class="optional">Optional</span></label><textarea disabled id="access-project" name="project" rows="3" maxlength="600"></textarea><button class="button" type="submit" disabled>Request access</button><p class="form-state" id="access-state" role="status"></p></form>`;
 const homeFaq = homeFaqEntries({ releaseReady, version: config.release.version, mobileURL, mobileVersion, pro, scope, publicSource, accessURL, browserEditor });
-const home = productHome({ button, link, faq, stage, shots, figures, native, film, releaseURL: releaseURL && esc(releaseURL), releaseReady, publicSource, accessURL, browserEditor, mobileURL, mobileVersion, mobileProviderToken, pro, scope, contributionsConfigured, version: config.release.version, size: config.release.size, minimumOS: config.release.minimumOS, architectures: config.release.architectures });
+const home = productHome({ esc, button, link, faq, stage, shots, figures, native, film, releaseURL: releaseURL && esc(releaseURL), releaseReady, publicSource, accessURL, browserEditor, mobileURL, mobileVersion, mobileProviderToken, pro, scope, contributionsConfigured, version: config.release.version, size: config.release.size, minimumOS: config.release.minimumOS, architectures: config.release.architectures });
 const download = `<section class="page-hero download-hero"><div class="wrap">
 <h1>${releaseReady ? 'Download Arya' : 'Arya editions and beta access'}</h1><p class="lead">${[
   releaseReady ? `Download the free Mac installer for ${esc(config.release.minimumOS)} or later.` : '',
@@ -138,13 +138,12 @@ const download = `<section class="page-hero download-hero"><div class="wrap">
 <div class="reading-surface"><div class="wrap download-layout">
 <div class="edition-grid">
 <section class="edition" aria-labelledby="mac">
-<h2 id="mac" data-edition="mac">Mac download</h2>
+<div class="edition-head"><h2 id="mac" data-edition="mac">Mac download</h2></div>
 <p class="edition-meta" id="release-state" role="status">${releaseStatus}</p>
 <p id="release-description">${releaseDescription}</p>
 <div id="release-action">${releaseReady ? button(esc(releaseURL), 'Download Arya for Mac') : ''}</div>
-<p class="download-next" id="download-next" role="status" aria-live="polite" hidden></p>
-${releaseReady ? '<p><a href="/install/">Mac installation guide</a></p>' : ''}
-<div class="edition-more"><p class="edition-meta" id="requirements">${esc(config.release.minimumOS)} or later · ${esc(config.release.architectures)}</p>
+<div class="edition-more"><p class="download-next" id="download-next" role="status" aria-live="polite" hidden></p>
+${releaseReady ? '<p><a href="/install/">Mac installation guide</a></p>' : ''}<p class="edition-meta" id="requirements">${esc(config.release.minimumOS)} or later · ${esc(config.release.architectures)}</p>
 <details class="download-details" id="release-details"${releaseReady ? '' : ' hidden'}>
 <summary>Download details and checksum</summary>
 <p>Signed and notarized DMG<span id="release-size">${config.release.size ? ` · ${esc(config.release.size)}` : ''}</span>.</p>
@@ -156,7 +155,7 @@ ${releaseReady && publicSource ? `<p><a href="${esc(publicSource)}/releases/tag/
 </section>
 ${mobileSection}
 ${browserEditor ? `<section class="edition" aria-labelledby="browser">
-<h2 id="browser" data-edition="browser">Browser editor</h2>
+<div class="edition-head"><h2 id="browser" data-edition="browser">Browser editor</h2></div>
 <p class="edition-meta">Chrome and Edge · No install</p>
 <p>Free editing and export. Supports H.264, HEVC, WAV and AAC exports up to five minutes. No assistant, Figma import or transcription.</p>
 ${button(browserEditor, 'Open browser editor', 'secondary')}
