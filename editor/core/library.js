@@ -733,7 +733,8 @@ export function applyLibraryOp(p, op, ctx) {
     // and the composition menu call the placed copy the same thing.
     const rename = clip.kind === 'comp' ? renamed.get(clip.comp) : null
     if (rename && (clip.label === undefined || clip.label === rename.from)) clip.label = rename.to
-    clip.start = ctx.snapToFrame(start, p.fps)
+    if (ctx.setClipStart) ctx.setClipStart(clip, ctx.snapToFrame(start, p.fps), p.fps)
+    else clip.start = ctx.snapToFrame(start, p.fps)
     track.clips.push(clip); track.clips.sort((a, b) => a.start - b.start); created.push(clip.id)
   } else {
     const c = find(p, op.id, op.comp).clip

@@ -45,7 +45,7 @@ test('a ripple delete that starts on a clip\'s first frame leaves no sub-frame c
   // What the assistant sent: frames 272 to 325.
   const result = applyOps(takes(), [{ op: 'delete_range', from: 9.066666666666666, to: 10.833333333333334, tracks: ['V1', 'A1'], ripple: true }])
   const p = result.project
-  assert.deepEqual(row(p, 'V1'), ['c1 0+4.3333 in 0', 'c2 4.3333+4.7333 in 6.4', 'c3 9.0666+3.0666 in 14.9667', 'c4 12.1332+2 in 30'])
+  assert.deepEqual(row(p, 'V1'), ['c1 0+4.3333 in 0', 'c2 4.3333+4.7333 in 6.4', 'c3 9.0666+3.06657 in 14.9667', 'c4 12.13317+2 in 30'])
   assert.deepEqual(clips(p, 'A1').map(c => [c.start, c.dur, c.in]), clips(p, 'V1').map(c => [c.start, c.dur, c.in]), 'the linked sound is cut the same way')
   assert.ok(shortest(p) >= FRAME / 2, `no clip is shorter than half a frame (shortest ${shortest(p)})`)
   assert.deepEqual(holes(p, 'V1'), []); assert.deepEqual(holes(p, 'A1'), [])
@@ -56,7 +56,7 @@ test('a ripple delete that starts on a clip\'s first frame leaves no sub-frame c
 
 test('the same range without ripple leaves the rest of the clip at the end of the range', () => {
   const p = applyOps(takes(), [{ op: 'delete_range', from: 9.066666666666666, to: 10.833333333333334, tracks: ['V1', 'A1'], ripple: false }]).project
-  assert.deepEqual(row(p, 'V1'), ['c1 0+4.3333 in 0', 'c2 4.3333+4.7333 in 6.4', 'c3 10.83333+3.0666 in 14.9667', 'c4 13.8999+2 in 30'])
+  assert.deepEqual(row(p, 'V1'), ['c1 0+4.3333 in 0', 'c2 4.3333+4.7333 in 6.4', 'c3 10.83333+3.06657 in 14.9667', 'c4 13.8999+2 in 30'])
   assert.ok(shortest(p) >= FRAME / 2)
 })
 
@@ -84,9 +84,9 @@ test('a clip that lies inside the range by less than half a frame at both ends i
 
 test('a long clip on another track is split at the frame, and every clip stays in step', () => {
   const p = applyOps(takes(), [{ op: 'delete_range', from: 9.066666666666666, to: 10.833333333333334, ripple: true }]).project
-  // The music bed spans the range, so it is split in two parts that meet.
-  assert.deepEqual(row(p, 'A2'), ['c5 0+9.0667 in 0', 'c6 9.0667+9.1667 in 10.8333'])
-  assert.deepEqual(row(p, 'V1'), ['c1 0+4.3333 in 0', 'c2 4.3333+4.7333 in 6.4', 'c3 9.0666+3.0666 in 14.9667', 'c4 12.1332+2 in 30'])
+  // The music bed spans the range, so it is split in two parts that meet on the 5-decimal frame grid.
+  assert.deepEqual(row(p, 'A2'), ['c5 0+9.06667 in 0', 'c6 9.06667+9.16666 in 10.8333'])
+  assert.deepEqual(row(p, 'V1'), ['c1 0+4.3333 in 0', 'c2 4.3333+4.7333 in 6.4', 'c3 9.0666+3.06657 in 14.9667', 'c4 12.13317+2 in 30'])
   assert.ok(shortest(p) >= FRAME / 2)
 })
 
@@ -110,5 +110,5 @@ test('inserting on a clip\'s first frame moves the whole clip instead of leaving
   assert.ok(shortest(p) >= FRAME / 2, `shortest ${shortest(p)}: ${row(p, 'V1').join(' | ')}`)
   assert.deepEqual(clips(p, 'V1').map(c => c.id).slice(0, 2), ['c1', 'c2'])
   assert.equal(clips(p, 'V1').length, 5, 'four takes and the inserted clip')
-  assert.equal(clips(p, 'V1').find(c => c.id === 'c3').dur, 4.8332, 'the take after the insert keeps its length to within 0.0001 s')
+  assert.equal(clips(p, 'V1').find(c => c.id === 'c3').dur, 4.83323, 'the take after the insert keeps its length to within 0.0001 s')
 })

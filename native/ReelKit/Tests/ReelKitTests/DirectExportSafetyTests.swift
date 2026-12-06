@@ -258,7 +258,10 @@ final class DirectExportSafetyTests: XCTestCase {
         try await fixture("source-between-chunks") { root, backend, _ in
             let source = root.appendingPathComponent("source.wav")
             try self.original.write(to: source)
-            try await self.reference(backend, source: "source.wav")
+            _ = try await backend.editOperations(ops: JSON(any: [
+                ["op": "import", "assets": ["source.wav": ["assetKind": "audio", "hasAudio": true, "duration": 1]]],
+                ["op": "append", "src": "source.wav", "track": "A1", "dur": 1],
+            ]))
             _ = try await backend.saveExport(job: nil, name: "renders/partial.png", position: 0, data: self.first)
             try self.second.write(to: source)
             await self.rejects { _ = try await backend.saveExport(job: nil, name: "renders/partial.png", position: UInt64(self.first.count), data: self.second, done: true) }

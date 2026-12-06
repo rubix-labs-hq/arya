@@ -261,44 +261,108 @@ private func projectHasLUT(_ value: Any) -> Bool {
 private func activeRangeLUTPaths(_ project: [String: Any], from: Double, to: Double) -> Set<String> {
     var paths = Set<String>()
     let comps = project["comps"] as? [String: Any] ?? [:]
-    var visitedComps = Set<String>()
+    let rootFPS = max(1, project.number("fps", 30))
+    var activeComps = Set<String>()
     func addGrade(_ grade: [String: Any]) {
         if let path = grade["lut"] as? String, !path.isEmpty { paths.insert(path) }
     }
-    func inspectClip(_ clip: [String: Any]) {
-        guard !clip.isEmpty, !["null", "audio", "caption"].contains(clip.string("kind")) else { return }
+    func compLength(_ comp: [String: Any]) -> Double {
+        let explicit = comp.number("duration", 0)
+        if explicit > 0 { return explicit }
+        var end = 0.0
+        for track in comp["tracks"] as? [[String: Any]] ?? [] {
+            for clip in track["clips"] as? [[String: Any]] ?? [] {
+                end = max(end, clip.number("start") + clip.number("dur"))
+            }
+        }
+        return end > 0 ? end : 5
+    }
+    func inspectClip(_ clip: [String: Any], overlap: (Double, Double)?, trackFPS: Double) {
+        guard !clip.isEmpty, clip["enabled"] as? Bool != false, !["null", "audio", "caption"].contains(clip.string("kind")) else { return }
         let nodes = clip.object("nodes"), list = nodes["list"] as? [[String: Any]] ?? []
         if clip.string("kind") == "adjustment" || list.isEmpty { addGrade(clip.object("grade")) }
         else {
-            for node in list {
+            let links = nodes["links"] as? [[String: Any]] ?? []
+            let byID = Dictionary(list.compactMap { node -> (String, [String: Any])? in
+                let id = node.string("id")
+                return id.isEmpty ? nil : (id, node)
+            }, uniquingKeysWith: { _, latest in latest })
+            var reachable: [[String: Any]] = []
+            if let outputID = list.first(where: { $0.string("type") == "output" })?.string("id"), !outputID.isEmpty {
+                var visited = Set<String>()
+                func visitNode(_ id: String) {
+                    guard visited.insert(id).inserted, let node = byID[id] else { return }
+                    for link in links where link.string("to") == id {
+                        let fromID = link.string("from")
+                        if byID[fromID] != nil { visitNode(fromID) }
+                    }
+                    reachable.append(node)
+                }
+                visitNode(outputID)
+            } else {
+                reachable = list
+            }
+            for node in reachable {
                 let type = node.string("type")
                 if node["enabled"] as? Bool == false && type != "source" { continue }
-                if ["source", "primary", "corrector", "key", "lut"].contains(type) { addGrade(node.object("grade")) }
+                if type == "lut" {
+                    if let path = node["lut"] as? String, !path.isEmpty { paths.insert(path) }
+                } else if type == "primary" {
+                    addGrade(clip.object("grade"))
+                } else if ["source", "corrector", "key"].contains(type) {
+                    addGrade(node.object("grade"))
+                }
             }
         }
         if clip.string("kind") == "comp" {
             let compID = clip.string("comp")
-            if !compID.isEmpty, visitedComps.insert(compID).inserted, let comp = comps[compID] as? [String: Any] {
-                inspectTracks(comp["tracks"] as? [[String: Any]] ?? [], range: nil)
-            }
-        }
-    }
-    func inspectTracks(_ tracks: [[String: Any]], range: (Double, Double)?) {
-        let videoTracks = tracks.filter { $0.string("kind", "video") != "audio" }
-        let hasSolo = videoTracks.contains { $0["solo"] as? Bool == true }
-        for track in videoTracks {
-            if track["enabled"] as? Bool == false { continue }
-            if hasSolo && track["solo"] as? Bool != true { continue }
-            for clip in track["clips"] as? [[String: Any]] ?? [] {
-                if let (startBound, endBound) = range {
-                    let clipStart = clip.number("start"), clipDur = clip.number("dur")
-                    let transPad = clip.object("transitionIn").number("dur") + clip.object("transitionOut").number("dur") + 1
-                    if clipStart + clipDur + transPad < startBound || clipStart - transPad > endBound { continue }
+            if !compID.isEmpty, activeComps.insert(compID).inserted, let comp = comps[compID] as? [String: Any] {
+                defer { activeComps.remove(compID) }
+                let len = compLength(comp)
+                let compFPS = max(1, comp.number("fps", trackFPS))
+                var innerRange: (Double, Double)? = nil
+                if let (t0, t1) = overlap, t1 > t0 {
+                    let clipStart = clip.number("start")
+                    let rawSpeed = clip.number("speed", 1)
+                    let speed = rawSpeed > 0 ? rawSpeed : 1
+                    let cIn = clip.number("in", 0)
+                    let ct0 = cIn + (t0 - clipStart) * speed
+                    let ct1 = cIn + (t1 - clipStart) * speed
+                    if clip["reverse"] as? Bool == true {
+                        innerRange = (max(0, len - ct1), min(len, len - ct0))
+                    } else {
+                        innerRange = (max(0, ct0), min(len, ct1))
+                    }
                 }
-                inspectClip(clip)
+                inspectTracks(comp["tracks"] as? [[String: Any]] ?? [], range: innerRange, fps: compFPS)
             }
         }
     }
-    inspectTracks(project["tracks"] as? [[String: Any]] ?? [], range: (from, to))
+    func inspectTracks(_ tracks: [[String: Any]], range: (Double, Double)?, fps: Double) {
+        let videoTracks = tracks.filter { $0.string("kind", "video") == "video" }
+        for track in videoTracks {
+            if track["hidden"] as? Bool == true { continue }
+            let enabledClips = (track["clips"] as? [[String: Any]] ?? []).filter { $0["enabled"] as? Bool != false }
+            for (index, clip) in enabledClips.enumerated() {
+                let clipStart = clip.number("start"), clipDur = clip.number("dur"), clipEnd = clipStart + clipDur
+                let ownTrans = clip.object("transitionIn").number("dur")
+                let activeStart = ownTrans > 0 ? clipStart - ownTrans / 2 : clipStart
+                var activeEnd = ownTrans > 0 ? max(clipEnd, clipStart + ownTrans / 2) : clipEnd
+                for (otherIndex, other) in enabledClips.enumerated() where otherIndex != index {
+                    let trans = other.object("transitionIn").number("dur")
+                    if trans > 0, abs(clipEnd - other.number("start")) < 1.5 / fps {
+                        activeEnd = max(activeEnd, other.number("start") + trans / 2)
+                    }
+                }
+                var overlap: (Double, Double)? = nil
+                if let (startBound, endBound) = range {
+                    if activeEnd <= startBound + 1e-4 || activeStart >= endBound - 1e-4 { continue }
+                    overlap = (max(startBound, activeStart), min(endBound, activeEnd))
+                }
+                inspectClip(clip, overlap: overlap, trackFPS: fps)
+            }
+        }
+    }
+    inspectTracks(project["tracks"] as? [[String: Any]] ?? [], range: (from, to), fps: rootFPS)
     return paths
 }

@@ -43,7 +43,10 @@ final class NativeExportAudioCacheTests: XCTestCase {
         try await backend.start()
         do {
             _ = try await backend.handle(method: "POST", path: "/api/new", body: #"{"name":"Owned cache fixture","width":64,"height":64,"fps":1}"#)
-            _ = try await backend.editOperations(ops: JSON(any: [["op": "import", "assets": ["source.wav": ["assetKind": "audio", "duration": 1, "hasAudio": true, "channels": 2]]]]))
+            _ = try await backend.editOperations(ops: JSON(any: [
+                ["op": "import", "assets": ["source.wav": ["assetKind": "audio", "duration": 1, "hasAudio": true, "channels": 2]]],
+                ["op": "append", "src": "source.wav", "track": "A1", "dur": 1],
+            ]))
             let reply = try await backend.handle(method: "POST", path: "/api/export", body: #"{"renderer":"webcodecs","preset":"audio-wav","name":"Owned","range":{"in":0,"out":1}}"#)
             let job = parse(reply.text), id = try XCTUnwrap(job["id"] as? String)
             var admitted = false

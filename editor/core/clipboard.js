@@ -107,7 +107,15 @@ export function pasteClips(p, op, nextId) {
       clip.link = links.get(clip.link)
     }
     clip.id = `c${first + i}`
-    clip.start = Math.round(Math.round((at + offset) * p.fps) / p.fps * 100000) / 100000
+    const startFrame = Math.round((at + offset) * p.fps)
+    const oldEnd = (Number.isFinite(clip.start) ? clip.start : 0) + clip.dur
+    const onGrid = Number.isFinite(clip.start) && Math.abs(clip.start - Math.round(clip.start * p.fps) / p.fps) <= 1e-4 && Math.abs(oldEnd - Math.round(oldEnd * p.fps) / p.fps) <= 1e-4
+    const frames = onGrid ? Math.round(oldEnd * p.fps) - Math.round(clip.start * p.fps) : null
+    clip.start = Math.round(startFrame / p.fps * 100000) / 100000
+    if (frames != null && frames >= 1) {
+      const end = Math.round((startFrame + frames) / p.fps * 100000) / 100000
+      clip.dur = Math.round((end - clip.start) * 100000) / 100000
+    }
   })
   if (strict) {
     const byID = new Map([...current, ...plans.map(p => p.clip)].map(c => [c.id, c]))

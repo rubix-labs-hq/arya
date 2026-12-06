@@ -19,18 +19,22 @@ const refused = (p, op, message) => {
   assert.deepEqual(p, before, 'a refused edit leaves the project as it was')
 }
 
-// A clip moved to frame 31 at 30 fps starts at 1.0333. The playhead on that frame is 1.03333.
+// A clip moved to frame 31 at 30 fps starts on the 5-decimal frame grid at 1.03333.
 const onFrame31 = () => applyOps(seed([{ op: 'append', src: 'still.mp4', track: 'V1', dur: 10 }]), [{ op: 'move', id: 'c1', start: 31 / 30 }]).project
 
 test('a cut on a clip\'s first or last frame cuts nothing', () => {
   const p = onFrame31()
-  assert.deepEqual(row(p, 'V1'), ['c1 1.0333+10'])
+  assert.deepEqual(row(p, 'V1'), ['c1 1.03333+10'])
   for (const op of [{ op: 'blade', id: 'c1', at: 1.03333 }, { op: 'blade', at: 1.03333 }, { op: 'split', id: 'c1', at: 1.03333 }, { op: 'blade', id: 'c1', at: 11.03333 }]) {
     const r = applyOps(p, [op])
-    assert.deepEqual(row(r.project, 'V1'), ['c1 1.0333+10'], JSON.stringify(op))
+    assert.deepEqual(row(r.project, 'V1'), ['c1 1.03333+10'], JSON.stringify(op))
     assert.deepEqual(r.created, [])
     assert.match(r.log.join('\n'), /nothing to cut/)
   }
+  // A legacy 4-decimal clip starting at 1.0333 is also protected from a sub-frame cut on frame 31.
+  const legacy = structuredClone(p)
+  track(legacy, 'V1').clips[0].start = 1.0333
+  assert.deepEqual(applyOps(legacy, [{ op: 'blade', id: 'c1', at: 1.03333 }]).created, [])
 })
 
 test('a cut one frame inside a clip still makes two clips', () => {
@@ -49,15 +53,15 @@ test('a freeze on a clip\'s first frame holds before the clip instead of on top 
 })
 
 test('a freeze on the last frame of a clip that ends off the frame grid holds after the whole clip', () => {
-  // 100 frames at 3x end at 1.1111, a third of a frame past frame 33 (1.1).
+  // 100 frames at 3x end at 1.11111, a third of a frame past frame 33 (1.1).
   let p = seed([{ op: 'append', src: 'still.mp4', track: 'V1', dur: 100 / 30 }, { op: 'append', src: 'still.mp4', track: 'V1', dur: 2 }])
   p = applyOps(p, [{ op: 'speed', id: 'c1', speed: 3 }]).project
   const [first, second] = track(p, 'V1').clips
-  assert.equal(first.dur, 1.1111)
+  assert.equal(first.dur, 1.11111)
   const r = applyOps(p, [{ op: 'freeze', id: 'c1', at: 1.1, dur: 2 }]).project
   const clips = track(r, 'V1').clips
   assert.deepEqual(clips.map(c => c.freeze !== undefined), [false, true, false])
-  assert.equal(clips[0].dur, 1.1111, 'the clip keeps its length')
+  assert.equal(clips[0].dur, 1.11111, 'the clip keeps its length')
   for (let i = 1; i < clips.length; i++) assert.ok(clips[i].start >= clipEnd(clips[i - 1]) - 1e-4, `${row(r, 'V1')}`)
   assert.equal(round4(clips[2].start - second.start), 2, 'the next clip moves by the hold')
 })

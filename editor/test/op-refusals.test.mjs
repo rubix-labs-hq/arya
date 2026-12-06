@@ -153,12 +153,12 @@ test('a copy with a null start lands where a copy with no start does', () => {
 })
 
 test('a clip added after one that ends between frames starts on the next frame', () => {
-  // 100 frames at 3x end at 1.1111, a third of a frame past frame 33 (1.1).
+  // 100 frames at 3x end at 1.11111, a third of a frame past frame 33 (1.1).
   let p = applyOps(blank(), [{ op: 'append', src: 'still.mp4', track: 'V1', dur: 100 / 30 }]).project
   p = applyOps(p, [{ op: 'speed', id: 'c1', speed: 3 }]).project
-  assert.equal(clip(p, 'c1').dur, 1.1111)
-  assert.deepEqual(row(sound(applyOps(p, [{ op: 'append', src: 'still.mp4', track: 'V1', dur: 2 }]).project), 'V1'), ['c1 0+1.1111', 'c2 1.13333+2'])
-  assert.deepEqual(row(sound(applyOps(p, [{ op: 'duplicate', id: 'c1' }]).project), 'V1'), ['c1 0+1.1111', 'c2 1.1333+1.1111'])
+  assert.equal(clip(p, 'c1').dur, 1.11111)
+  assert.deepEqual(row(sound(applyOps(p, [{ op: 'append', src: 'still.mp4', track: 'V1', dur: 2 }]).project), 'V1'), ['c1 0+1.11111', 'c2 1.13333+2'])
+  assert.deepEqual(row(sound(applyOps(p, [{ op: 'duplicate', id: 'c1' }]).project), 'V1'), ['c1 0+1.11111', 'c2 1.13333+1.11111'])
   // A clip that ends on a frame still gets its neighbour on that frame.
   assert.deepEqual(row(applyOps(base(), [{ op: 'append', src: 'still.mp4', track: 'V2', dur: 2 }]).project, 'V2'), ['c3 0+4', 'c4 4+2'])
 })

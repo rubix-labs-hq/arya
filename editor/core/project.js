@@ -116,13 +116,13 @@ export function compDuration(comp) {
   let end = 0
   for (const track of comp?.tracks ?? []) for (const c of track.clips) end = Math.max(end, c.start + c.dur)
 
-  return round(end || 5, 4)
+  return round(end || 5, 5)
 }
 
 /** The project-shaped view of a composition: its own tracks, size and rate, the project's media. */
-// Denoise, deshake and optical-flow retime point the clip at a processed copy and keep the original
-// in these fields only so the step can be undone. A render never reads it.
-const RETAINED_ORIGINALS = new Set(['noiseReduction', 'deshake', 'retime'])
+// Denoise, deshake, optical-flow retime and person-masking point the clip at a processed copy and
+// keep the original in these fields only so the step can be undone. A render never reads it.
+const RETAINED_ORIGINALS = new Set(['noiseReduction', 'deshake', 'retime', 'magicMask'])
 
 /**
  * Project-relative files the project names. By default: all of Media with its preview copies, and
@@ -613,7 +613,7 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
   const out = []
   for (const c of track.clips) {
     const end = clipEnd(c)
-    if (end <= from || c.start >= to) {
+    if (end <= from + 1e-9 || c.start >= to - 1e-9) {
       out.push(c)
       continue
     }
@@ -628,14 +628,14 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
         tail.link = split.links.get(c.link)
       }
       const cut = to - c.start
-      tail.start = round(to, 5)
-      tail.dur = round(end - to)
+      tail.start = snapStart(to, p.fps)
+      tail.dur = round(Math.max(1e-5, snapEdge(end, p.fps) - tail.start), 5)
       if (timed(c) && backward(c)) c.in = round(c.in + (end - from) * (c.speed ?? 1))
       else if (timed(tail)) tail.in = round((c.in ?? 0) + cut * (c.speed ?? 1))
       shiftKeys(tail, -cut)
       delete tail.fadeIn
       delete tail.transitionIn
-      c.dur = round(from - c.start)
+      c.dur = round(Math.max(1e-5, snapEdge(from, p.fps) - c.start), 5)
       boundCaptionWords(c, p.fps)
       boundCaptionWords(tail, p.fps)
       delete c.fadeOut
@@ -645,7 +645,7 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
     }
     if (keepHead) {
       if (timed(c) && backward(c)) c.in = round(c.in + (end - from) * (c.speed ?? 1))
-      c.dur = round(from - c.start)
+      c.dur = round(Math.max(1e-5, snapEdge(from, p.fps) - c.start), 5)
       boundCaptionWords(c, p.fps)
       out.push(c)
       continue
@@ -655,8 +655,8 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
       const cut = to - c.start
       if (timed(c) && !backward(c)) c.in = round((c.in ?? 0) + cut * (c.speed ?? 1))
       shiftKeys(c, -cut)
-      c.start = round(to, 5)
-      c.dur = round(end - to)
+      c.start = snapStart(to, p.fps)
+      c.dur = round(Math.max(1e-5, snapEdge(end, p.fps) - c.start), 5)
       boundCaptionWords(c, p.fps)
       out.push(c)
     }
@@ -665,13 +665,12 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
   sortTrack(track)
 }
 
-// Clip starts keep 5 decimals and lengths 4, so the clip after a cut on frame 65 at 30 fps starts at
-// 2.16667 while the clip before it ends at 2.1667. A clip that starts within 0.0001 s before a
-// ripple point counts as after it, or a ripple edit on the head of such a cut would leave its tail behind.
+// Clip starts keep 5 decimals (and legacy projects may have 4-decimal edges), so a clip that starts
+// within 0.0001 s before a ripple point counts as after it and moves with the ripple.
 const AFTER_EPS = 1e-4
 
-function shiftAfter(track, from, delta, except) {
-  for (const c of track.clips) if (c !== except && c.start >= from - AFTER_EPS) c.start = round(Math.max(0, c.start + delta))
+function shiftAfter(track, from, delta, except, fps) {
+  for (const c of track.clips) if (c !== except && c.start >= from - AFTER_EPS) setClipStart(c, c.start + delta, fps)
 }
 
 /**
@@ -699,7 +698,7 @@ function rippleTracks(p, plans, unlinked = false) {
       }
     }
   }
-  for (const [c, delta] of shift) c.start = round(Math.max(0, c.start + delta))
+  for (const [c, delta] of shift) setClipStart(c, c.start + delta, p.fps)
   for (const t of p.tracks) sortTrack(t)
 }
 
@@ -715,15 +714,38 @@ function mergeSpans(spans) {
 }
 
 const halfFrame = p => p.fps > 0 ? 0.5 / p.fps : 0
+// Frame-grid helpers: edges on the grid keep the 5-decimal frame time round(k / fps, 5) so
+// repeated edits never accumulate 4-decimal rounding drift, while genuine off-grid edges (such as
+// 100 frames at 3x) and legacy 4-decimal clip edges keep 5-decimal precision without introducing
+// holes against untouched neighbours. 2e-5 s covers sums/differences of two 5-decimal frame times
+// (max 1e-5 s) while staying below legacy 4-decimal offsets (3.3e-5 s and up).
+const onFrameGrid = (t, fps, eps = 2e-5) => Number.isFinite(fps) && fps > 0 && Math.abs(t - Math.round(t * fps) / fps) <= eps
+const snapEdge = (t, fps, eps = 2e-5) => (onFrameGrid(t, fps, eps) ? snapToFrame(t, fps) : round(t, 5))
+const snapStart = (t, fps) => snapEdge(Math.max(0, t), fps)
+const spanDur = (start, dur, fps) => {
+  const f0 = Math.round(start * fps)
+  const frames = Math.max(1, Math.round(dur * fps))
+  return round(snapToFrame((f0 + frames) / fps, fps) - start, 5)
+}
+function setClipStart(clip, nextStart, fps) {
+  const frames = onFrameGrid(clip.start, fps) && onFrameGrid(clipEnd(clip), fps)
+    ? Math.round(clipEnd(clip) * fps) - Math.round(clip.start * fps)
+    : null
+  clip.start = snapStart(nextStart, fps)
+  if (frames != null && frames >= 1 && onFrameGrid(clip.start, fps)) {
+    const startFrame = Math.round(clip.start * fps)
+    clip.dur = round(snapToFrame((startFrame + frames) / fps, fps) - clip.start, 5)
+  }
+}
 // A generated clip (color, adjustment) starts at or after 0 and lasts at least one frame.
 // null counts as not given: tool calls send it for optional fields.
 const creationStart = (start, fps) => {
   if (start != null && !Number.isFinite(start)) throw new Error('start must be a finite time')
   return snapToFrame(Math.max(0, start ?? 0), fps)
 }
-const creationDur = (dur, fallback, fps) => {
+const creationDur = (start, dur, fallback, fps) => {
   if (dur != null && !Number.isFinite(dur)) throw new Error('dur must be a finite length')
-  return snapToFrame(Math.max(1 / fps, dur ?? fallback), fps)
+  return spanDur(start, Math.max(1 / fps, dur ?? fallback), fps)
 }
 /** "a video", "an audio", "an image": a kind with its article, for messages. */
 const kindName = kind => `${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}`
@@ -796,12 +818,14 @@ function moveEdge(clip, edge, d, fps) {
   // A reversed media clip reads its source from the end, so its right edge owns `in`.
   if (edge === 'right') {
     if (timed(clip) && backward(clip)) clip.in = round(clip.in - d * (clip.speed ?? 1))
-    clip.dur = round(clip.dur + d)
+    const nextEnd = snapEdge(clipEnd(clip) + d, fps)
+    clip.dur = round(Math.max(1e-5, nextEnd - clip.start), 5)
   } else {
     if (timed(clip) && !backward(clip)) clip.in = round(clip.in + d * (clip.speed ?? 1))
     shiftKeys(clip, -d)
-    clip.start = round(clip.start + d)
-    clip.dur = round(clip.dur - d)
+    const end = clipEnd(clip)
+    clip.start = snapStart(clip.start + d, fps)
+    clip.dur = round(Math.max(1e-5, snapEdge(end, fps) - clip.start), 5)
   }
   boundCaptionWords(clip, fps)
 }
@@ -841,7 +865,12 @@ function makeClips(p, op, at, trackId) {
   const requested = op.dur ?? (op.out != null ? op.out - inPoint : kind === 'image' ? 5 : available)
   const dur = Math.max(minDur, Math.min(requested, available))
   const id = nextId(p, 'c')
-  const clip = { id, kind, src: op.src, start: snapToFrame(at, p.fps), dur: snapToFrame(dur, p.fps), ...(kind === 'video' || kind === 'audio' ? { in: inPoint } : {}), ...structuredClone(op.set ?? {}) }
+  const start = snapToFrame(at, p.fps)
+  const f0 = Math.round(start * p.fps)
+  const maxFrames = Number.isFinite(available) ? Math.max(1, Math.floor(available * p.fps + 1e-4)) : Infinity
+  const frames = Math.min(maxFrames, Math.max(1, Math.round(dur * p.fps)))
+  const clipDur = round(snapToFrame((f0 + frames) / p.fps, p.fps) - start, 5)
+  const clip = { id, kind, src: op.src, start, dur: clipDur, ...(kind === 'video' || kind === 'audio' ? { in: inPoint } : {}), ...structuredClone(op.set ?? {}) }
   const clips = [{ clip, track: trackId }]
   if (kind === 'video' && asset?.hasAudio && op.audio !== false) {
     // The sound goes on the first unlocked audio track with room for it, so it never lands on top of
@@ -1001,9 +1030,9 @@ export function applyOps(source, ops) {
               const spanning = tt.clips.filter(c => c.start < at && clipEnd(c) > at)
               for (const c of spanning) clearRange(p, tt, at, at + 1e-9, created, split)
             }
-            if (t === track) for (const tt of p.tracks) if (!tt.locked) shiftAfter(tt, at, dur)
+            if (t === track) for (const tt of p.tracks) if (!tt.locked) shiftAfter(tt, at, dur, undefined, p.fps)
           } else if (op.op === 'overwrite') {
-            clearRange(p, t, at, at + dur, created, split)
+            clearRange(p, t, at, clipEnd(clip), created, split)
           }
           t.clips.push(clip)
           sortTrack(t)
@@ -1013,7 +1042,7 @@ export function applyOps(source, ops) {
         break
       }
       case 'add_title': {
-        const start = creationStart(op.start, p.fps), dur = creationDur(op.dur, 4, p.fps)
+        const start = creationStart(op.start, p.fps), dur = creationDur(start, op.dur, 4, p.fps)
         const track = visualCreationTrack(p, op.track, true, { start, dur })
         const id = nextId(p, 'c')
         const clip = {
@@ -1032,18 +1061,20 @@ export function applyOps(source, ops) {
         break
       }
       case 'add_color': {
+        const start = creationStart(op.start, p.fps), dur = creationDur(start, op.dur, 3, p.fps)
         const track = visualCreationTrack(p, op.track)
         const id = nextId(p, 'c')
-        track.clips.push({ id, kind: 'color', color: op.color ?? '#202020', start: creationStart(op.start, p.fps), dur: creationDur(op.dur, 3, p.fps), ...(op.set ?? {}) })
+        track.clips.push({ id, kind: 'color', color: op.color ?? '#202020', start, dur, ...(op.set ?? {}) })
         sortTrack(track)
         created.push(id)
         log.push(`added color ${id}`)
         break
       }
       case 'adjustment': {
-        const track = visualCreationTrack(p, op.track, true, { start: creationStart(op.start, p.fps), dur: creationDur(op.dur, 5, p.fps) })
+        const start = creationStart(op.start, p.fps), dur = creationDur(start, op.dur, 5, p.fps)
+        const track = visualCreationTrack(p, op.track, true, { start, dur })
         const id = nextId(p, 'c')
-        track.clips.push({ id, kind: 'adjustment', label: 'Adjustment', start: creationStart(op.start, p.fps), dur: creationDur(op.dur, 5, p.fps), ...(op.set ?? {}) })
+        track.clips.push({ id, kind: 'adjustment', label: 'Adjustment', start, dur, ...(op.set ?? {}) })
         sortTrack(track)
         created.push(id)
         log.push(`added adjustment layer ${id}`)
@@ -1075,7 +1106,7 @@ export function applyOps(source, ops) {
         // The group stops where its earliest clip reaches 0, so the sound of a J cut and its picture
         // move by the same amount and stay in sync.
         const delta = Math.max(snapToFrame(Math.max(0, op.start), p.fps) - clip.start, -Math.min(...movers.map(m => m.clip.start)))
-        for (const m of movers) m.clip.start = round(Math.max(0, m.clip.start + delta))
+        for (const m of movers) setClipStart(m.clip, m.clip.start + delta, p.fps)
         if (op.track && op.track !== track.id) {
           const target = trackOf(p, op.track)
           if (target.kind !== track.kind) throw new Error(`cannot move ${kindName(track.kind)} clip onto ${target.kind} track ${target.id}`)
@@ -1123,16 +1154,25 @@ export function applyOps(source, ops) {
             if (backward(clip)) start = Math.max(start, end - (sourceLength(p, clip) - (clip.in ?? 0)) / speed)
             else if (timed(clip) && clip.in + (start - clip.start) * speed < 0) start = clip.start - clip.in / speed
             if (!op.ripple) start = Math.max(0, start)
-            const shift = start - clip.start
+            const nextStart = snapEdge(start, p.fps)
+            const shift = nextStart - clip.start
             if (timed(clip) && !backward(clip)) clip.in = round(clip.in + shift * speed)
             shiftKeys(clip, -shift)
             const originalStart = clip.start
-            clip.start = round(op.ripple ? originalStart : start)
-            clip.dur = round(end - start)
-            if (op.ripple) plans.push({ track, from: end, delta: -shift, except: clip })
+            if (op.ripple) {
+              const nextEnd = snapEdge(originalStart + (end - nextStart), p.fps)
+              clip.start = snapStart(originalStart, p.fps)
+              clip.dur = round(Math.max(1e-5, nextEnd - clip.start), 5)
+              plans.push({ track, from: end, delta: -shift, except: clip })
+            } else {
+              clip.start = Math.max(0, nextStart)
+              clip.dur = round(Math.max(1e-5, snapEdge(end, p.fps) - clip.start), 5)
+            }
           } else {
             const maxDur = backward(clip) && timed(clip) ? clip.dur + (clip.in ?? 0) / speed : (sourceLength(p, clip) - (clip.in ?? 0)) / speed
-            const nextDur = round(Math.max(minDur, Math.min(to - clip.start, maxDur)))
+            const rawEnd = Math.max(clip.start + minDur, Math.min(to, clip.start + maxDur))
+            const nextEnd = snapEdge(rawEnd, p.fps)
+            const nextDur = round(Math.max(1e-5, nextEnd - clip.start), 5)
             const change = nextDur - clip.dur
             if (backward(clip) && timed(clip)) clip.in = round(Math.max(0, clip.in - change * speed))
             clip.dur = nextDur
@@ -1141,7 +1181,7 @@ export function applyOps(source, ops) {
           sortTrack(track)
           boundCaptionWords(clip, p.fps)
         }
-        for (const part of parts) apply(part, round(edgeOf(part.clip) + delta))
+        for (const part of parts) apply(part, snapEdge(edgeOf(part.clip) + delta, p.fps))
         rippleTracks(p, plans, op.unlinked)
         log.push(`trimmed ${op.id} ${op.edge} to ${round(op.to, 3)}s${op.ripple ? ' (ripple)' : ''}${op.unlinked ? ' (unlinked)' : ''}`)
         break
@@ -1207,7 +1247,7 @@ export function applyOps(source, ops) {
           ...edges.map(([x, edge]) => edgeBounds(p, x.track, x.clip, edge, moving, minDur)),
         ]
         const d = clampDelta(op.delta, bounds)
-        for (const { clip } of sliders) clip.start = round(clip.start + d)
+        for (const { clip } of sliders) setClipStart(clip, clip.start + d, p.fps)
         for (const [x, edge] of edges) moveEdge(x.clip, edge, d, p.fps)
         for (const t of p.tracks) sortTrack(t)
         log.push(`slid ${op.id} by ${round(d, 3)}s`)
@@ -1228,18 +1268,19 @@ export function applyOps(source, ops) {
           if (!(at - clip.start >= tiny && clipEnd(clip) - at >= tiny)) continue
           cuts++
           const id = nextId(p, 'c')
+          const origEnd = clipEnd(clip)
           const head = at - clip.start
           const tail = structuredClone(clip)
           tail.id = id
           tail.start = at
-          tail.dur = round(clip.dur - head)
+          tail.dur = round(Math.max(1e-5, snapEdge(origEnd, p.fps) - at), 5)
           // A reversed clip plays its source backwards, so its head holds the later footage.
           if (timed(clip) && backward(clip)) clip.in = round(clip.in + tail.dur * (clip.speed ?? 1))
           else if (timed(tail)) tail.in = round((clip.in ?? 0) + head * (clip.speed ?? 1))
           shiftKeys(tail, -head)
           delete tail.fadeIn
           delete tail.transitionIn
-          clip.dur = round(head)
+          clip.dur = round(Math.max(1e-5, at - clip.start), 5)
           boundCaptionWords(clip, p.fps)
           boundCaptionWords(tail, p.fps)
           delete clip.fadeOut
@@ -1290,7 +1331,7 @@ export function applyOps(source, ops) {
           if (track.locked || (op.tracks && !op.tracks.includes(track.id))) continue
           const [start, end] = rangeOnClipEdges(p, track, from, to)
           clearRange(p, track, start, end, created, split)
-          if (op.ripple !== false) shiftAfter(track, end, -(end - start))
+          if (op.ripple !== false) shiftAfter(track, end, -(end - start), undefined, p.fps)
         }
         log.push(`removed ${round(from, 3)}–${round(to, 3)}s${op.ripple !== false ? ' (ripple)' : ''}`)
         break
@@ -1319,7 +1360,7 @@ export function applyOps(source, ops) {
           copy.id = nextId(p, 'c')
           if (link) copy.link = link
           else delete copy.link
-          copy.start = round(Math.max(0, g.clip.start + delta))
+          setClipStart(copy, g.clip.start + delta, p.fps)
           g.track.clips.push(copy)
           sortTrack(g.track)
           duplicated.add(g.clip)
@@ -1367,17 +1408,24 @@ export function applyOps(source, ops) {
         const anchorEnd = anchor ? clipEnd(anchor.clip) : 0
         const retime = ({ track, clip }) => {
           const oldEnd = clipEnd(clip), oldDur = clip.dur, old = clip.speed ?? 1, speed = newSpeed(clip)
-          clip.dur = round((clip.dur * old) / speed)
+          let rawDur = (clip.dur * old) / speed
           clip.speed = speed
           if (op.reverse !== undefined) clip.reverse = op.reverse || undefined
           const len = sourceLength(p, clip)
-          if (Number.isFinite(len)) clip.dur = round(Math.min(clip.dur, (len - (clip.in ?? 0)) / speed))
+          if (Number.isFinite(len)) rawDur = Math.min(rawDur, (len - (clip.in ?? 0)) / speed)
+          rawDur = Math.max(minDur, rawDur)
+          const speedEps = Math.max(2e-5, 6e-6 * (old / speed))
+          const scaledEnd = snapEdge(clip.start + rawDur, p.fps, speedEps)
+          const scaled = round(Math.max(1e-5, scaledEnd - clip.start), 5)
           if (op.ripple === false) {
-            const scaled = clip.dur
-            clip.dur = round(Math.max(minDur, Math.min(clip.dur, nextStart(track, clip, oldEnd) - clip.start)))
+            const clampedEnd = snapEdge(Math.max(clip.start + minDur, Math.min(scaledEnd, nextStart(track, clip, oldEnd))), p.fps)
+            clip.dur = round(Math.max(1e-5, clampedEnd - clip.start), 5)
             // A reversed clip reads its `in` at its right edge, so a shorter tail moves `in` with it.
             if (timed(clip) && backward(clip) && clip.dur < scaled) clip.in = round(clip.in + (scaled - clip.dur) * speed)
-          } else if (clip.dur > oldDur || op.ripple === true) plans.push({ track, from: oldEnd, delta: clip.dur - oldDur, except: clip })
+          } else {
+            clip.dur = scaled
+            if (clip.dur > oldDur || op.ripple === true) plans.push({ track, from: oldEnd, delta: clip.dur - oldDur, except: clip })
+          }
           boundCaptionWords(clip, p.fps)
         }
         if (anchor) retime(anchor)
@@ -1402,8 +1450,9 @@ export function applyOps(source, ops) {
             if ((bound === 0) === (slope > 0)) from = Math.max(from, t)
             else to = Math.min(to, t)
           }
-          clip.start = round(from)
-          clip.dur = round(Math.max(minDur, to - from))
+          clip.start = snapStart(from, p.fps)
+          const nextEnd = snapEdge(Math.max(from + minDur, to), p.fps)
+          clip.dur = round(Math.max(1e-5, nextEnd - clip.start), 5)
           clip.in = round(Math.max(0, at(backward(clip) ? clip.start + clip.dur : clip.start)))
           if (op.ripple !== false && (op.ripple === true || clipEnd(a) > anchorEnd)) plans.push({ track, from: sync.end, delta: clipEnd(a) - anchorEnd, except: clip })
           boundCaptionWords(clip, p.fps)
@@ -1432,19 +1481,20 @@ export function applyOps(source, ops) {
         const look = freezeLook(p, clip, at - clip.start)
         // A hold on a clip's first or last frame is not a cut (split skips it). It goes before or
         // after the whole clip, at the clip's own edge, so nothing overlaps when that edge is off the frame grid.
-        const place = at - clip.start < tiny ? clip.start : clipEnd(clip) - at < tiny ? round(clipEnd(clip)) : at
+        const place = at - clip.start < tiny ? clip.start : clipEnd(clip) - at < tiny ? snapEdge(clipEnd(clip), p.fps) : at
+        const holdDur = onFrameGrid(place, p.fps) && onFrameGrid(hold, p.fps) ? spanDur(place, hold, p.fps) : round(hold, 5)
         // Split in place against the active scope so freezing works identically inside nested compositions.
         const logged = log.length
         applyOne({ op: 'split', id: clip.id, at })
         // On a clip's edge there is no cut to report: the hold is the whole edit.
         if (log[logged]?.startsWith('nothing to cut')) log.splice(logged, 1)
         const id = nextId(p, 'c')
-        const frame = { ...look, id, kind: 'video', start: place, dur: hold, in: held, freeze: held, mute: true, label: 'Freeze' }
+        const frame = { ...look, id, kind: 'video', start: place, dur: holdDur, in: held, freeze: held, mute: true, label: 'Freeze' }
         const t2 = trackOf(p, track.id)
         // The hold is an insert: everything from the freeze point on, linked audio included, moves later together.
         // Half a frame early, so a clip that starts on this frame (a freeze on a clip's first frame,
         // which is not split) moves with the rest instead of staying under the hold.
-        for (const tt of p.tracks) if (!tt.locked) shiftAfter(tt, Math.min(at, place) - tiny, hold)
+        for (const tt of p.tracks) if (!tt.locked) shiftAfter(tt, Math.min(at, place) - tiny, holdDur, undefined, p.fps)
         t2.clips.push(frame)
         sortTrack(t2)
         created.push(id)
@@ -1612,10 +1662,10 @@ export function applyOps(source, ops) {
           const delta = Math.max(cursor - clip.start, -Math.min(clip.start, ...partners.map(l => l.clip.start)))
           if (delta < 0) {
             for (const l of partners) {
-              l.clip.start = round(Math.max(0, l.clip.start + delta))
+              setClipStart(l.clip, l.clip.start + delta, p.fps)
               touched.add(l.track)
             }
-            clip.start = round(clip.start + delta)
+            setClipStart(clip, clip.start + delta, p.fps)
           }
           cursor = Math.max(cursor, clipEnd(clip))
         }
@@ -1654,7 +1704,7 @@ export function applyOps(source, ops) {
         break
       }
       default:
-        if (!applyLibraryOp(p, op, { log, created, snapToFrame, round }) && !applyMotionOp(p, op, { log, created, clipOf, minDur })) throw new Error(`unknown op ${op.op}`)
+        if (!applyLibraryOp(p, op, { log, created, snapToFrame, round, setClipStart }) && !applyMotionOp(p, op, { log, created, clipOf, minDur })) throw new Error(`unknown op ${op.op}`)
     }
   }
 }
@@ -1889,10 +1939,11 @@ function applyMotionOp(p, op, ctx) {
       if (!comp) throw new Error(`no composition ${op.target}`)
       const here = p.compId ?? (p.__rootTracks ? Object.keys(p.comps).find(k => p.comps[k].tracks === p.tracks) : null)
       if (here && compContains(p, op.target, here)) throw new Error('a composition cannot contain itself')
-      const dur = creationDur(op.dur, compDuration(comp), p.fps)
+      const start = timeOf()
+      const dur = creationDur(start, op.dur, compDuration(comp), p.fps)
       const track = videoTrack(dur)
       const id = nextId(p, 'c')
-      track.clips.push({ id, kind: 'comp', comp: op.target, start: timeOf(), dur, in: 0, label: comp.name, ...(op.set ?? {}) })
+      track.clips.push({ id, kind: 'comp', comp: op.target, start, dur, in: 0, label: comp.name, ...(op.set ?? {}) })
       sortTrack(track)
       created.push(id)
       log.push(`placed composition ${op.target} as ${id}`)
@@ -1938,13 +1989,18 @@ function applyMotionOp(p, op, ctx) {
           tracks.push(tt)
         }
         track.clips = track.clips.filter(c => c !== clip)
-        tt.clips.push({ ...clip, start: round(clip.start - t0) })
+        const inner = { ...clip }
+        setClipStart(inner, clip.start - t0, p.fps)
+        tt.clips.push(inner)
       }
       tracks.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
       for (const tt of tracks) sortTrack(tt)
-      p.comps[id] = { id, name: op.name ?? 'Precomp', width: p.width, height: p.height, fps: p.fps, duration: round(t1 - t0), background: 'transparent', markers: [], tracks }
+      const compStart = snapStart(t0, p.fps)
+      const compEnd = snapEdge(t1, p.fps)
+      const compDur = round(Math.max(1e-5, compEnd - compStart), 5)
+      p.comps[id] = { id, name: op.name ?? 'Precomp', width: p.width, height: p.height, fps: p.fps, duration: snapEdge(t1 - t0, p.fps), background: 'transparent', markers: [], tracks }
       const clipId = nextId(p, 'c')
-      host.clips.push({ id: clipId, kind: 'comp', comp: id, start: round(t0), dur: round(t1 - t0), in: 0, label: p.comps[id].name })
+      host.clips.push({ id: clipId, kind: 'comp', comp: id, start: compStart, dur: compDur, in: 0, label: p.comps[id].name })
       sortTrack(host)
       created.push(id, clipId)
       log.push(`precomposed ${uniqueIds.join(', ')} into ${id} (${clipId})`)
@@ -1957,10 +2013,12 @@ function applyMotionOp(p, op, ctx) {
       if (!Number.isFinite(dur) || dur <= 0) throw new Error('shape duration must be a finite positive number')
       const type = op.shape?.type ?? 'rect'
       if (!Object.hasOwn(SHAPE_DEFAULTS, type)) throw new Error(`shape type must be one of ${Object.keys(SHAPE_DEFAULTS).join(', ')}`)
-      const track = videoTrack(Math.max(minDur, dur))
+      const start = timeOf()
+      const snappedDur = spanDur(start, Math.max(minDur, dur), p.fps)
+      const track = videoTrack(snappedDur)
       const id = nextId(p, 'c')
       const shape = { ...structuredClone(DEFAULT_SHAPE), ...SHAPE_DEFAULTS[type], ...structuredClone(op.shape ?? {}), type }
-      track.clips.push({ id, kind: 'shape', start: timeOf(), dur: snapToFrame(Math.max(minDur, dur), p.fps), shape, label: op.name ?? `${type[0].toUpperCase()}${type.slice(1)}`, ...structuredClone(op.set ?? {}) })
+      track.clips.push({ id, kind: 'shape', start, dur: snappedDur, shape, label: op.name ?? `${type[0].toUpperCase()}${type.slice(1)}`, ...structuredClone(op.set ?? {}) })
       sortTrack(track)
       created.push(id)
       log.push(`added ${type} shape ${id}`)
@@ -1968,10 +2026,11 @@ function applyMotionOp(p, op, ctx) {
       return true
     }
     case 'add_null': {
-      const dur = creationDur(op.dur, 10, p.fps)
+      const start = timeOf()
+      const dur = creationDur(start, op.dur, 10, p.fps)
       const track = videoTrack(dur)
       const id = nextId(p, 'c')
-      track.clips.push({ id, kind: 'null', start: timeOf(), dur, label: op.name ?? 'Null', ...structuredClone(op.set ?? {}) })
+      track.clips.push({ id, kind: 'null', start, dur, label: op.name ?? 'Null', ...structuredClone(op.set ?? {}) })
       sortTrack(track)
       created.push(id)
       log.push(`added null ${id}`)
@@ -2147,10 +2206,11 @@ function applyMotionOp(p, op, ctx) {
       const offsets = op.offsets ?? srcs.map(() => 0)
       const angles = srcs.map((src, i) => ({ src, offset: offsets[i] ?? 0, label: op.labels?.[i] ?? `Angle ${i + 1}` }))
       const dur = Math.min(...angles.map(a => (p.assets[a.src].duration ?? 10) - a.offset))
-      const length = creationDur(op.dur, dur, p.fps)
+      const start = timeOf()
+      const length = creationDur(start, op.dur, dur, p.fps)
       const track = videoTrack(length)
       const id = nextId(p, 'c')
-      track.clips.push({ id, kind: 'multicam', angles, cuts: [{ t: 0, angle: 0 }], audioAngle: op.audioAngle ?? 0, start: timeOf(), dur: length, in: 0, label: op.name ?? 'Multicam' })
+      track.clips.push({ id, kind: 'multicam', angles, cuts: [{ t: 0, angle: 0 }], audioAngle: op.audioAngle ?? 0, start, dur: length, in: 0, label: op.name ?? 'Multicam' })
       sortTrack(track)
       created.push(id)
       log.push(`multicam ${id} with ${angles.length} angles`)
@@ -2190,7 +2250,7 @@ function applyMotionOp(p, op, ctx) {
       if (op.style) deepMerge(track.style, op.style)
       if (op.burnIn !== undefined) track.burnIn = Boolean(op.burnIn)
       const single = op.op === 'add_caption' ? creationStart(op.start, p.fps) : 0
-      const items = op.op === 'add_caption' ? [{ t: single, end: single + creationDur(op.dur, 2, p.fps), text: op.text ?? '' }] : op.items ?? []
+      const items = op.op === 'add_caption' ? [{ t: single, end: single + creationDur(single, op.dur, 2, p.fps), text: op.text ?? '' }] : op.items ?? []
       if (!Array.isArray(items)) throw new Error('items must be a list of {t, end, text}')
       for (const [i, it] of items.entries()) {
         if (!Number.isFinite(it?.t)) throw new Error(`items[${i}] needs a finite time in t`)
@@ -2202,8 +2262,11 @@ function applyMotionOp(p, op, ctx) {
         const it = given.t < 0 ? { ...given, t: 0, end: given.end ?? given.t + 2 } : given
         const id = nextId(p, 'c')
         const start = snapToFrame(it.t, p.fps)
+        const dur = it.end != null
+          ? round(snapToFrame(Math.max(Math.round(start * p.fps) + 1, Math.round(it.end * p.fps)) / p.fps, p.fps) - start, 5)
+          : spanDur(start, 2, p.fps)
         const words = Array.isArray(it.words) ? it.words.map(w => ({ ...structuredClone(w), t: round(w.t - start), end: round(w.end - start) })) : undefined
-        track.clips.push({ id, kind: 'caption', text: String(it.text ?? ''), start, dur: snapToFrame(Math.max(minDur, (it.end ?? it.t + 2) - it.t), p.fps), ...(words ? { words } : {}), ...(it.source ? { source: structuredClone(it.source) } : {}), ...(it.style ? { style: structuredClone(it.style) } : {}) })
+        track.clips.push({ id, kind: 'caption', text: String(it.text ?? ''), start, dur, ...(words ? { words } : {}), ...(it.source ? { source: structuredClone(it.source) } : {}), ...(it.style ? { style: structuredClone(it.style) } : {}) })
         created.push(id)
       }
       sortTrack(track)

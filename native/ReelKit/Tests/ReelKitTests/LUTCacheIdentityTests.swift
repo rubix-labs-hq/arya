@@ -140,4 +140,93 @@ final class LUTCacheIdentityTests: XCTestCase {
         for component in samples.rgba.prefix(3) { XCTAssertEqual(component, 0, accuracy: 1.0 / 255) }
     }
 
+    func testLongExportOver240FramesCapturesLUTNodeAndPrimaryNodeLUTAndSkipsHiddenOrDisabledLUTs() async throws {
+        let root = try Support.tempFolder("lut-long-export-nodes")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = ProjectFolder(root: root)
+        try Data(cube(0).utf8).write(to: folder.output("node-look.cube"))
+        try Data(cube(1).utf8).write(to: folder.output("primary-look.cube"))
+        let renderer = try ReelMetalRenderer(folder: folder, coreScriptURL: Support.core())
+        let core = try ReelCore(scriptURL: Support.core())
+        // 10 s at 25 fps = 250 frames (> 240 frame threshold where export uses activeRangeLUTPaths).
+        // Clips 1 and 4 have no LUTs so frame 0 and frame 249 do not mask missing snapshot entries.
+        let project = try core.applyOps(
+            project: core.newProject(name: "Long LUT export", options: #"{"width":32,"height":18,"fps":25}"#),
+            ops: ##"""
+                [
+                    {"op":"add_color","track":"V1","color":"#ffffff","start":0,"dur":2},
+                    {"op":"add_color","track":"V1","color":"#ffffff","start":2,"dur":3},
+                    {"op":"node_add","id":"c2","node":{"type":"lut","lut":"node-look.cube"}},
+                    {"op":"add_color","track":"V1","color":"#ffffff","start":5,"dur":3,"set":{"grade":{"lut":"primary-look.cube"}}},
+                    {"op":"node_add","id":"c3","node":{"type":"corrector"}},
+                    {"op":"add_color","track":"V1","color":"#ffffff","start":8,"dur":2}
+                ]
+                """##
+        ).project
+        let spec = try ReelNativeExportSpec(body: #"{"preset":"gif","width":32,"fps":25,"name":"long-lut"}"#)
+        let url = try await renderer.export(project: project, spec: spec)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testLongExportOver240FramesIgnoresVideoTrackSoloAndSkipsDisabledOrHiddenTrackLUTs() async throws {
+        let root = try Support.tempFolder("lut-long-export-visibility")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = ProjectFolder(root: root)
+        try Data(cube(0).utf8).write(to: folder.output("visible-look.cube"))
+        // Malformed LUT files on a disabled clip and a hidden track must not fail export snapshot parsing.
+        try Data("not a cube".utf8).write(to: folder.output("disabled-bad.cube"))
+        try Data("not a cube".utf8).write(to: folder.output("hidden-bad.cube"))
+        let renderer = try ReelMetalRenderer(folder: folder, coreScriptURL: Support.core())
+        let core = try ReelCore(scriptURL: Support.core())
+        // V1 has a visible LUT clip; V2 has solo:true (resolveTracks ignores solo on video tracks);
+        // V3 is hidden with a malformed LUT; V1 has a disabled clip with a malformed LUT.
+        let project = try core.applyOps(
+            project: core.newProject(name: "Visibility LUT export", options: #"{"width":32,"height":18,"fps":25}"#),
+            ops: ##"""
+                [
+                    {"op":"add_color","track":"V1","color":"#ffffff","start":0,"dur":2},
+                    {"op":"add_color","track":"V1","color":"#ffffff","start":2,"dur":4,"set":{"grade":{"lut":"visible-look.cube"}}},
+                    {"op":"add_color","track":"V1","color":"#ffffff","start":6,"dur":4},
+                    {"op":"add_color","track":"V2","color":"#222222","start":0,"dur":1},
+                    {"op":"add_color","track":"V2","color":"#000000","start":2,"dur":2,"set":{"enabled":false,"grade":{"lut":"disabled-bad.cube"}}},
+                    {"op":"add_color","track":"V3","color":"#000000","start":2,"dur":2,"set":{"grade":{"lut":"hidden-bad.cube"}}},
+                    {"op":"update_track","id":"V2","set":{"solo":true}},
+                    {"op":"update_track","id":"V3","set":{"hidden":true}}
+                ]
+                """##
+        ).project
+        let spec = try ReelNativeExportSpec(body: #"{"preset":"gif","width":32,"fps":25,"name":"visibility-lut"}"#)
+        let url = try await renderer.export(project: project, spec: spec)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testLongExportOver240FramesSkipsOutOfRangeClipLUTsAndHandlesDuplicateNodeIDs() async throws {
+        let root = try Support.tempFolder("lut-long-export-range")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = ProjectFolder(root: root)
+        try Data(cube(0).utf8).write(to: folder.output("active.cube"))
+        try Data("not a cube".utf8).write(to: folder.output("future-bad.cube"))
+        try Data("not a cube".utf8).write(to: folder.output("comp-unplayed-bad.cube"))
+        let renderer = try ReelMetalRenderer(folder: folder, coreScriptURL: Support.core())
+        let core = try ReelCore(scriptURL: Support.core())
+        // 10 s active range (250 frames > 240), followed at t=10 by an out-of-range clip with a malformed LUT,
+        // plus a trimmed nested comp whose unplayed tail (t=5..10 inside comp) has a malformed LUT.
+        let project = try core.applyOps(
+            project: core.newProject(name: "Range LUT export", options: #"{"width":32,"height":18,"fps":25}"#),
+            ops: ##"""
+                [
+                    {"op":"add_comp","name":"Inner","duration":10},
+                    {"op":"add_color","comp":"k1","track":"V1","color":"#ffffff","start":0,"dur":4,"set":{"grade":{"lut":"active.cube"}}},
+                    {"op":"add_color","comp":"k1","track":"V1","color":"#000000","start":6,"dur":4,"set":{"grade":{"lut":"comp-unplayed-bad.cube"}}},
+                    {"op":"comp_clip","target":"k1","track":"V1","start":0,"dur":4},
+                    {"op":"add_color","track":"V1","color":"#ffffff","start":4,"dur":6,"set":{"grade":{"lut":"active.cube"}}},
+                    {"op":"add_color","track":"V1","color":"#000000","start":10,"dur":4,"set":{"grade":{"lut":"future-bad.cube"}}}
+                ]
+                """##
+        ).project
+        let spec = try ReelNativeExportSpec(body: #"{"preset":"gif","width":32,"fps":25,"name":"range-lut","from":0,"to":10}"#)
+        let url = try await renderer.export(project: project, spec: spec)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+
 }
