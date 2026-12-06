@@ -109,9 +109,9 @@ const saved = () => applyOps(newProject('Saved'), [{ op: 'captions', track: 'C1'
 ] }] }]).project
 
 test('a cut that leaves a sliver of a word removes that word from the caption', () => {
-  // The cut asks for 10.05 and frame snapping at 30 fps lands it at 10.0667, half a frame into "later.".
+  // The cut asks for 10.05 and frame snapping at 30 fps lands it at 10.06667, half a frame into "later.".
   const sliver = captions(applyOps(saved(), [{ op: 'delete_range', from: 10.05, to: 11 }]).project)[0]
-  assert.equal(sliver.dur, 1.0667)
+  assert.equal(sliver.dur, 1.06667)
   assert.equal(sliver.text, 'we already saved for')
   assert.deepEqual(sliver.words.map(word => word.text), ['we', 'already', 'saved', 'for'])
   // The same sliver left at the head of a caption, and by a right trim.

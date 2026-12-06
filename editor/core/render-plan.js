@@ -6,6 +6,9 @@ import { captionTitle } from './caption-render.js'
 const IN = 0.6
 const OUT = 0.45
 const MAX_DEPTH = 8
+// Stored 5-decimal frame edges can differ from exact k/fps by up to 5e-6 s (and legacy 4-decimal
+// edges by up to 5e-5 s), so boundary checks use a 60 us tolerance.
+const TIME_EPS = 6e-5
 
 /** Title animation state at clip-local time. */
 export function titleAnim(c, local) {
@@ -74,14 +77,14 @@ export function resolveTracks(p, t) {
       if (!tr) continue
       const from = b.start - tr.dur / 2
       const to = b.start + tr.dur / 2
-      if (t >= from && t < to) {
+      if (t >= from - TIME_EPS && t < to - TIME_EPS) {
         const a = clips.find(c => c !== b && Math.abs(clipEnd(c) - b.start) < 1.5 / p.fps)
-        entry = { track, a, b, type: tr.type, p: (t - from) / tr.dur }
+        entry = { track, a, b, type: tr.type, p: Math.max(0, Math.min(1, (t - from) / tr.dur)) }
         break
       }
     }
     if (!entry) {
-      const c = clips.find(x => x.start <= t + 1e-6 && t < clipEnd(x) - 1e-6)
+      const c = clips.find(x => x.start <= t + TIME_EPS && t < clipEnd(x) - TIME_EPS)
       if (c) entry = { track, c }
     }
     if (entry) out.push(entry)
@@ -214,16 +217,16 @@ function resolved(p, c, value, prefix, local) {
 export function framePlan(root, t, comp = null, depth = 0) {
   if (depth > MAX_DEPTH) throw new Error('composition nesting exceeds eight levels')
   const view = comp ? compView(root, comp) : root
-  const clipPlan = c => {
-    const local = t - c.start
+  const clipPlan = (c, at = t) => {
+    const local = at - c.start
     const extra = c.kind === 'title' ? titleAnim(c, local) : { dx: 0, dy: 0, scale: 1, opacity: 1, blur: 0 }
     const localM = localMatrix(transformValues(view, c, local, extra))
-    const matrix = worldMatrix(view, c, t, extra)
+    const matrix = worldMatrix(view, c, at, extra)
     const pose = transformValues(view, c, local)
     const det = localM[0] * localM[3] - localM[1] * localM[2]
-    const parentMatrix = Math.abs(det) > 1e-12 ? mul(matrix, inverse(localM)) : parentWorldMatrix(view, c, t)
+    const parentMatrix = Math.abs(det) > 1e-12 ? mul(matrix, inverse(localM)) : parentWorldMatrix(view, c, at)
     let src = c.src
-    let st = sourceTime(view, c, t)
+    let st = sourceTime(view, c, at)
     if (c.kind === 'multicam') {
       const mt = multicamTime(c, local, view.fps)
       const angle = Array.isArray(c.angles) && c.angles.length ? c.angles[angleAt(c, mt)] : null
@@ -256,10 +259,10 @@ export function framePlan(root, t, comp = null, depth = 0) {
       blend: c.blend ?? 'normal', matte: c.matte,
       color: c.color, title: c.title ? resolved(view, c, c.title, 'title.', local) : null, titleState: extra,
       shape: c.shape ? resolved(view, c, c.shape, 'shape.', local) : null,
-      composition: c.kind === 'comp' && root.comps?.[c.comp] ? framePlan(root, compTime(root, c, t), c.comp, depth + 1) : null,
+      composition: c.kind === 'comp' && root.comps?.[c.comp] ? framePlan(root, compTime(root, c, at), c.comp, depth + 1) : null,
     }
   }
-  const layers = resolveTracks(view, t).map(e => e.c ? { clip: clipPlan(e.c) } : { a: e.a ? clipPlan(e.a) : null, b: e.b ? clipPlan(e.b) : null, transition: e.type, progress: e.p })
-  const captions = view.tracks.filter(tr => tr.kind === 'caption' && tr.burnIn && !tr.hidden).flatMap(tr => tr.clips.filter(c => c.enabled !== false && c.start <= t && t < clipEnd(c)).map(c => ({ text: c.text, style: { ...tr.style, ...(c.style ?? {}) }, title: captionTitle(c, tr.style, t - c.start, view) })))
+  const layers = resolveTracks(view, t).map(e => e.c ? { clip: clipPlan(e.c, Math.max(e.c.start, t)) } : { a: e.a ? clipPlan(e.a) : null, b: e.b ? clipPlan(e.b) : null, transition: e.type, progress: e.p })
+  const captions = view.tracks.filter(tr => tr.kind === 'caption' && tr.burnIn && !tr.hidden).flatMap(tr => tr.clips.filter(c => c.enabled !== false && c.start <= t + TIME_EPS && t < clipEnd(c) - TIME_EPS).map(c => ({ text: c.text, style: { ...tr.style, ...(c.style ?? {}) }, title: captionTitle(c, tr.style, Math.max(0, t - c.start), view) })))
   return { width: view.width, height: view.height, fps: view.fps, background: view.background, time: t, layers, captions }
 }

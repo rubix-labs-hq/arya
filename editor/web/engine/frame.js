@@ -13,6 +13,9 @@ import { graphSize } from './render-resolution.js'
 const IN = 0.6
 const OUT = 0.45
 const MAX_DEPTH = 8
+// Stored 5-decimal frame edges can differ from exact k/fps by up to 5e-6 s (and legacy 4-decimal
+// edges by up to 5e-5 s), so boundary checks use a 60 us tolerance.
+const TIME_EPS = 6e-5
 
 /** Title animation state at clip-local time. */
 export function titleAnim(c, local) {
@@ -81,14 +84,14 @@ export function resolveTracks(p, t) {
       if (!tr) continue
       const from = b.start - tr.dur / 2
       const to = b.start + tr.dur / 2
-      if (t >= from && t < to) {
+      if (t >= from - TIME_EPS && t < to - TIME_EPS) {
         const a = clips.find(c => c !== b && Math.abs(clipEnd(c) - b.start) < 1.5 / p.fps)
-        entry = { track, a, b, type: tr.type, p: (t - from) / tr.dur }
+        entry = { track, a, b, type: tr.type, p: Math.max(0, Math.min(1, (t - from) / tr.dur)) }
         break
       }
     }
     if (!entry) {
-      const c = clips.find(x => x.start <= t + 1e-6 && t < clipEnd(x) - 1e-6)
+      const c = clips.find(x => x.start <= t + TIME_EPS && t < clipEnd(x) - TIME_EPS)
       if (c) entry = { track, c }
     }
     if (entry) out.push(entry)
@@ -115,17 +118,17 @@ export function angleAt(c, mt) {
 export function neededVideos(root, t, view = root, path = '', depth = 0, out = []) {
   if (depth > MAX_DEPTH) return out
   for (const e of resolveTracks(view, t)) {
-    for (const c of [e.c, e.a, e.b]) {
+    for (const [c, at] of [[e.c, e.c ? Math.max(e.c.start, t) : t], [e.a, t], [e.b, t]]) {
       if (!c) continue
-      if (c.kind === 'video') out.push({ key: mediaKey(c, path), url: mediaUrl(root, c.src), srcTime: sourceTime(view, c, t), fps: root.assets[c.src]?.fps || view.fps, clip: c })
+      if (c.kind === 'video') out.push({ key: mediaKey(c, path), url: mediaUrl(root, c.src), srcTime: sourceTime(view, c, at), fps: root.assets[c.src]?.fps || view.fps, clip: c })
       else if (c.kind === 'multicam') {
-        const mt = multicamTime(c, t - c.start, view.fps)
+        const mt = multicamTime(c, at - c.start, view.fps)
         const a = angleAt(c, mt)
         const angle = c.angles[a]
         const len = root.assets[angle.src]?.duration ?? Infinity
         out.push({ key: mediaKey(c, path, `#a${a}`), url: mediaUrl(root, angle.src), srcTime: Math.max(0, Math.min(len - 0.001, mt + (angle.offset ?? 0))), fps: root.assets[angle.src]?.fps || view.fps, clip: c })
       } else if (c.kind === 'comp' && root.comps?.[c.comp]) {
-        neededVideos(root, compTime(root, c, t, view), compView(root, c.comp), mediaKey(c, path), depth + 1, out)
+        neededVideos(root, compTime(root, c, at, view), compView(root, c.comp), mediaKey(c, path), depth + 1, out)
       }
     }
   }
@@ -508,7 +511,7 @@ export function drawComposition(ctx, view, t, depth = 0, path = '') {
     if (entry.c && usedAsMatte.has(entry.c.id)) continue
     if (entry.c?.kind === 'adjustment') {
       const c = entry.c
-      const local = t - c.start
+      const local = Math.max(0, t - c.start)
       const fx = effectsOf(view, c, local)
       comp.clear(layerA)
       comp.drawLayer(layerA, { tex: acc.tex, w: acc.w, h: acc.h, flipY: true }, { x: view.width / 2, y: view.height / 2, w: view.width, h: view.height, rotation: 0, opacity: 1, grade: c.grade, key: null, fx }, view, t)
@@ -518,15 +521,16 @@ export function drawComposition(ctx, view, t, depth = 0, path = '') {
       continue
     }
     if (entry.c) {
+      const at = Math.max(entry.c.start, t)
       let matte = null
       if (entry.c.matte) {
         const src = entry.c.matte.source ? entries.find(e => e.c?.id === entry.c.matte.source) : entries[i + 1]
         if (src?.c) {
-          drawClip(ctx, view, matteT, src.c, t, path, depth, null)
+          drawClip(ctx, view, matteT, src.c, Math.max(src.c.start, t), path, depth, null)
           matte = { tex: matteT.tex, mode: entry.c.matte.mode }
         } else matte = { tex: matteT.tex, mode: entry.c.matte.mode, empty: comp.clear(matteT) }
       }
-      const blend = drawClip(ctx, view, layerA, entry.c, t, path, depth, matte)
+      const blend = drawClip(ctx, view, layerA, entry.c, at, path, depth, matte)
       if (!blend) continue
       comp.blendOnto(acc, other, layerA, blend)
       swap()
@@ -545,10 +549,10 @@ export function drawComposition(ctx, view, t, depth = 0, path = '') {
   // Burned-in captions draw over the picture.
   for (const track of view.tracks) {
     if (track.kind !== 'caption' || !track.burnIn || track.hidden) continue
-    const c = track.clips.find(x => x.enabled !== false && x.start <= t + 1e-6 && t < clipEnd(x) - 1e-6)
+    const c = track.clips.find(x => x.enabled !== false && x.start <= t + TIME_EPS && t < clipEnd(x) - TIME_EPS)
     if (!c) continue
     const st = { ...(track.style ?? {}), ...(c.style ?? {}) }
-    const title = captionTitle(c, st, t - c.start, view)
+    const title = captionTitle(c, st, Math.max(0, t - c.start), view)
     const canvas = ctx.media.title(`cap:${mediaKey(c, path)}`, title, (view.height / 1080) * rs, {})
     const entry = comp.sourceTexture(`title:cap:${mediaKey(c, path)}`, canvas)
     if (!entry) continue

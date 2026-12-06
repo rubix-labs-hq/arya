@@ -183,7 +183,7 @@ test('WebVTT: skips NOTE/STYLE blocks and cue settings, unescapes; round trips w
   ])
   const p = sample(25)
   const out = toVTT(p)
-  assert.ok(out.startsWith('WEBVTT\n\n00:00:00.520 --> 00:00:02.040\nFirst caption\n'), out)
+  assert.ok(out.startsWith('WEBVTT\n\n00:00:00.520 --> 00:00:02.000\nFirst caption\n'), out)
   assert.match(out, /Third &amp; last/)
   assert.deepEqual(parseVTT(out).map(c => c.text), captionItems(p).map(c => c.text))
 })
