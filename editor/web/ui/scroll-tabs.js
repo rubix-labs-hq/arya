@@ -112,7 +112,17 @@ export function ScrollTabs({ tabs, value, onChange, label, small = false, overfl
   const latest = useRef(null)
   latest.current = { measure, fit, revealActive }
   useEffect(() => {
-    const el = menuMode ? box.current : strip.current, observer = new ResizeObserver(() => { latest.current.revealActive(); latest.current.measure(); latest.current.fit() })
+    const el = menuMode ? box.current : strip.current
+    let width = el?.clientWidth ?? 0
+    const observer = new ResizeObserver(() => {
+      const nextWidth = el?.clientWidth ?? 0
+      if (nextWidth !== width) {
+        width = nextWidth
+        latest.current.revealActive()
+      }
+      latest.current.measure()
+      latest.current.fit()
+    })
     observer.observe(el); measure()
     return () => observer.disconnect()
   }, [names, menuMode])

@@ -295,7 +295,7 @@ export function Transport({ p, locked = false }) {
               if (e.key === 'Escape') setEditing(false)
               e.stopPropagation()
             }} onBlur=${() => setEditing(false)} />`
-          : html`<span class="tc" role="button" tabIndex="0" aria-label="Edit playhead timecode" onClick=${() => { setDraft(timecode(t, p.fps)); setEditing(true) }} onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDraft(timecode(t, p.fps)); setEditing(true) } }} title="Click to type a timecode">${timecode(t, p.fps)}</span>`}
+          : html`<span class="tc" role="button" tabIndex="0" aria-label=${`${timecode(t, p.fps)}, edit playhead timecode`} onClick=${() => { setDraft(timecode(t, p.fps)); setEditing(true) }} onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDraft(timecode(t, p.fps)); setEditing(true) } }} title="Click to type a timecode">${timecode(t, p.fps)}</span>`}
         <span class="tc-dur">/ ${timecode(duration(p), p.fps)}</span>
       </div>
       <div class="buttons">

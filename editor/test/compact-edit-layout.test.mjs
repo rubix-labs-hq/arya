@@ -288,7 +288,7 @@ test('workflow selection preserves the registered Motion page and current edit c
 
 test('compact Layout explains and saves wide-screen visibility without hiding compact access', t => {
   const f = fixture(t, { width: 390 }), before = copy(f.state)
-  nodes(f.menu()).find(node => node.type === 'button' && node.props['aria-label'] === 'Customize workspace').props.onClick()
+  nodes(f.menu()).find(node => node.type === 'button' && node.props['aria-label'] === 'Layout: customize workspace').props.onClick()
   const menu = f.menu(); assert.match(text(menu), /layout settings below apply to wider workspaces/)
   const media = nodes(menu).find(node => node.type === 'label' && text(node).trim() === 'Media bin')
   nodes(media).find(node => node.type === 'input').props.onChange({ target: { checked: false } })

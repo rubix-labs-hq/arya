@@ -9,6 +9,7 @@
 .browser-project-dialog h3 { margin-top: 22px; }
 .browser-new-project { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
 .browser-new-project label { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 140px; }
+.browser-new-project input, .browser-new-project select { min-height: 44px; }
 .browser-project-list { display: grid; gap: 4px; max-height: 240px; overflow: auto; }
 .browser-project-list button { display: flex; justify-content: space-between; gap: 16px; text-align: left; }
 .browser-project-list span { overflow-wrap: anywhere; }

@@ -12,7 +12,7 @@ a{color:inherit;text-underline-offset:3px}
 h1,h2,h3{margin:0;font-weight:600;letter-spacing:-.03em;line-height:1.08;text-wrap:balance;overflow-wrap:break-word}
 h1 em,h2 em,.footer-brand em{font-family:var(--display);font-style:italic;font-weight:400;letter-spacing:-.01em}
 p{margin:0 0 1em}
-code{font-family:var(--mono);font-size:.88em;background:#ffffff14;padding:.1em .35em;border-radius:3px}
+code{font-family:var(--mono);font-size:.88em;background:#ffffff14;padding:.1em .35em;border-radius:3px;overflow-wrap:anywhere}
 .hash,#release-description{overflow-wrap:anywhere;word-break:break-word}
 .reading-surface code{background:#15161514}
 .wrap{width:min(100% - 2*var(--gutter),var(--measure));margin-inline:auto}
@@ -359,9 +359,9 @@ td{color:var(--soft)}
 .article h2{font-size:clamp(1.625rem,3vw,2.375rem);margin:clamp(32px,4.3vw,56px) 0 14px}
 .article>h2:first-child,.article>.access-card:first-child,.article>.notice:first-child{margin-top:0}
 .article h3{font-size:1.375rem;margin:0 0 10px}
-.article p,.article li{color:var(--paper-text);max-width:68ch}
+.article p,.article li{color:var(--paper-text);max-width:68ch;overflow-wrap:break-word}
 .article ul li+li{margin-top:.5em}
-.article a:not(.button){color:var(--amber-ink);font-weight:600}
+.article a:not(.button){color:var(--amber-ink);font-weight:600;max-width:100%;overflow-wrap:anywhere}
 .reading-surface :focus-visible{outline-color:var(--amber-ink)}
 .reading-surface .button{background:var(--ink);color:var(--paper)}
 .reading-surface .button:hover{background:#2f342b}

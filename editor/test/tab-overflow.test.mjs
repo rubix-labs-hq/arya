@@ -115,3 +115,23 @@ test('resizing a workflow strip reveals its unchanged selected tab', async () =>
   assert.equal(strip.scrollLeft, 80, 'the active tab must scroll into the narrowed viewport without another selection')
   scope.unmount()
 })
+
+test('toggling overflow arrow padding without changing strip width does not yank a scrolled strip back to the active tab', async () => {
+  const { ScrollTabs } = await loadScrollTabs('workflow-padding-regression')
+  const callbacks = []
+  globalThis.ResizeObserver = class { constructor(callback) { callbacks.push(callback) } observe() {} disconnect() {} }
+  let revealed = 0
+  const strip = { scrollLeft: 97, scrollWidth: 399, clientWidth: 302,
+    querySelector: () => ({ scrollIntoView() { revealed++; strip.scrollLeft = 0 } }) }
+  const scope = new Scope()
+  const tree = scope.render(ScrollTabs, { tabs: [['media', 'Media'], ['edit', 'Edit'], ['deliver', 'Deliver']], value: 'edit', onChange() {}, label: 'Workflow' })
+  for (const node of walk(tree)) if (node.ref) node.ref.current = node.props.role === 'tablist' ? strip : null
+  scope.flush()
+  revealed = 0
+  strip.scrollLeft = 97
+  // Content-box resize from arrow padding toggle keeps clientWidth at 302.
+  callbacks[0]()
+  assert.equal(revealed, 0, 'unchanged clientWidth must not call scrollIntoView and stall scrolling')
+  assert.equal(strip.scrollLeft, 97)
+  scope.unmount()
+})

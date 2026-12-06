@@ -891,6 +891,14 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, summary:focus-v
 .proj-format { flex: none; }
 @media (pointer: coarse) {
   .th-btns button { min-width: 44px; min-height: 44px; height: 44px; }
+  .tc-box { align-items: center; }
+  .tc { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+  .tab-scroll .tabs { scroll-padding-inline: 48px; }
+  .tab-scroll .tabs:has(+ .next) { padding-right: 48px; }
+  .tab-scroll:has(.previous) .tabs { padding-left: 48px; }
+  .tab-overflow { width: 44px; min-height: 44px; }
+  .modal > header > button, .settings-close { min-width: 44px; min-height: 44px; }
+  .settings-actions button, .settings-link, .settings-field input, .settings-field select { min-height: 44px; }
 }
 
 /* Panel tab strips with a More menu: whole labels for the tabs that fit, the rest listed under More. */
@@ -1060,6 +1068,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, summary:focus-v
 .assistant-plan-error b { font-size:12px; font-weight:500; }
 .assistant-plan-error p { margin:0; }
 .assistant-plan-error a.button { display:inline-flex; align-items:center; min-height:32px; padding:6px 12px; border-radius:6px; text-decoration:none; background:var(--accent); color:var(--accent-ink); }
+@media (pointer: coarse) { .settings-actions a.button, .assistant-setup a.button, .assistant-plan-error a.button { min-height: 44px; } }
 
 /* Occasional tip card after a successful export (ui/support-prompt.js). */
 .support-prompt { position: fixed; right: 18px; bottom: 18px; z-index: 850; width: min(380px, calc(100vw - 32px)); padding: 14px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--panel-2); box-shadow: 0 12px 36px #0009; animation: support-prompt-in .28s ease-out; }
