@@ -402,6 +402,7 @@ final class ProcessingAdmissionBackendTests: XCTestCase {
         let samples = [Float](repeating: 0.125, count: 4800)
         try NativeAudioProcessing.write(.init(channels: [samples, samples]), to: source)
         let sourceBytes = try Data(contentsOf: source)
+        _ = try await fixture.backend.editOperations(ops: JSON(any: [["op": "append", "src": "source.wav", "track": "A1", "dur": 1]]))
         let job = try await call(fixture, "/api/export", ["renderer": "webcodecs", "name": "Final", "width": 64, "height": 64, "fps": 1, "range": ["in": 0, "out": 1]])
         let id = try XCTUnwrap(job["id"] as? String); try await waitUntilRunning(fixture, id)
         let cohort = try XCTUnwrap(job["sourceCohortID"] as? String)

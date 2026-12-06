@@ -141,8 +141,8 @@ final class NativeExportIntegrityTests: XCTestCase {
         var fields = parse(try core.newProject(name: "Source capture", options: #"{"width":64,"height":64,"fps":1}"#))
         let source = root.appendingPathComponent("source.wav")
         try original.write(to: source)
-        fields["assets"] = ["source.wav": ["assetKind": "audio", "duration": 1]]
-        let project = try core.applyOps(project: JSON(any: fields).text, ops: #"[{"op":"add_color","dur":1}]"#).project
+        fields["assets"] = ["source.wav": ["assetKind": "audio", "duration": 1, "hasAudio": true]]
+        let project = try core.applyOps(project: JSON(any: fields).text, ops: #"[{"op":"add_color","dur":1},{"op":"append","src":"source.wav","track":"A1","dur":1}]"#).project
         let renderer = try ReelMetalRenderer(folder: folder, coreScriptURL: Support.core())
         let replacement = rendered
         do {
@@ -151,5 +151,66 @@ final class NativeExportIntegrityTests: XCTestCase {
         } catch { XCTAssertTrue(error.localizedDescription.contains("source changed")) }
         XCTAssertEqual(try Data(contentsOf: source), replacement)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(".reel/frames/changed.png").path))
+    }
+
+    func testUnusedMediaAndRetainedOriginalsDoNotBlockNativeCaptureWhileOverwriteProtectionKeepsThem() throws {
+        try fixture { root, folder in
+            try original.write(to: root.appendingPathComponent("media/used.mov"))
+            try original.write(to: root.appendingPathComponent("media/used-proxy.mov"))
+            try original.write(to: root.appendingPathComponent("media/nested.wav"))
+            let project = JSON(any: [
+                "assets": [
+                    "media/used.mov": ["assetKind": "video", "proxy": "media/used-proxy.mov"],
+                    "media/nested.wav": ["assetKind": "audio"],
+                    "media/unused-missing.mov": ["assetKind": "video", "proxy": ".reel/proxies/unused-missing.mp4"],
+                ],
+                "tracks": [[
+                    "id": "V1",
+                    "kind": "video",
+                    "clips": [[
+                        "id": "c1",
+                        "kind": "video",
+                        "src": "media/used.mov",
+                        "start": 0,
+                        "dur": 2,
+                        "noiseReduction": ["src": "media/original-nr-missing.mov", "in": 0],
+                        "deshake": ["src": "media/original-deshake-missing.mov", "in": 0],
+                        "retime": ["src": "media/original-retime-missing.mov", "in": 0],
+                        "magicMask": ["src": "media/original-mask-missing.mov", "in": 0],
+                    ]],
+                ]],
+                // A composition whose id matches a retained-original key must still have its sources captured.
+                "comps": [
+                    "retime": [
+                        "id": "retime",
+                        "tracks": [[
+                            "id": "A1",
+                            "kind": "audio",
+                            "clips": [["id": "c2", "kind": "audio", "src": "media/nested.wav", "start": 0, "dur": 2]],
+                        ]],
+                    ],
+                ],
+                "library": [
+                    "version": 1,
+                    "items": [["id": "l1", "body": ["clip": ["grade": ["lut": "media/library-missing.cube"]]]]],
+                ],
+            ]).text
+
+            let captured = try NativeExportSources.capture(project: project, folder: folder)
+            XCTAssertEqual(captured.files.map(\.alias), ["media/nested.wav", "media/used-proxy.mov", "media/used.mov"])
+
+            // Overwrite protection still covers every Media file and retained original.
+            let protectedPaths = try NativeExportSources.references(project)
+            for path in ["media/unused-missing.mov", ".reel/proxies/unused-missing.mp4", "media/original-nr-missing.mov", "media/original-deshake-missing.mov", "media/original-retime-missing.mov", "media/original-mask-missing.mov", "media/used.mov"] {
+                XCTAssertTrue(protectedPaths.contains(path), "missing overwrite protection for \(path)")
+            }
+
+            // A missing file actually used on the timeline or in a composition still fails capture.
+            let missingUsed = JSON(any: [
+                "assets": ["media/missing-used.mov": ["assetKind": "video"]],
+                "tracks": [["id": "V1", "kind": "video", "clips": [["id": "c1", "kind": "video", "src": "media/missing-used.mov", "start": 0, "dur": 1]]]],
+            ]).text
+            XCTAssertThrowsError(try NativeExportSources.capture(project: missingUsed, folder: folder))
+        }
     }
 }

@@ -12,23 +12,42 @@ struct NativeExportSources: Sendable {
     let rootStamp: String
     let files: [File]
 
-    static func references(_ project: String) throws -> [String] {
+    // Denoise, deshake, optical-flow retime and person-masking point the clip at a processed copy
+    // and keep the original here only so the step can be undone. A render never reads it.
+    private static let retainedOriginals: Set<String> = ["noiseReduction", "deshake", "retime", "magicMask"]
+
+    static func references(_ project: String, rendered: Bool = false) throws -> [String] {
         let fields = try JSON.parse(project) as? [String: Any] ?? [:]
+        let assets = fields["assets"] as? [String: Any] ?? [:]
         var refs = Set<String>()
-        for (src, value) in fields["assets"] as? [String: Any] ?? [:] {
-            refs.insert(src)
-            if let proxy = (value as? [String: Any])?["proxy"] as? String, !proxy.isEmpty { refs.insert(proxy) }
+        if !rendered {
+            for (src, value) in assets {
+                if !src.isEmpty { refs.insert(src) }
+                if let proxy = (value as? [String: Any])?["proxy"] as? String, !proxy.isEmpty { refs.insert(proxy) }
+            }
         }
         func walk(_ value: Any, depth: Int) throws {
             guard depth <= 64 else { throw ReelBackend.APIError("The export graph is too deeply nested.") }
             if let object = value as? [String: Any] {
                 for (key, item) in object {
                     if ["src", "proxy", "lut"].contains(key), let path = item as? String, !path.isEmpty { refs.insert(path) }
-                    try walk(item, depth: depth + 1)
+                    else if !rendered || !retainedOriginals.contains(key) { try walk(item, depth: depth + 1) }
                 }
             } else if let array = value as? [Any] { for item in array { try walk(item, depth: depth + 1) } }
         }
-        try walk(fields, depth: 0)
+        if rendered {
+            if let tracks = fields["tracks"] { try walk(tracks, depth: 0) }
+            // Compositions are visited one by one, so a composition id matching a retained-original
+            // field (such as "retime") is never skipped.
+            if let comps = fields["comps"] as? [String: Any] {
+                for (_, comp) in comps { try walk(comp, depth: 0) }
+            }
+            for src in Array(refs) {
+                if let proxy = (assets[src] as? [String: Any])?["proxy"] as? String, !proxy.isEmpty { refs.insert(proxy) }
+            }
+        } else {
+            try walk(fields, depth: 0)
+        }
         guard refs.count <= 4096, refs.allSatisfy({ $0.utf8.count <= 4096 }) else { throw ReelBackend.APIError("An export supports at most 4096 source paths of at most 4096 bytes.") }
         return refs.sorted()
     }
@@ -78,7 +97,7 @@ struct NativeExportSources: Sendable {
 
     static func capture(project: String, folder: ProjectFolder) throws -> Self {
         let root = try rootIdentity(folder)
-        let files = try references(project).map { try identity($0, folder: folder) }
+        let files = try references(project, rendered: true).map { try identity($0, folder: folder) }
         guard try rootIdentity(folder) == root else { throw ReelBackend.APIError("The export project folder changed during capture.") }
         return Self(rootStamp: root, files: files)
     }

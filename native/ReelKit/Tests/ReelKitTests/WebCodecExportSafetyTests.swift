@@ -267,7 +267,10 @@ final class WebCodecExportSafetyTests: XCTestCase {
         try await fixture("accepted") { root, backend, _ in
             let file = root.appendingPathComponent("media/owned.wav")
             try self.original.write(to: file)
-            try await self.reference(backend, source: "media/owned.wav")
+            _ = try await backend.editOperations(ops: JSON(any: [
+                ["op": "import", "assets": ["media/owned.wav": ["assetKind": "audio", "hasAudio": true, "duration": 1]]],
+                ["op": "append", "src": "media/owned.wav", "track": "A1", "dur": 1],
+            ]))
             let accepted = await backend.currentProject()
             let response = try await self.call(backend, "POST", "/api/export", ["renderer": "webcodecs", "name": "Bound", "range": ["in": 0, "out": 1]])
             XCTAssertEqual(response["acceptedProject"] as? NSDictionary, try JSON.parse(try XCTUnwrap(accepted)) as? NSDictionary)
