@@ -1,5 +1,7 @@
 .browser-workspace { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 5px 12px; border-bottom: 1px solid var(--line); background: var(--panel); min-width: 0; }
 .browser-workspace button, .browser-project-dialog button { min-height: 44px; }
+.browser-download-cta { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; color: var(--accent); font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.browser-download-cta:hover { border-color: var(--accent); background: rgba(239, 188, 104, 0.1); }
 .browser-storage-warn { color: var(--accent); font-size: 12px; }
 .browser-save-state { color: var(--muted); font-size: 12px; flex: 1; min-width: 140px; }
 .browser-project-dialog { width: min(760px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 24px; }

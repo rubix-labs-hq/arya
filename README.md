@@ -19,6 +19,7 @@
   <a href="https://editwitharya.app/editor/">Browser editor</a> ·
   <a href="https://apps.apple.com/us/app/arya-video-editor/id6826357116">iPhone and iPad</a> ·
   <a href="https://github.com/rubix-labs-hq/arya/releases/latest">Download for Mac</a> ·
+  <a href="https://editwitharya.app/compare/">Compare</a> ·
   <a href="docs/README.md">Docs</a>
 </p>
 
@@ -32,7 +33,8 @@ Pick the option that fits how you want to start.
 
 - **Try it in your browser, no install.** Open [editwitharya.app/editor](https://editwitharya.app/editor/) in current Chrome or Edge. The hosted editor has no assistant, Figma import or transcription, and its projects live in that browser's storage. See [Where each feature runs](#where-each-feature-runs).
 - **iPhone and iPad.** Get [Arya on the App Store](https://apps.apple.com/us/app/arya-video-editor/id6826357116). Requires iOS 17 or iPadOS 17 or later. The Mac App Store edition is on the same App Store listing. Editing and export up to 1080p are free. See [Pricing](#pricing).
-- **Mac download.** Download the notarized DMG from [GitHub Releases](https://github.com/rubix-labs-hq/arya/releases/latest). Free. Requires macOS 14 or later, Apple silicon or Intel. The [download page](https://editwitharya.app/download/) lists checksums, and the [install guide](https://editwitharya.app/install/) covers setup, assistant sign-in and updates.
+- **Mac download.** Download the notarized DMG from [GitHub Releases](https://github.com/rubix-labs-hq/arya/releases/latest), or install with Homebrew (`brew install --cask rubix-labs-hq/tap/arya`). Free. Requires macOS 14 or later, Apple silicon or Intel. The [download page](https://editwitharya.app/download/) lists checksums, and the [install guide](https://editwitharya.app/install/) covers setup, assistant sign-in and updates.
+- **Guides and comparisons.** [Arya for Mac](https://editwitharya.app/mac/) · [iPhone and iPad](https://editwitharya.app/ios/) · [AI video editor](https://editwitharya.app/ai-editor/) · [Compare with Final Cut, Resolve & CapCut](https://editwitharya.app/compare/) · [Shorts and captions](https://editwitharya.app/shorts/) · [Figma to video](https://editwitharya.app/figma/).
 - **Build from source.** Run the full browser editor locally, use the Claude Code plugin, or build the native apps. See [Quick start for developers](#quick-start-for-developers).
 
 Help with import, playback, backups, export and direct feedback is at [editwitharya.app/help](https://editwitharya.app/help/).

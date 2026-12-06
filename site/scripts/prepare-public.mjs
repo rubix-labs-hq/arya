@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 
 const defaultRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 // The site's section pages. Each is served at /<section>/ and nowhere else.
-export const sections = ['download', 'install', 'help', 'support', 'privacy', 'project']
+export const sections = ['download', 'install', 'help', 'support', 'privacy', 'project', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma']
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const relative = name => typeof name === 'string' && /^[A-Za-z0-9._/-]+$/.test(name) && !name.startsWith('/') && !name.split('/').some(part => !part || part === '.' || part === '..')
 async function confinedRead(root, name) {

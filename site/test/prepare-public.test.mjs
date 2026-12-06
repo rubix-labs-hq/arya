@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, symlink, access } fr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
-import { preparePublicOutput } from '../scripts/prepare-public.mjs'
+import { preparePublicOutput, sections } from '../scripts/prepare-public.mjs'
 
 async function fixture(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'arya-public-package-')))
@@ -43,8 +43,8 @@ test('static package contains only explicit files and separates editor CSP from 
   assert.deepEqual(config.routes[files - 1], { src: '^/editor$', status: 308, headers: { Location: '/editor/' } })
   // Each section answers only at its slash address, the one its canonical link names.
   const sectionRedirect = config.routes[files - 2]
-  assert.deepEqual(sectionRedirect, { src: '^/(download|install|help|support|privacy|project)$', status: 308, headers: { Location: '/$1/' } })
-  for (const section of ['download', 'install', 'help', 'support', 'privacy', 'project']) assert.ok(new RegExp(sectionRedirect.src).test(`/${section}`))
+  assert.deepEqual(sectionRedirect, { src: `^/(${sections.join('|')})$`, status: 308, headers: { Location: '/$1/' } })
+  for (const section of sections) assert.ok(new RegExp(sectionRedirect.src).test(`/${section}`))
   for (const path of ['/download/', '/downloads', '/download/x', '/', '/editor']) assert.ok(!new RegExp(sectionRedirect.src).test(path), path)
   assert.equal(config.routes.filter(route => route.status === 308).length, 2)
   assert.deepEqual(config.routes.find(route => route.src === '/favicon\\.ico')?.headers, { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400' })

@@ -36,7 +36,7 @@ const noLeaks = (pages, label) => {
     assert.ok(!file.includes(unreleased), `${name} names the unreleased version (${label})`);
   }
 };
-const outputs = ['index.html', '404.html', ...['download', 'install', 'help', 'support', 'privacy', 'project'].map(route => `${route}/index.html`), 'llms.txt', 'llms-full.txt'];
+const outputs = ['index.html', '404.html', ...['download', 'install', 'help', 'support', 'privacy', 'project', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma'].map(route => `${route}/index.html`), 'llms.txt', 'llms-full.txt'];
 const text = html => html.replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
 
 async function build(config) {

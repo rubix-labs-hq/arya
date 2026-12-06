@@ -85,12 +85,25 @@ if (stage && artboard && layerDescription && layerAction) {
   layerAction.disabled=false;
 }
 let config;
-const directDownload = document.querySelector('[data-direct-download]');
+const directDownloads = [...new Set([document.querySelector('[data-direct-download]'), ...document.querySelectorAll('[data-direct-download]')].filter(Boolean))];
 const releaseAction = document.querySelector('#release-action');
 const releaseDetails = document.querySelector('#release-details');
 const currentDownload = document.querySelector('#release-action a');
 const copyChecksum = document.querySelector('#copy-checksum');
 const copyChecksumStatus = document.querySelector('#copy-checksum-status');
+const showDownloadNext = anchor => {
+  if (!anchor?.href || !/^https:\/\//.test(anchor.href)) return;
+  const notice = document.querySelector('#download-next') || document.querySelector('#home-download-next');
+  if (!notice) return;
+  notice.hidden = false;
+  const prefix = document.createTextNode('Download started. Open the DMG and drag Arya into Applications. ');
+  const guide = document.createElement('a');
+  guide.href = '/install/';
+  guide.textContent = 'Installation guide';
+  notice.replaceChildren(prefix, guide);
+};
+directDownloads.forEach(anchor => anchor.addEventListener('click', () => showDownloadNext(anchor)));
+currentDownload?.addEventListener('click', () => showDownloadNext(currentDownload));
 if (copyChecksum && typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
   copyChecksum.hidden = false;
   let copyTimer = 0;
@@ -114,7 +127,7 @@ if (copyChecksum && typeof navigator !== 'undefined' && typeof navigator.clipboa
 }
 // The generated links also work without JavaScript. While refreshing their destinations,
 // send early clicks to the release information instead of an installer that may be stale.
-if (directDownload) directDownload.href = '/download/#mac';
+directDownloads.forEach(anchor => { anchor.href = '/download/#mac'; });
 if (currentDownload) currentDownload.href = '#release-state';
 // Say so when the check is slow. A quick check never changes the label.
 const slowCheck = currentDownload ? setTimeout(() => { currentDownload.textContent = 'Checking release…'; }, 400) : 0;
@@ -131,7 +144,7 @@ const configLoad=fetch('/config.json',{cache:'no-store',signal:configController.
   config=loaded;
   const releaseURL = config.contributions.policy === 'optional-support' ? releaseDestination(config) : null;
   if(releaseURL){
-    if (directDownload) directDownload.href = releaseURL;
+    directDownloads.forEach(anchor => { anchor.href = releaseURL; });
     document.querySelector('#release-state')?.replaceChildren(document.createTextNode(`Version ${config.release.version}`));
     document.querySelector('#release-description')?.replaceChildren(document.createTextNode('Free to edit and export in every format the Mac app supports.'));
     document.querySelector('#release-checksum')?.replaceChildren(document.createTextNode(config.release.sha256));
@@ -143,10 +156,13 @@ const configLoad=fetch('/config.json',{cache:'no-store',signal:configController.
       anchor.href = releaseURL;
       anchor.className = 'button';
       anchor.textContent = 'Download Arya for Mac';
-      if (!currentDownload) releaseAction.replaceChildren(anchor);
+      if (!currentDownload) {
+        anchor.addEventListener('click', () => showDownloadNext(anchor));
+        releaseAction.replaceChildren(anchor);
+      }
     }
   } else {
-    if (directDownload) directDownload.textContent = 'Check Mac availability';
+    directDownloads.forEach(anchor => { anchor.textContent = 'Check Mac availability'; });
     document.querySelector('#hero-release')?.replaceChildren(document.createTextNode('Check the download page for the Mac release.'));
     document.querySelector('#release-state')?.replaceChildren(document.createTextNode('Release validation in progress'));
     document.querySelector('#release-description')?.replaceChildren(document.createTextNode('The public installer is not ready.'));
@@ -157,7 +173,7 @@ const configLoad=fetch('/config.json',{cache:'no-store',signal:configController.
   return config;
 }).catch(()=>{
   config=null;
-  if (directDownload) directDownload.textContent = 'Check Mac availability';
+  directDownloads.forEach(anchor => { anchor.textContent = 'Check Mac availability'; });
   document.querySelector('#hero-release')?.replaceChildren(document.createTextNode('Check the download page for the Mac release.'));
   document.querySelector('#release-state')?.replaceChildren(document.createTextNode('Release status unavailable'));
   document.querySelector('#release-description')?.replaceChildren(document.createTextNode('Reload this page to check the release status before downloading.'));
@@ -350,4 +366,28 @@ if (railLinks.length && typeof IntersectionObserver === 'function') {
     }
   }, { rootMargin: '-35% 0px -55% 0px' });
   document.querySelectorAll('[data-chapter]').forEach(chapter => watcher.observe(chapter));
+}
+
+// Privacy-preserving device detection in memory only (no storage, cookies or network calls).
+// Highlights the matching edition on /download/ and prioritizes the right primary CTA for iPad and non-Mac visitors.
+if (typeof navigator !== 'undefined' && document.documentElement?.dataset) {
+  const ua = String(navigator.userAgent || '');
+  const plat = String(navigator.platform || '');
+  const touch = Number(navigator.maxTouchPoints || 0);
+  const visitorPlatform = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && touch > 1)
+    ? 'ios'
+    : /Mac/i.test(plat) || /Macintosh|Mac OS X/i.test(ua)
+      ? 'mac'
+      : 'other';
+  document.documentElement.dataset.visitorPlatform = visitorPlatform;
+  const preferredEdition = visitorPlatform === 'ios' ? 'ios' : visitorPlatform === 'mac' ? 'mac' : 'browser';
+  const editionHeading = document.querySelector(`[data-edition="${preferredEdition}"]`);
+  const editionCard = editionHeading?.closest?.('.edition');
+  if (editionCard && typeof editionCard.prepend === 'function') {
+    editionCard.classList.add('is-recommended');
+    const badge = document.createElement('p');
+    badge.className = 'edition-badge';
+    badge.textContent = 'Recommended for your device';
+    editionCard.prepend(badge);
+  }
 }

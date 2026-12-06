@@ -6,6 +6,7 @@ import { safeDestination, releaseDestination, mobileReleaseDestination, appStore
 import { sceneArtwork, orbitArtwork, pageVignette } from './visuals.mjs';
 import { productHome, homeFaqEntries, atLeastMinor, primaryAction, proCopy, storeScope } from './product-home.mjs';
 import { structuredMetadata, writeDiscoveryFiles } from './discovery.mjs';
+import { landingPages, landingRoutes } from './landing-pages.mjs';
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const config = JSON.parse(await readFile(join(root, 'config.json'), 'utf8'));
 if (!['optional-support', 'paid-download'].includes(config.contributions.policy)) throw new Error('Unknown contribution policy');
@@ -55,7 +56,7 @@ const storeDetails = pro
 // Each edition card has four shared rows (name, version, summary, button). Everything after the
 // button goes in .edition-more, so opening a disclosure in one card moves nothing in the others.
 const mobileSection = `<section class="edition" aria-labelledby="mobile">
-<h2 id="mobile">App Store</h2>
+<h2 id="mobile" data-edition="ios">App Store</h2>
 <p class="edition-meta">${mobilePlatforms}${mobileReady ? ` · Version ${esc(mobileVersion)}` : ''}</p>
 <p>${mobileReady ? (pro ? `${scope.store} ${proCopy.direct}` : 'Free to edit and export. Optional tips support development.') : (mobileVersion ? `Version ${esc(mobileVersion)}${mobileBuild} is waiting for App Review. It will be free to download once approved.` : 'Public downloads are coming later.')}</p>
 <div id="mobile-action">${mobileReady ? button(esc(appStoreCampaignURL(mobileURL, 'site-download', mobileProviderToken)), 'Download on the App Store', 'secondary') : ''}</div>
@@ -137,10 +138,11 @@ const download = `<section class="page-hero download-hero"><div class="wrap">
 <div class="reading-surface"><div class="wrap download-layout">
 <div class="edition-grid">
 <section class="edition" aria-labelledby="mac">
-<h2 id="mac">Mac download</h2>
+<h2 id="mac" data-edition="mac">Mac download</h2>
 <p class="edition-meta" id="release-state" role="status">${releaseStatus}</p>
 <p id="release-description">${releaseDescription}</p>
 <div id="release-action">${releaseReady ? button(esc(releaseURL), 'Download Arya for Mac') : ''}</div>
+<p class="download-next" id="download-next" role="status" aria-live="polite" hidden></p>
 ${releaseReady ? '<p><a href="/install/">Mac installation guide</a></p>' : ''}
 <div class="edition-more"><p class="edition-meta" id="requirements">${esc(config.release.minimumOS)} or later · ${esc(config.release.architectures)}</p>
 <details class="download-details" id="release-details"${releaseReady ? '' : ' hidden'}>
@@ -148,12 +150,13 @@ ${releaseReady ? '<p><a href="/install/">Mac installation guide</a></p>' : ''}
 <p>Signed and notarized DMG<span id="release-size">${config.release.size ? ` · ${esc(config.release.size)}` : ''}</span>.</p>
 <p>SHA-256 <code class="hash" id="release-checksum">${releaseReady ? esc(config.release.sha256) : ''}</code> <button type="button" class="text-link" id="copy-checksum" hidden>Copy SHA-256</button><span class="sr-only" id="copy-checksum-status" role="status" aria-live="polite"></span></p>
 ${releaseReady ? `<p>Verify in Terminal: <code class="hash" id="release-verify">shasum -a 256 Arya-${esc(config.release.version)}.dmg</code></p>` : ''}
+${releaseReady && publicSource ? '<p>Or install via Homebrew: <code class="hash">brew install --cask rubix-labs-hq/tap/arya</code></p>' : ''}
 ${releaseReady && publicSource ? `<p><a href="${esc(publicSource)}/releases/tag/v${esc(config.release.version)}" rel="noopener noreferrer">Release notes for v${esc(config.release.version)}</a></p>` : ''}
 </details></div>
 </section>
 ${mobileSection}
 ${browserEditor ? `<section class="edition" aria-labelledby="browser">
-<h2 id="browser">Browser editor</h2>
+<h2 id="browser" data-edition="browser">Browser editor</h2>
 <p class="edition-meta">Chrome and Edge · No install</p>
 <p>Free editing and export. Supports H.264, HEVC, WAV and AAC exports up to five minutes. No assistant, Figma import or transcription.</p>
 ${button(browserEditor, 'Open browser editor', 'secondary')}
@@ -182,6 +185,7 @@ const installHowTo = releaseReady ? { name: 'Install Arya on Mac', description: 
 const install = pageHero('Setup guide', 'Install Arya', releaseReady ? `Install Arya ${esc(config.release.version)} for Mac, choose your project folder and connect an assistant when you need one.` : 'The public installer has not shipped. This guide describes the intended release journey and the account and media choices you will make.', 'install') + article([['before', 'Before installing'], ['steps', 'Install on Mac'], ['updates', 'Updates and rollback'], ['accounts', 'Connect your assistant'], ['permissions', 'Permissions'], ['help', 'Troubleshooting']], `
 <h2 id="before">Before installing</h2>
 <p>The direct Mac app requires macOS 14 or later. ${releaseReady ? 'The <a href="/download/#mac">Mac download</a> lists the current version and SHA-256 checksum. The signed, notarized DMG works on Apple silicon and Intel Macs.' : 'The download page will list the version and SHA-256 checksum when the installer ships. The DMG is planned for Apple silicon and Intel Macs.'}</p>
+${releaseReady && publicSource ? '<p>Prefer Homebrew? Run <code>brew install --cask rubix-labs-hq/tap/arya</code> to install the signed, notarized DMG from the official tap.</p>' : ''}
 <h2 id="steps">Install on Mac</h2><ol class="step-list">${installSteps.map(([id, name, text]) => `<li id="${id}"><strong>${name}</strong>\n<p>${text}</p></li>`).join('')}</ol>
 <h2 id="updates">Updates and rollback</h2>
 <p>Before updating, save projects and finish or stop assistant runs. Back up complete project folders with their media, and keep the previous installer and its published checksum. If Arya's companion is running in Terminal, press Control-C in that companion's window and wait for it to exit. Quit Arya before replacing its Applications copy. Start the companion again from the installed app's Assistant settings if needed.</p>
@@ -267,6 +271,10 @@ const pages = [
   ['support', 'Support Arya development', contributionsConfigured ? 'Support development of Arya with an optional one-time contribution through the configured payment provider.' : 'Arya is free and open source under MIT. Contributions to Arya development are not open yet.', support],
   ['privacy', 'Arya | Privacy policy', 'Privacy policy (2026-12-04): local project files, zero telemetry, optional feedback, browser storage, AI assistant accounts and Figma tokens.', privacy],
   ['project', 'Arya | Project status', publicSource ? `Arya${releaseReady ? ` ${esc(config.release.version)}` : ''} release status, roadmap, known limits and open-source repository links.` : 'Current Arya development, release boundaries and the plan to publish a reviewed public repository.', project],
+  ...landingPages({
+    esc, button, link, faq, article, native, figures, config, releaseURL, releaseReady,
+    mobileURL, mobileReady, mobileVersion, mobileProviderToken, pro, scope, publicSource, accessURL, browserEditor,
+  }),
 ];
 const css = `/assets/site.css?v=${await version('/assets/site.css')}`;
 const script = `/assets/site.mjs?v=${await version('/assets/site.mjs')}`;
@@ -294,18 +302,19 @@ const screenshots = {
   ios: native.images['iphone-edit'].src,
   browser: shots[0].src,
 };
+const appStoreBannerRoutes = new Set(['', 'download', ...landingRoutes]);
 for (const [route, title, description, body, faqEntries = null, howTo = null] of pages) {
   const canonical = canonicalBase && route !== '404' ? new URL(route ? `/${route}/` : '/', canonicalBase).href : null;
   const socialImage = canonical ? shareImage : null;
   const discovery = structuredMetadata(config, { canonical, title, description, image: socialImage, route, faqEntries, howTo, screenshots });
   const structured = discovery ? `<script type="application/ld+json">${JSON.stringify(discovery).replace(/</g, '\\u003c')}</script>` : '';
   const nav = [
-    ['/#ai', 'Assistant'], ['/#suite', 'Workspaces'], ['/install/', 'Install'], ['/help/', 'Help'],
+    ['/#ai', 'Assistant'], ['/#suite', 'Workspaces'], ['/compare/', 'Compare'], ['/install/', 'Install'], ['/help/', 'Help'],
     ...(contributionsConfigured && route !== 'help' ? [['/support/', 'Support']] : []),
   ].map(([href, label]) => `<a href="${href}"${href === `/${route}/` ? ' aria-current="page"' : ''}>${label}</a>`).join('');
   const footerLink = (href, label) => `<a href="${href}"${href === `/${route}/` ? ' aria-current="page"' : ''}>${label}</a>`;
   const downloadNav = releaseReady ? '/download/' : action.href;
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#151615"><title>${esc(title)}</title><meta name="description" content="${esc(description)}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}"><meta property="og:type" content="website"><meta property="og:site_name" content="Arya">${socialImage ? `<meta property="og:image" content="${esc(socialImage.url)}"><meta property="og:image:width" content="${socialImage.width}"><meta property="og:image:height" content="${socialImage.height}"><meta property="og:image:alt" content="${esc(shareAlt)}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${esc(title)}"><meta name="twitter:description" content="${esc(description)}"><meta name="twitter:image" content="${esc(socialImage.url)}"><meta name="twitter:image:alt" content="${esc(shareAlt)}"><meta property="og:image:type" content="image/png"><meta property="og:locale" content="en_US">` : ''}${canonical ? `<link rel="canonical" href="${esc(canonical)}"><meta property="og:url" content="${esc(canonical)}">` : ''}${structured}${route === '404' ? '<meta name="robots" content="noindex">' : ''}${appStoreId && (route === '' || route === 'download') ? `<meta name="apple-itunes-app" content="app-id=${appStoreId}">` : ''}<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/brand/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><link rel="preload" href="${font}" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="${css}"><script type="module" src="${script}"></script></head><body class="page-${route || 'home'}"><a class="skip-link" href="#main">Skip to content</a><header class="site-header"><div class="wrap header-inner"><a class="brand" href="/" aria-label="Arya home">${mark}</a><a class="header-assistant" href="/#ai">Assistant</a><button class="menu-button" type="button" aria-controls="site-nav" aria-expanded="false">Menu</button><nav class="nav" id="site-nav" aria-label="Main navigation">${nav}</nav><a class="button small header-download" href="${downloadNav}"${route === 'download' ? ' aria-current="page"' : ''}>${releaseReady ? 'Downloads' : action.short}</a></div></header><main id="main" tabindex="-1">${body}</main><footer class="site-footer"><div class="wrap footer-grid"><div class="footer-brand"><a class="brand" href="/" aria-label="Arya home">${mark}</a><p>Direct the edit. <em>Keep every layer.</em></p></div><nav class="footer-nav" aria-label="Product"><span>Product</span><a href="/#ai">AI assistant</a><a href="/#suite">Workspaces</a><a href="/#editions">Edition comparison</a><a href="/#switch">Switching</a></nav><nav class="footer-nav" aria-label="Get started"><span>Get started</span>${footerLink('/download/', releaseReady ? 'Downloads' : 'Beta access and status')}${footerLink('/install/', 'Installation guide')}${footerLink('/help/', 'Help and troubleshooting')}${footerLink('/privacy/', 'Privacy policy')}</nav><nav class="footer-nav" aria-label="About"><span>About</span>${footerLink('/project/', 'Project status')}${route === 'help' ? '' : footerLink('/support/', 'Support Arya')}${sourceLink}${contactLink}</nav></div><div class="wrap footer-bottom"><span>© 2026 Rubix Labs. Arya is licensed under MIT.</span><span>${releaseReady ? `Arya ${esc(config.release.version)} for Mac · macOS 14+` : 'Mac app in private beta by invitation. No public Mac download yet.'}</span></div></footer><noscript><div class="noscript">Navigation, guides and full-size workspace captures work without JavaScript. The layer illustration and form controls require JavaScript.</div></noscript></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#151615"><title>${esc(title)}</title><meta name="description" content="${esc(description)}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}"><meta property="og:type" content="website"><meta property="og:site_name" content="Arya">${socialImage ? `<meta property="og:image" content="${esc(socialImage.url)}"><meta property="og:image:width" content="${socialImage.width}"><meta property="og:image:height" content="${socialImage.height}"><meta property="og:image:alt" content="${esc(shareAlt)}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${esc(title)}"><meta name="twitter:description" content="${esc(description)}"><meta name="twitter:image" content="${esc(socialImage.url)}"><meta name="twitter:image:alt" content="${esc(shareAlt)}"><meta property="og:image:type" content="image/png"><meta property="og:locale" content="en_US">` : ''}${canonical ? `<link rel="canonical" href="${esc(canonical)}"><meta property="og:url" content="${esc(canonical)}">` : ''}${structured}${route === '404' ? '<meta name="robots" content="noindex">' : ''}${appStoreId && appStoreBannerRoutes.has(route) ? `<meta name="apple-itunes-app" content="app-id=${appStoreId}">` : ''}<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/brand/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><link rel="preload" href="${font}" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="${css}"><script type="module" src="${script}"></script></head><body class="page-${route || 'home'}"><a class="skip-link" href="#main">Skip to content</a><header class="site-header"><div class="wrap header-inner"><a class="brand" href="/" aria-label="Arya home">${mark}</a><a class="header-assistant" href="/#ai">Assistant</a><button class="menu-button" type="button" aria-controls="site-nav" aria-expanded="false">Menu</button><nav class="nav" id="site-nav" aria-label="Main navigation">${nav}</nav><a class="button small header-download" href="${downloadNav}"${route === 'download' ? ' aria-current="page"' : ''}>${releaseReady ? 'Downloads' : action.short}</a></div></header><main id="main" tabindex="-1">${body}</main><footer class="site-footer"><div class="wrap footer-grid"><div class="footer-brand"><a class="brand" href="/" aria-label="Arya home">${mark}</a><p>Direct the edit. <em>Keep every layer.</em></p></div><nav class="footer-nav" aria-label="Product"><span>Product</span><a href="/#ai">AI assistant</a><a href="/#suite">Workspaces</a><a href="/#editions">Edition comparison</a><a href="/#switch">Switching</a></nav><nav class="footer-nav" aria-label="Guides"><span>Guides</span>${footerLink('/mac/', 'Arya for Mac')}${footerLink('/ios/', 'iPhone and iPad')}${footerLink('/ai-editor/', 'AI video editor')}${footerLink('/compare/', 'Compare editors')}${footerLink('/shorts/', 'Shorts and captions')}${footerLink('/figma/', 'Figma to video')}</nav><nav class="footer-nav" aria-label="Get started"><span>Get started</span>${footerLink('/download/', releaseReady ? 'Downloads' : 'Beta access and status')}${footerLink('/install/', 'Installation guide')}${footerLink('/help/', 'Help and troubleshooting')}${footerLink('/privacy/', 'Privacy policy')}</nav><nav class="footer-nav" aria-label="About"><span>About</span>${footerLink('/project/', 'Project status')}${route === 'help' ? '' : footerLink('/support/', 'Support Arya')}${sourceLink}${contactLink}</nav></div><div class="wrap footer-bottom"><span>© 2026 Rubix Labs. Arya is licensed under MIT.</span><span>${releaseReady ? `Arya ${esc(config.release.version)} for Mac · macOS 14+` : 'Mac app in private beta by invitation. No public Mac download yet.'}</span></div></footer><noscript><div class="noscript">Navigation, guides and full-size workspace captures work without JavaScript. The layer illustration and form controls require JavaScript.</div></noscript></body></html>`;
   if (route === '404') await writeFile(join(root, '404.html'), html + '\n');
   else { const dir = join(root, route); await mkdir(dir, { recursive: true }); await writeFile(join(dir, 'index.html'), html + '\n'); }
 }

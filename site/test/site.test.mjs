@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve, join } from 'node:path';
 import { safeDestination, contributionAmount, releaseDestination, checkoutDestination } from '../assets/config.mjs';
 const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
-const routes=['','download','install','help','support','privacy','project'];
+const routes=['','download','install','help','support','privacy','project','mac','ios','ai-editor','compare','shorts','figma'];
 const config=JSON.parse(await readFile(join(root,'config.json'),'utf8'));
 test('contribution amounts reject ambiguous, invalid and excessive values',()=>{
   for(const value of ['','0','4.99','5.001','-5','1e2','Infinity','NaN','5,00','1000.01','9999999999999999999'])assert.ok(contributionAmount(value).error,value);
@@ -138,7 +138,7 @@ test('375px phone layout prevents horizontal overflow and keeps tap targets at l
   assert.match(support, /<input disabled id="custom-amount"[^>]*\brequired>/);
   const home = await readFile(join(root, 'index.html'), 'utf8');
   assert.match(home, /<section class="layer-study-section wrap" aria-label="Editable-layer illustration">/);
-  for (const route of ['download', 'install', 'help', 'support', 'privacy', 'project']) {
+  for (const route of ['download', 'install', 'help', 'support', 'privacy', 'project', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma']) {
     const pageHtml = await readFile(join(root, route, 'index.html'), 'utf8');
     const footer = pageHtml.slice(pageHtml.indexOf('<footer'));
     assert.ok(footer.includes(`href="/${route}/" aria-current="page"`), `footer on /${route}/ must mark current page`);
@@ -258,5 +258,26 @@ test('layout rules keep the closing copy, the hero buttons, the page names and e
     if(more<0)continue;
     assert.ok(more>section.search(/class="button|id="(?:release|mobile)-action"/),'the block follows the button');
     assert.match(section,/<\/div>\s*<\/section>$/);
+  }
+});
+test('high-intent landing pages, campaign attribution and device-aware conversion CTAs are wired cleanly',async()=>{
+  const home=await readFile(join(root,'index.html'),'utf8');
+  const download=await readFile(join(root,'download/index.html'),'utf8');
+  const css=await readFile(join(root,'assets/site.css'),'utf8');
+  const llms=await readFile(join(root,'llms.txt'),'utf8');
+  assert.ok(home.includes('class="hero-trust"'));
+  assert.ok(home.includes('No watermark'));
+  assert.ok(home.includes('data-browser-cta'));
+  assert.ok(css.includes('html[data-visitor-platform=ios]'));
+  assert.ok(css.includes('html[data-visitor-platform=other]'));
+  for(const edition of ['mac','ios','browser'])assert.ok(download.includes(`data-edition="${edition}"`),edition);
+  assert.ok(download.includes('id="download-next"'));
+  for(const [route,token] of [['mac','site-mac'],['ios','site-ios-hero'],['ai-editor','site-ai-editor'],['compare','site-compare'],['shorts','site-shorts'],['figma','site-figma']]){
+    const html=await readFile(join(root,route,'index.html'),'utf8');
+    assert.ok(llms.includes(`/${route}/`),`llms.txt missing /${route}/`);
+    if(config.mobileRelease?.ready===true){
+      assert.ok(html.includes('name="apple-itunes-app"'),`${route} missing Smart App Banner`);
+      assert.ok(html.includes(`ct=${token}`),`${route} missing App Store campaign token ${token}`);
+    }
   }
 });
