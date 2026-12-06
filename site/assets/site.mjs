@@ -383,11 +383,12 @@ if (typeof navigator !== 'undefined' && document.documentElement?.dataset) {
   const preferredEdition = visitorPlatform === 'ios' ? 'ios' : visitorPlatform === 'mac' ? 'mac' : 'browser';
   const editionHeading = document.querySelector(`[data-edition="${preferredEdition}"]`);
   const editionCard = editionHeading?.closest?.('.edition');
-  if (editionCard && typeof editionCard.prepend === 'function') {
+  const editionHead = editionHeading?.closest?.('.edition-head') || editionCard;
+  if (editionCard && typeof editionHead?.prepend === 'function') {
     editionCard.classList.add('is-recommended');
     const badge = document.createElement('p');
     badge.className = 'edition-badge';
     badge.textContent = 'Recommended for your device';
-    editionCard.prepend(badge);
+    editionHead.prepend(badge);
   }
 }

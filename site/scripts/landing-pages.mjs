@@ -61,6 +61,7 @@ export function landingPages({
 <h1>${title}</h1>
 <p class="lead">${lead}</p>
 ${actions ? `<div class="actions landing-actions">${actions}</div>` : ''}
+${actions?.includes('data-direct-download') ? '<p class="download-next" id="download-next" role="status" aria-live="polite" hidden></p>' : ''}
 ${meta ? `<p class="landing-meta">${meta}</p>` : ''}
 </div></section>`;
 

@@ -338,16 +338,8 @@ td{color:var(--soft)}
 .landing-figure{margin:24px 0}
 .landing-figure figcaption{margin-top:10px;font-size:.875rem;color:var(--paper-muted)}
 .landing-figure .plate-label{color:var(--ink)}
-.landing-cta{margin-top:36px;padding:28px;border:1px solid var(--paper-stroke);border-radius:10px;background:var(--ink);color:var(--paper)}
-.landing-cta h2{margin:0 0 10px;color:var(--paper);font-size:clamp(1.5rem,2.6vw,2.125rem)}
-.landing-cta p{color:var(--soft);max-width:44em}
-.landing-cta .actions{margin-top:18px;gap:10px 12px}
-.landing-cta .button.secondary{background:rgba(242,240,233,.07);color:var(--paper);border-color:rgba(242,240,233,.42)}
-.landing-cta .button.secondary:hover{background:rgba(242,240,233,.13);border-color:rgba(242,240,233,.56)}
-.landing-cta-note{margin:14px 0 0;font-size:.875rem;color:var(--muted)}
-.landing-cta-note a{color:var(--amber)}
 .edition.is-recommended{order:-1}
-.edition-badge{display:inline-flex;align-items:center;margin:0 0 10px;padding:4px 10px;border:1px solid var(--amber-ink);border-radius:99px;background:rgba(107,74,22,.1);color:var(--amber-ink);font-size:.78125rem;font-weight:700;letter-spacing:.01em}
+.edition-badge{display:inline-flex;align-items:center;justify-self:start;margin:0;padding:4px 10px;border:1px solid var(--amber-ink);border-radius:99px;background:rgba(107,74,22,.1);color:var(--amber-ink);font-size:.78125rem;font-weight:700;letter-spacing:.01em}
 .page-404 .actions{gap:10px 16px}
 .status-card{padding:4px 0 4px clamp(22px,3vw,42px);border-left:1px solid #64745e}
 .status-card-label{display:block;margin-bottom:12px;font-size:.875rem;font-weight:600;color:var(--sage)}
@@ -355,7 +347,7 @@ td{color:var(--soft)}
 .status-card li{padding:8px 0;border-top:1px solid #ffffff14;font-size:.9375rem;color:#dcdcd3}
 .status-card-state{margin:14px 0 0;font-size:.875rem;font-weight:600;color:var(--sage)}
 .film,.reading-surface{color-scheme:light}
-.contribution,.access-card,.feedback-form{color-scheme:dark}
+.contribution,.access-card,.feedback-form,.landing-cta{color-scheme:dark}
 .reading-surface{background:var(--paper);color:var(--ink)}
 .article-layout{display:grid;grid-template-columns:200px minmax(0,760px);gap:clamp(32px,7vw,112px);padding:clamp(40px,5vw,80px) 0 clamp(64px,7vw,112px)}
 .article-aside{position:sticky;top:6rem;max-height:calc(100dvh - 7rem);overflow-y:auto;align-self:start;display:flex;flex-direction:column;font-size:.9375rem}
@@ -394,12 +386,26 @@ td{color:var(--soft)}
 .reading-surface .faq-list summary:after{color:var(--paper-muted)}
 .reading-surface .faq-list details p{color:#3f453a}
 .after-faq{margin-top:24px}
+.landing-cta{margin-top:36px;padding:28px;border:1px solid var(--paper-stroke);border-radius:10px;background:var(--ink);color:var(--paper)}
+.landing-cta h2{margin:0 0 10px;color:var(--paper);font-size:clamp(1.5rem,2.6vw,2.125rem)}
+.article .landing-cta p{color:var(--soft);max-width:44em}
+.landing-cta .actions{margin-top:18px;gap:10px 12px}
+.reading-surface .landing-cta .button{background:var(--amber);color:var(--ink);border-color:transparent}
+.reading-surface .landing-cta .button:hover{background:#f6cf8b}
+.reading-surface .landing-cta .button.secondary{background:rgba(242,240,233,.07);color:var(--paper);border-color:rgba(242,240,233,.42)}
+.reading-surface .landing-cta .button.secondary:hover{background:rgba(242,240,233,.13);border-color:rgba(242,240,233,.56)}
+.article .landing-cta-note{margin:14px 0 0;font-size:.875rem;color:var(--muted)}
+.article .landing-cta-note a:not(.button){color:var(--amber)}
+.reading-surface .landing-cta :focus-visible{outline-color:var(--amber)}
 /* Availability and setup */
 .download-hero{padding-block:clamp(30px,4vw,58px)}
 .download-layout{padding:clamp(24px,4vw,56px) 0 clamp(42px,6vw,80px)}
 .edition-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:0 clamp(20px,3vw,44px)}
 .edition{display:grid;justify-items:start;align-content:start;gap:10px;padding:20px 0 24px;border-top:2px solid var(--paper-stroke)}
 .edition:first-child{border-color:var(--amber-ink)}
+.edition-grid:has(.edition.is-recommended) .edition:first-child{border-color:var(--paper-stroke)}
+.edition-grid:has(.edition.is-recommended) .edition.is-recommended,.edition.is-recommended{border-color:var(--amber-ink)}
+.edition-head{display:grid;justify-items:start;align-content:end;gap:8px;width:100%}
 .edition h2,.download-help h2{font-size:clamp(1.5rem,2.5vw,2.125rem)}
 .edition p,.download-help p{margin:0;color:var(--paper-text)}
 .edition .edition-meta{font-size:.875rem;color:var(--paper-muted);font-variant-numeric:tabular-nums}
@@ -590,6 +596,7 @@ td{color:var(--soft)}
   .figure-shorts{width:min(64%,240px)}
   /* Links in list items get a 44px box. Links in running text get it from padding, which leaves the line spacing alone */
   .article li a:not(.button):not(.text-link),.edition>p a:not(.button):not(.text-link){display:inline-flex;align-items:center;gap:4px;min-height:44px;min-width:44px;vertical-align:middle}
+  .edition-more>p a:not(.button):not(.text-link){display:inline-flex;align-items:center;gap:4px;min-height:44px;min-width:44px;vertical-align:middle}
   .article p a:not(.button):not(.text-link),.faq-list p a,.download-details a,.credit a,.chapter-figure figcaption a,.chapter-head p a,.closing-support a,.pages-note a,.hero .lead a{padding-block:13px}
   table{font-size:.9375rem}
   tbody th{white-space:normal}
@@ -617,6 +624,7 @@ td{color:var(--soft)}
 /* Touch screens wider than a phone keep 44px tap targets on links in articles, cards and footnotes */
 @media(pointer:coarse){
   .article li a:not(.button):not(.text-link),.edition>p a:not(.button):not(.text-link){display:inline-flex;align-items:center;gap:4px;min-height:44px;min-width:44px;vertical-align:middle}
+  .edition-more>p a:not(.button):not(.text-link){display:inline-flex;align-items:center;gap:4px;min-height:44px;min-width:44px;vertical-align:middle}
   .article p a:not(.button):not(.text-link),.faq-list p a,.download-details a,.credit a,.chapter-figure figcaption a,.chapter-head p a,.closing-support a,.pages-note a,.hero .lead a{padding-block:13px}
 }
 /* Keep full-bleed bands and page sections clear of hardware cutouts in landscape */
@@ -642,6 +650,7 @@ td{color:var(--soft)}
 @media(forced-colors:active){
   .button,.stage-actions button{border-color:ButtonBorder}
   .button.secondary,.reading-surface .button.secondary,.feedback-form .button,.hero-actions .hero-ios,.hero-actions .hero-ios:hover,.closing-actions .closing-ios,.closing-actions .closing-ios:hover,.hero-actions:has(.hero-ios) .button:not(.secondary),.hero-actions:has(.hero-ios) .button:not(.secondary):hover,.closing-actions:has(.closing-ios) .button:not(.secondary),.closing-actions:has(.closing-ios) .button:not(.secondary):hover,.skip-link{border-color:ButtonBorder}
+  .reading-surface .landing-cta .button,.reading-surface .landing-cta .button.secondary{border-color:ButtonBorder}
   .page-rail a[aria-current=true]{border-left:3px solid Highlight}
   .nav a[aria-current=page]{border-bottom:2px solid Highlight}
   .header-download[aria-current=page]{border:2px solid Highlight}
@@ -652,6 +661,7 @@ td{color:var(--soft)}
   .amount-input:has(:focus-visible){outline:2px solid Highlight;outline-offset:3px}
   :focus-visible{outline:2px solid Highlight;outline-offset:3px}
   .skip-link:focus-visible,.film :focus-visible,.reading-surface :focus-visible,.access-card :focus-visible,.contribution :focus-visible,.feedback-form :focus-visible{outline:2px solid Highlight;outline-offset:3px}
+  .reading-surface .landing-cta :focus-visible{outline:2px solid Highlight;outline-offset:3px}
   .page-rail a:focus-visible,.article-aside a:focus-visible,.article-index summary:focus-visible{outline:2px solid Highlight;outline-offset:-2px}
 }
 @media(forced-colors:active) and (max-width:1100px){
