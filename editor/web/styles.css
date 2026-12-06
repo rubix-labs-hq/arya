@@ -893,6 +893,9 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, summary:focus-v
   .th-btns button { min-width: 44px; min-height: 44px; height: 44px; }
   .tc-box { align-items: center; }
   .tc { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+  .tab-scroll .tabs { scroll-padding-inline: 48px; }
+  .tab-scroll .tabs:has(+ .next) { padding-right: 48px; }
+  .tab-scroll:has(.previous) .tabs { padding-left: 48px; }
   .tab-overflow { width: 44px; min-height: 44px; }
   .modal > header > button, .settings-close { min-width: 44px; min-height: 44px; }
   .settings-actions button, .settings-link, .settings-field input, .settings-field select { min-height: 44px; }

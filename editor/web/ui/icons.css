@@ -38,6 +38,9 @@
 @media (pointer: coarse) {
   .topbar-actions .topbar-undo, .topbar-actions button.topbar-utility,
   .transport .buttons button, .tl-toolbar .tools button, .tl-toolbar > button.ghost, .tl-zoom > button.ghost { min-width: 44px; min-height: 44px; }
+  .tab-scroll:has(> .tab-overflow.next) > .tabs { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
+  .tab-scroll:has(> .tab-overflow.previous) > .tabs { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent); }
+  .tab-scroll:has(> .tab-overflow.previous):has(> .tab-overflow.next) > .tabs { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
 }
 
 /* Assistant close and reference controls use the same drawn set. */

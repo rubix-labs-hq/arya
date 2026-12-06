@@ -278,7 +278,7 @@ try {
       // Open Layout inside More; first Escape closes Layout only, second Escape closes More and restores focus
       await page.locator('.compact-actions-toggle').click()
       await page.locator('#editor-action-list.open').waitFor()
-      await page.locator('#editor-action-list button[aria-label="Customize workspace"]').click()
+      await page.locator('#editor-action-list button[aria-label="Layout: customize workspace"]').click()
       await page.locator('.workspace-options').waitFor()
       await page.waitForTimeout(60)
       await page.keyboard.press('Escape')
