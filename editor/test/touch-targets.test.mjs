@@ -48,3 +48,11 @@ test('one-line Deliver presets keep a 44 pixel touch target', () => {
 test('the history pair drops its frame on touch so 44 pixel buttons fit the top bar', () => {
   assert.ok(rules(css).some(r => r.at === '@media (pointer: coarse)' && r.selector === '.topbar-history' && /padding: 0/.test(r.body)))
 })
+
+test('touch keeps 44 pixel targets on playhead timecode, overflow arrows, modal close and settings actions', () => {
+  const coarse = rules(css).filter(r => r.at === '@media (pointer: coarse)')
+  assert.ok(coarse.some(r => r.selector === '.tc' && /min-height: 44px/.test(r.body) && /min-width: 44px/.test(r.body)))
+  assert.ok(coarse.some(r => r.selector === '.tab-overflow' && /width: 44px/.test(r.body) && /min-height: 44px/.test(r.body)))
+  assert.ok(coarse.some(r => r.selector.includes('.modal > header > button') && /min-width: 44px/.test(r.body) && /min-height: 44px/.test(r.body)))
+  assert.ok(coarse.some(r => r.selector.includes('.settings-actions a.button') && /min-height: 44px/.test(r.body)))
+})
