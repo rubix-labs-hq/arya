@@ -304,4 +304,7 @@ test('high-intent landing pages, campaign attribution and device-aware conversio
     const html=await readFile(join(root,name),'utf8');
     assert.doesNotMatch(html,/href="[^"]*&(?!(?:amp|lt|gt|quot|#39|#x[0-9a-fA-F]+);)[^"]*"/,`unescaped & in href in ${name}`);
   }
+  // Compare FAQ and JSON-LD preserve proper-noun capitalization for App Store / iPhone / iPad.
+  const compare=await readFile(join(root,'compare/index.html'),'utf8');
+  assert.doesNotMatch(compare,/\bin the app store edition\b|\bon iphone and ipad\b/);
 });
