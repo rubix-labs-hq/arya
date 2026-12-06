@@ -641,3 +641,8 @@ test('a missing file that a clip uses still blocks export', async () => {
   await assert.rejects(exportJob(f), /Export source is missing/)
   assert.equal(f.backend.jobs.size, 0)
 })
+test('browser workspace CTA uses plain ampersand text in htm templates', async () => {
+  const source = await readFile(new URL('../web/browser-local/workspace.js', import.meta.url), 'utf8')
+  assert.match(source, /Get Arya for Mac & iOS/)
+  assert.doesNotMatch(source, /&amp;/)
+})

@@ -73,7 +73,7 @@ export function BrowserWorkspace() {
     ${importedNavigation ? html`<button type="button" class="ghost" onClick=${revealImported}>View imported media</button>` : null}
     ${importState.error ? html`<span role="alert">${importState.error}</span>` : null}
     ${!open && error ? html`<span role="alert" class="settings-error">${error}</span>` : null}
-    <a class="ghost browser-download-cta" href="/download/" target="_blank" rel="noopener noreferrer">Get Arya for Mac &amp; iOS</a>
+    <a class="ghost browser-download-cta" href="/download/" target="_blank" rel="noopener noreferrer">Get Arya for Mac & iOS</a>
     ${open ? html`<div class="modal-back" onClick=${event => { if (event.target === event.currentTarget && !busy) setOpen(false) }}><section class="modal browser-project-dialog" ref=${dialog} role="dialog" aria-modal="true" aria-labelledby="browser-project-title" tabIndex="-1" onKeyDown=${trap}>
       <header class="row gap"><div><h2 id="browser-project-title">Your browser projects</h2><p class="dialog-subtitle">Saved on this device, not uploaded.</p></div><span class="grow"></span><button type="button" class="ghost" disabled=${!!busy} onClick=${() => setOpen(false)}>Close</button></header>
       <p>Your footage is copied to storage on this device. Arya does not upload it. Reopen projects here, and download a complete backup before clearing website data or changing browsers.</p>
