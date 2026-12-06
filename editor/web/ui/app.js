@@ -56,12 +56,40 @@ function TopBar() {
   const s = useStore()
   const p = s.project
   const [actionsOpen, setActionsOpen] = useState(false)
-  const actionsButton = useRef(null)
+  const actionsWrap = useRef(null), actionsButton = useRef(null), actionsOpenRef = useRef(false)
+  actionsOpenRef.current = actionsOpen
   const closeActions = () => {
     setActionsOpen(false)
     const trigger = actionsButton.current
-    if (trigger?.getClientRects().length) trigger.focus()
+    if (trigger?.getClientRects?.().length) trigger.focus()
   }
+  useEffect(() => {
+    const doc = globalThis.document
+    if (!doc?.addEventListener) return
+    const active = () => actionsOpenRef.current && Boolean(actionsButton.current?.getClientRects?.().length)
+    const onDown = event => {
+      if (active() && !actionsWrap.current?.contains?.(event.target)) setActionsOpen(false)
+    }
+    const onFocusIn = event => {
+      if (active() && !actionsWrap.current?.contains?.(event.target)) setActionsOpen(false)
+    }
+    const onKey = event => {
+      if (!active() || event.key !== 'Escape') return
+      if ([...(doc.querySelectorAll?.('[aria-modal="true"]') ?? [])].some(el => el.getClientRects?.().length)) return
+      if (actionsWrap.current?.querySelector?.('.workspace-options')) return
+      event.preventDefault()
+      event.stopPropagation()
+      closeActions()
+    }
+    doc.addEventListener('pointerdown', onDown, true)
+    doc.addEventListener('focusin', onFocusIn, true)
+    doc.addEventListener('keydown', onKey, true)
+    return () => {
+      doc.removeEventListener('pointerdown', onDown, true)
+      doc.removeEventListener('focusin', onFocusIn, true)
+      doc.removeEventListener('keydown', onKey, true)
+    }
+  }, [])
   const openActionDialog = action => {
     if (store.assistantSharingReviewOpen) return
     if (actionsOpen) closeActions()
@@ -95,7 +123,7 @@ function TopBar() {
       ${p ? html`<div class="proj" title=${p.name ?? 'Untitled'}><span class="proj-name" title=${p.name ?? 'Untitled'}>${p.name ?? 'Untitled'}</span><span class="muted proj-format">${`${p.width}×${p.height} · ${p.fps}fps`}</span></div>` : null}</div>
       <div class="workflow-pages" hidden=${!p}><${ScrollTabs} tabs=${[...PAGES, ...registry.pages.map(pg => [pg.id, pg.label, pg.key ?? '', pg.order ?? 100])].sort((a, b) => a[3] - b[3])} value=${s.page} onChange=${page => set({ page })} label="Workflow" /></div>
       <div class="topbar-actions">
-      <div class="topbar-action-tools" onFocusOut=${event => { if (!event.currentTarget.contains(event.relatedTarget)) setActionsOpen(false) }} onKeyDown=${event => { if (actionsOpen && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeActions() } }}>
+      <div class="topbar-action-tools" ref=${actionsWrap} onFocusOut=${event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setActionsOpen(false) }} onKeyDown=${event => { if (actionsOpen && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeActions() } }}>
       <button type="button" class="ghost compact-actions-toggle" ref=${actionsButton} aria-label=${`More editor actions${running.length ? `, delivery ${Math.round((running[0].progress ?? 0) * 100)}%` : ''}`} aria-expanded=${actionsOpen} aria-controls="editor-action-list" onClick=${() => setActionsOpen(!actionsOpen)}>More${running.length ? ` ${Math.round((running[0].progress ?? 0) * 100)}%` : ''}</button>
       <div id="editor-action-list" class=${`topbar-action-list ${actionsOpen ? 'open' : ''}`} role="group" aria-label="Editor actions">
       ${running.length ? html`<button type="button" class="job-pill" aria-label=${`Open delivery progress, ${Math.round((running[0].progress ?? 0) * 100)}%`} onClick=${() => set({ page: 'deliver' })}><${Icon} name="export" size=${14} /> ${Math.round((running[0].progress ?? 0) * 100)}%</button>` : null}
