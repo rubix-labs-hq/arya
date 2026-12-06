@@ -59,15 +59,13 @@ Response headers come from `scripts/prepare-public.mjs`, which writes them into 
 
 ## Assets and licenses
 
-All marks, illustrations and social artwork were authored for this website. The link preview image, `assets/brand/link-preview.png`, places a real capture of the Mac Color inspector beside the brand line. Its source is `docs/design/link-preview.html`, which also holds the command that rebuilds it. The Home page shows captures of the browser editor editing *Tears of Steel*, (CC) Blender Foundation, licensed CC BY 3.0 and credited on the page. Footage and capture provenance are recorded in `assets/product/README.md` and `THIRD_PARTY_NOTICES.md`. The optional Afterlight illustration labels itself as an interactive brand study and its controls only change that illustration. No asset contains client footage. Never use private client media.
+All marks, illustrations and social artwork were authored for this website. The link preview image, `assets/brand/link-preview.png`, places a real capture of the Mac Color inspector beside the brand line. The Home page shows captures of the browser editor editing *Tears of Steel*, (CC) Blender Foundation, licensed CC BY 3.0 and credited on the page. Third-party licenses and media attributions are recorded in `THIRD_PARTY_NOTICES.md`. The optional Afterlight illustration labels itself as an interactive brand study and its controls only change that illustration. No asset contains client footage. Never use private client media.
 
 Manrope and Newsreader italic come from the [Google Fonts Manrope directory](https://github.com/google/fonts/tree/main/ofl/manrope) and [Google Fonts Newsreader directory](https://github.com/google/fonts/tree/main/ofl/newsreader). Their complete SIL Open Font License texts accompany the self-hosted fonts. Pages load Latin WOFF2 subsets (`manrope-latin.woff2`, about 23 KB, and a single italic instance in `newsreader-italic-latin.woff2`, about 20 KB) made with fontTools `pyftsubset` and `varLib.instancer`. The TTF sources stay beside them. Font requests stay on the site's own origin.
 
 ## Manual checks
 
 Node checks validate content, link paths, pricing and destination guards. They cannot judge visual quality. After visible changes, render every page at desktop and 375px, test 400 percent browser zoom, touch and keyboard navigation, contribution invalid and unconfigured states, reduced motion, and VoiceOver.
-
-See `docs/design/arya-brand.md` for the design brief.
 
 ## Brand source
 
