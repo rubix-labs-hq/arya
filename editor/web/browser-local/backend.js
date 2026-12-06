@@ -199,7 +199,11 @@ export class BrowserBackend {
     delete validated.expectedProject
     const id = this.uuid(), extension = spec.preset === 'audio-wav' ? 'wav' : spec.preset === 'audio-m4a' ? 'm4a' : 'mp4'
     const output = `renders/${safeName(spec.name || project.name)}-${id.slice(0, 8)}.${extension}`
-    const sourceCohort = Object.entries(original.assets).map(([path]) => {
+    // The export reads only the Media the timeline and its compositions use, so a file no clip uses,
+    // or an original kept only to undo processing, does not block it when its copy is gone. A missing
+    // file that a clip uses is still refused. Every source stays a file in Media, as before.
+    const used = new Set(this.core.projectFileReferences(original, { rendered: true }))
+    const sourceCohort = Object.keys(original.assets).filter(path => used.has(path)).map(path => {
       const item = this.files.get(path)
       if (!item) throw new Error(`Export source is missing: ${path}`)
       return { path, size: item.size, modified: item.modified }

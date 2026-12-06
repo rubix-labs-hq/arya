@@ -43,7 +43,7 @@ Common fields:
 | --- | --- |
 | `id`, `kind` | `video`, `image`, `audio`, `title`, `color`, `adjustment`, `shape`, `null`, `comp`, `multicam`, `caption` |
 | `start`, `dur` | Placement on the track, seconds |
-| `src`, `in`, `speed`, `reverse`, `freeze` | Media path, source in point (s), playback rate, reversed, frozen source time |
+| `src`, `in`, `speed`, `reverse`, `freeze` | Media path, source in point (s), playback rate, reversed, frozen source time. A clip reads source `in + (t - start) * speed` at timeline time `t`. A reversed clip reads `in + (dur - (t - start)) * speed`. A reversed video or multicam picture shows its frames backwards: during timeline frame `k` of the clip it takes the frame at `in + (dur - (k + 1)/fps) * speed`, the mirror of forward frame `k`, so it never shows the frame after its trim |
 | `enabled`, `label`, `note`, `tag` | `enabled: false` hides the clip; label/note/tag are for people and Claude |
 | `link` | Clips sharing a link id move, trim and cut together (video and its audio) |
 
@@ -208,6 +208,8 @@ Security: the Node server listens on 127.0.0.1, refuses writes whose `Origin` is
 `insert`, `overwrite`, `add_clip` and `connect` snap an explicit `start` (for example a paused playhead between frames) to the project frame grid. `insert` splits and ripples existing clips at that snapped time, while `overwrite` clears the clip's range at that snapped time and rounds kept clip starts to 5 decimals; `add_clip` and `connect` place the clip at the snapped time without clearing or rippling existing clips on the track.
 
 `freeze {id, at, dur?}` snaps `at` to the project frame grid and creates a silent hold frame that keeps the clip's visual look (crop, transform, opacity, blend, grade, nodes, effects, masks and parent). Keyframed and expression-driven visual properties are evaluated at that frame-snapped `at` and held as single keys, while timing, link, fades, `transitionIn` and sound settings (including volume and pan keyframes) are omitted. Trimming or retiming a freeze frame is not capped by media remaining after the held frame, and reversed trims, splits and EDL export keep the clip on its held frame.
+
+`speed {id, speed, reverse?, ripple?}` keeps linked J and L cuts in sync. The picture is the anchor and retimes from its start. Each linked partner keeps its lead or tail on the timeline and takes its `in` from the picture, so it reads the same moment; a lead or tail that would read past its media is shortened. Later clips on every track of the group move by the picture's change in length.
 
 `close_gaps {track}` closes gaps up to the previous clip's end while keeping linked J-cut audio in sync: if a clip has an unlocked linked partner on another track that starts earlier, the shift is clamped so neither the clip nor that earlier partner moves past `0` (leaving a small gap before the clip whenever the earlier partner reaches `0` before the clip meets the previous clip). Linked partners on the same track close up in their own turn so clips never stack. `move`, `slip` and ripple `trim` likewise clamp one shared delta across every linked clip in a J or L cut so picture and sound stay in sync at `0` and near media handle boundaries.
 

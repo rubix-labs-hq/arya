@@ -120,6 +120,36 @@ export function compDuration(comp) {
 }
 
 /** The project-shaped view of a composition: its own tracks, size and rate, the project's media. */
+// Denoise, deshake and optical-flow retime point the clip at a processed copy and keep the original
+// in these fields only so the step can be undone. A render never reads it.
+const RETAINED_ORIGINALS = new Set(['noiseReduction', 'deshake', 'retime'])
+
+/**
+ * Project-relative files the project names. By default: all of Media with its preview copies, and
+ * every path the timeline and its compositions name (src, proxy, lut), which an export must never
+ * write over. With `rendered`, only the files a render can read: the paths the timeline and its
+ * compositions name, minus kept originals, plus the preview copy of each of those media files.
+ */
+export function projectFileReferences(project, { rendered = false } = {}) {
+  const assets = project.assets ?? {}
+  const paths = new Set(rendered ? [] : Object.entries(assets).flatMap(([src, asset]) => [src, asset?.proxy].filter(value => typeof value === 'string' && value)))
+  const visit = value => {
+    if (!value || typeof value !== 'object') return
+    for (const [key, item] of Object.entries(value)) {
+      if ((key === 'src' || key === 'proxy' || key === 'lut') && typeof item === 'string' && item) paths.add(item)
+      else if (!rendered || !RETAINED_ORIGINALS.has(key)) visit(item)
+    }
+  }
+  // Compositions are visited one by one, so a composition id is never read as a clip field.
+  visit(project.tracks); for (const comp of Object.values(project.comps ?? {})) visit(comp)
+  if (rendered) for (const src of [...paths]) {
+    const proxy = Object.hasOwn(assets, src) ? assets[src]?.proxy : null
+    if (typeof proxy === 'string' && proxy) paths.add(proxy)
+  }
+
+  return [...paths]
+}
+
 export function compView(p, compId) {
   if (!compId) return p
   const comp = p.comps?.[compId]
@@ -217,25 +247,46 @@ export function hasAudio(p, c) {
   return Boolean(c.src && p.assets[c.src]?.hasAudio)
 }
 
-/** Source seconds read at timeline time t (clamped to the source). */
+/**
+ * Source seconds read at timeline time t (clamped to the source). A reversed picture shows the
+ * frames of its trim backwards: timeline frame k shows the frame a forward clip shows at its last
+ * frame minus k. So it reads one timeline frame (of `p.fps`, the clip's own timeline) before the
+ * mirrored time, which would otherwise be the out point, the first frame after the trim. Sound has
+ * no frames, so a reversed audio clip reads the mirrored time itself, as the mixers play it.
+ */
 export function sourceTime(p, c, t) {
   const speed = c.speed ?? 1
   const local = t - c.start
   const len = (c.src && p.assets[c.src]?.duration) || Infinity
-  let s = c.reverse ? (c.in ?? 0) + (c.dur - local) * speed : (c.in ?? 0) + local * speed
+  let s = c.reverse ? (c.in ?? 0) + (c.kind === 'audio' ? c.dur - local : mirroredFrame(c.dur, local, p?.fps)) * speed : (c.in ?? 0) + local * speed
   if (c.freeze !== undefined) s = c.freeze
 
   return Math.max(0, Math.min(len - 0.001, s))
 }
 
 /**
+ * Clip-local seconds a reversed picture reads at `local`: the start of the timeline frame that
+ * mirrors the one playing. `local` is snapped to its frame first, because exports sample each frame
+ * just after it starts, and on a reversed clip late on the timeline is early in the source; at high
+ * speed that would cross into the previous source frame.
+ */
+function mirroredFrame(dur, local, fps) {
+  const rate = Number.isFinite(fps) && fps > 0 ? fps : 30
+
+  return dur - (Math.floor(local * rate + 1e-3) + 1) / rate
+}
+
+/**
  * Multicam time at clip-local time `local`: the second on the angles' shared clock before each
  * angle's offset. Cuts are stored in it. A reversed clip reads it backwards, as its sound does.
+ * With the timeline's `fps`, a reversed clip reads the frame it shows, one frame before the
+ * mirrored time, as sourceTime does.
  */
-export function multicamTime(c, local) {
+export function multicamTime(c, local, fps) {
   const speed = Number.isFinite(c.speed) && c.speed > 0 ? c.speed : 1
+  const reversed = fps === undefined ? c.dur - local : mirroredFrame(c.dur, local, fps)
 
-  return (c.in ?? 0) + (c.reverse ? c.dur - local : local) * speed
+  return (c.in ?? 0) + (c.reverse ? reversed : local) * speed
 }
 
 // ---------------------------------------------------------------- keyframes and easing
@@ -1291,22 +1342,72 @@ export function applyOps(source, ops) {
         if (op.speed != null && !Number.isFinite(op.speed)) throw new Error('speed must be a finite number, such as 0.5 or 2')
         const wasSpeed = before.speed ?? 1, wasReverse = !!before.reverse
         const plans = []
-        withLinked(op.id, ({ track, clip }) => {
-          const old = clip.speed ?? 1
-          const oldEnd = clipEnd(clip)
-          const oldDur = clip.dur
-          const speed = Math.max(0.05, Math.min(20, op.speed ?? old))
+        const members = []
+        withLinked(op.id, found => members.push(found))
+        const newSpeed = clip => Math.max(0.05, Math.min(20, op.speed ?? clip.speed ?? 1))
+        const nextStart = (track, clip, from) => track.clips.filter(c => c !== clip && c.start >= from - EDGE_EPS).reduce((m, c) => Math.min(m, c.start), Infinity)
+        // Linked picture and sound play the same moment of the recording. In a J or L cut the sound
+        // starts before or ends after the picture, so retiming each clip from its own start would pull
+        // them apart. The picture is the anchor: it retimes as a lone clip does, and each partner keeps
+        // its lead and tail on the timeline and takes its `in` from the anchor, so it reads the same
+        // moment. A partner whose lead or tail would read past its media is shortened instead.
+        const media = c => (c.kind === 'video' || c.kind === 'audio' || c.kind === 'multicam') && timed(c)
+        const anchor = members.find(m => media(m.clip) && m.clip.kind !== 'audio') ?? members.find(m => media(m.clip))
+        const reads = (c, t) => (c.in ?? 0) + (backward(c) ? clipEnd(c) - t : t - c.start) * (c.speed ?? 1)
+        const offsets = new Map()
+        if (anchor) {
+          const turned = c => op.reverse !== undefined ? Boolean(op.reverse) : Boolean(c.reverse)
+          for (const m of members) {
+            const c = m.clip
+            // A partner already out of step in speed or direction cannot share the anchor's timing.
+            if (m === anchor || !media(c) || newSpeed(c) !== newSpeed(anchor.clip) || turned(c) !== turned(anchor.clip) || (c.speed ?? 1) !== (anchor.clip.speed ?? 1) || backward(c) !== backward(anchor.clip)) continue
+            offsets.set(c, { start: c.start, end: clipEnd(c), lead: reads(c, anchor.clip.start) - reads(anchor.clip, anchor.clip.start) })
+          }
+        }
+        const anchorEnd = anchor ? clipEnd(anchor.clip) : 0
+        const retime = ({ track, clip }) => {
+          const oldEnd = clipEnd(clip), oldDur = clip.dur, old = clip.speed ?? 1, speed = newSpeed(clip)
           clip.dur = round((clip.dur * old) / speed)
           clip.speed = speed
           if (op.reverse !== undefined) clip.reverse = op.reverse || undefined
           const len = sourceLength(p, clip)
           if (Number.isFinite(len)) clip.dur = round(Math.min(clip.dur, (len - (clip.in ?? 0)) / speed))
           if (op.ripple === false) {
-            const next = track.clips.filter(c => c !== clip && c.start >= oldEnd - EDGE_EPS).reduce((m, c) => Math.min(m, c.start), Infinity)
-            clip.dur = round(Math.max(minDur, Math.min(clip.dur, next - clip.start)))
+            const scaled = clip.dur
+            clip.dur = round(Math.max(minDur, Math.min(clip.dur, nextStart(track, clip, oldEnd) - clip.start)))
+            // A reversed clip reads its `in` at its right edge, so a shorter tail moves `in` with it.
+            if (timed(clip) && backward(clip) && clip.dur < scaled) clip.in = round(clip.in + (scaled - clip.dur) * speed)
           } else if (clip.dur > oldDur || op.ripple === true) plans.push({ track, from: oldEnd, delta: clip.dur - oldDur, except: clip })
           boundCaptionWords(clip, p.fps)
-        })
+        }
+        if (anchor) retime(anchor)
+        for (const m of members) {
+          if (m === anchor) continue
+          const sync = offsets.get(m.clip)
+          if (!sync) { retime(m); continue }
+          const { track, clip } = m, a = anchor.clip
+          clip.speed = newSpeed(clip)
+          if (op.reverse !== undefined) clip.reverse = op.reverse || undefined
+          // The partner keeps its lead and tail around the anchor's new edges.
+          let from = sync.start, to = clipEnd(a) + (sync.end - anchorEnd)
+          if (op.ripple === false) to = Math.min(to, nextStart(track, clip, sync.end))
+          // The source second the partner reads at time t, in step with the anchor.
+          const at = t => reads(a, t) + sync.lead
+          const slope = backward(a) ? -a.speed : a.speed
+          const len = sourceLength(p, clip)
+          for (const bound of [0, len]) {
+            if (!Number.isFinite(bound)) continue
+            const t = a.start + (bound - at(a.start)) / slope
+            // Keep the times whose source second lies between 0 and the media length.
+            if ((bound === 0) === (slope > 0)) from = Math.max(from, t)
+            else to = Math.min(to, t)
+          }
+          clip.start = round(from)
+          clip.dur = round(Math.max(minDur, to - from))
+          clip.in = round(Math.max(0, at(backward(clip) ? clip.start + clip.dur : clip.start)))
+          if (op.ripple !== false && (op.ripple === true || clipEnd(a) > anchorEnd)) plans.push({ track, from: sync.end, delta: clipEnd(a) - anchorEnd, except: clip })
+          boundCaptionWords(clip, p.fps)
+        }
         rippleTracks(p, plans)
         // A change of direction is named, so a Reverse toggle at the same speed does not read as a retime.
         const now = clipOf(op.id).clip, nowReverse = !!now.reverse
@@ -1324,7 +1425,8 @@ export function applyOps(source, ops) {
         if (!Number.isFinite(hold) || hold < minDur) throw new Error('freeze duration must be positive')
         const tiny = halfFrame(p)
         if (at < clip.start - tiny || at > clipEnd(clip) + tiny) throw new Error(`freeze time ${at}s is outside clip ${clip.id}`)
-        const held = sourceTime(p, clip, at)
+        // The hold shows the clip's last frame when frozen at its very end, not the frame after it.
+        const held = sourceTime(p, clip, Math.min(at, clipEnd(clip) - 1 / p.fps))
         // The hold shows the frame the clip shows at the freeze point, look included: crop, transform,
         // opacity, blend, effects, grade, masks and nodes. Taken before the split, which edits the clip.
         const look = freezeLook(p, clip, at - clip.start)

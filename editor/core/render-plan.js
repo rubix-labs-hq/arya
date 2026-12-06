@@ -225,7 +225,7 @@ export function framePlan(root, t, comp = null, depth = 0) {
     let src = c.src
     let st = sourceTime(view, c, t)
     if (c.kind === 'multicam') {
-      const mt = multicamTime(c, local)
+      const mt = multicamTime(c, local, view.fps)
       const angle = Array.isArray(c.angles) && c.angles.length ? c.angles[angleAt(c, mt)] : null
       if (angle) {
         src = angle.src

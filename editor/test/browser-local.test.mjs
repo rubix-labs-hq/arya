@@ -592,3 +592,32 @@ test('actual export storage recovery skips active leases and committed deliverie
     assert.equal(legacy.size, 1); assert.equal(held.size, 0)
   } finally { if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor); else delete globalThis.navigator }
 })
+
+// An export reads only the media the timeline uses. A file in Media that no clip uses, or an original
+// kept only so a denoise, deshake or retime can be undone, must not block it when its copy is gone.
+async function twoFiles(f) {
+  const used = (await copied(f, 'used.mp4')).path, unused = (await copied(f, 'unused.mp4')).path
+  await f.backend.request('/api/import', { paths: [used, unused] })
+  await f.backend.request('/api/ops', { ops: [{ op: 'append', src: used }] })
+  return { used, unused }
+}
+test('a missing file in Media that no clip uses does not block export', async () => {
+  const f = await started(), { used, unused } = await twoFiles(f)
+  f.backend.files.delete(unused)
+  const job = await exportJob(f)
+  assert.deepEqual(f.backend.jobs.get(job.id).sourceCohort.map(source => source.path), [used])
+})
+for (const kept of ['noiseReduction', 'deshake', 'retime']) test(`a missing original kept for undoing ${kept} does not block export`, async () => {
+  const f = await started(), { used, unused } = await twoFiles(f)
+  const record = f.backend.record, clip = record.project.tracks.flatMap(track => track.clips).find(c => c.src === used)
+  clip[kept] = { src: unused, in: 0 }
+  f.backend.files.delete(unused)
+  const job = await exportJob(f)
+  assert.deepEqual(f.backend.jobs.get(job.id).sourceCohort.map(source => source.path), [used])
+})
+test('a missing file that a clip uses still blocks export', async () => {
+  const f = await started(), { used } = await twoFiles(f)
+  f.backend.files.delete(used)
+  await assert.rejects(exportJob(f), /Export source is missing/)
+  assert.equal(f.backend.jobs.size, 0)
+})

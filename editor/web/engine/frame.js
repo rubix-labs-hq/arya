@@ -119,7 +119,7 @@ export function neededVideos(root, t, view = root, path = '', depth = 0, out = [
       if (!c) continue
       if (c.kind === 'video') out.push({ key: mediaKey(c, path), url: mediaUrl(root, c.src), srcTime: sourceTime(view, c, t), fps: root.assets[c.src]?.fps || view.fps, clip: c })
       else if (c.kind === 'multicam') {
-        const mt = multicamTime(c, t - c.start)
+        const mt = multicamTime(c, t - c.start, view.fps)
         const a = angleAt(c, mt)
         const angle = c.angles[a]
         const len = root.assets[angle.src]?.duration ?? Infinity
@@ -294,7 +294,7 @@ function sourceFor(ctx, view, c, t, path, depth) {
     let key = mediaKey(c, path)
     let src = c.src
     if (c.kind === 'multicam') {
-      const a = angleAt(c, multicamTime(c, local))
+      const a = angleAt(c, multicamTime(c, local, view.fps))
       key = mediaKey(c, path, `#a${a}`)
       src = c.angles[a].src
     }
