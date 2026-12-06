@@ -39,7 +39,7 @@ const media = (css, query) => {
 const project = { name: 'Ferry', width: 1080, height: 1920, fps: 30 }
 function shell({ kind = 'http', document = { querySelector: () => null }, microtask = callback => callback(), patch = {} } = {}) {
   const store = { project, version: 7, root: '/selected', recovery: { status: 'valid' }, jobs: [], caps: {}, claude: { state: 'idle' }, connected: true, refs: [], page: 'edit', ...patch }
-  const context = vm.createContext({ html: htm.bind(h), h, Icon, assistantState, assistantActivity, store, host: { kind }, queueMicrotask: microtask, globalThis: { document }, useStore: () => store, useState: value => [value, () => {}], useRef: value => ({ current: value }), showRecovery() {}, api: async () => ({}), set: value => Object.assign(store, value), toast() {}, PAGES: [['edit', 'Edit', '⇧2', 20]], registry: { pages: [] }, ScrollTabs() {}, LayoutMenu() {} })
+  const context = vm.createContext({ html: htm.bind(h), h, Icon, assistantState, assistantActivity, store, host: { kind }, queueMicrotask: microtask, globalThis: { document }, useStore: () => store, useState: value => [value, () => {}], useRef: value => ({ current: value }), useEffect() {}, showRecovery() {}, api: async () => ({}), set: value => Object.assign(store, value), toast() {}, PAGES: [['edit', 'Edit', '⇧2', 20]], registry: { pages: [] }, ScrollTabs() {}, LayoutMenu() {} })
   vm.runInContext(app.match(/function TopBar\([^]*?\n}\n/)[0], context)
   return context
 }

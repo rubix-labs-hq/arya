@@ -45,11 +45,11 @@ export function PhonePanelControls({ panel, setPanel, previewOpen = false, setPr
   const selected = s.selection.length ? selectionName(viewProject(), s.selection[0]) : null
   const more = s.selection.length > 1 ? ` and ${s.selection.length - 1} more` : ''
   const keys = event => {
-    const index = PANELS.findIndex(([id]) => id === panel)
-    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-    if (!step) return
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
     event.preventDefault()
-    const next = PANELS[(index + step + PANELS.length) % PANELS.length][0]
+    const index = PANELS.findIndex(([id]) => id === panel)
+    const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? PANELS.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + PANELS.length) % PANELS.length
+    const next = PANELS[nextIndex][0]
     setPanel(next)
     event.currentTarget.querySelector(`[data-panel="${next}"]`)?.focus()
   }

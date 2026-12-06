@@ -33,11 +33,23 @@ export function fitTabs(widths, available, active, moreWidth) {
 // The list of overflowed tabs. It is fixed to the viewport so a panel's clipping cannot cut it off.
 function MoreMenu({ id, items, anchor, onPick, onClose }) {
   const list = useRef(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
   useEffect(() => {
     list.current?.querySelector('[role="menuitem"]')?.focus()
-    const outside = event => { if (!list.current?.contains(event.target) && !anchor.current?.contains(event.target)) onClose(false) }
+    const outside = event => { if (!list.current?.contains(event.target) && !anchor.current?.contains(event.target)) closeRef.current(false) }
+    const onEscape = event => {
+      if (event.key !== 'Escape') return
+      if ([...(document.querySelectorAll?.('[aria-modal="true"]') ?? [])].some(el => el.getClientRects?.().length)) return
+      event.preventDefault(); event.stopPropagation()
+      closeRef.current(true)
+    }
     document.addEventListener('pointerdown', outside, true)
-    return () => document.removeEventListener('pointerdown', outside, true)
+    document.addEventListener('keydown', onEscape, true)
+    return () => {
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('keydown', onEscape, true)
+    }
   }, [])
   const rect = anchor.current?.getBoundingClientRect()
   const right = rect ? Math.max(8, innerWidth - rect.right) : 8
@@ -45,7 +57,7 @@ function MoreMenu({ id, items, anchor, onPick, onClose }) {
   const keys = event => {
     const items = [...list.current.querySelectorAll('[role="menuitem"]')]
     const at = items.indexOf(document.activeElement)
-    const move = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[event.key]
+    const move = { ArrowDown: at + 1, ArrowUp: at < 0 ? items.length - 1 : at - 1, Home: 0, End: items.length - 1 }[event.key]
     if (move !== undefined) {
       event.preventDefault(); event.stopPropagation()
       items[(move + items.length) % items.length]?.focus()
@@ -57,7 +69,7 @@ function MoreMenu({ id, items, anchor, onPick, onClose }) {
     }
   }
 
-  return html`<div class="tab-more-menu" id=${id} role="menu" ref=${list} style=${style} onKeyDown=${keys}>
+  return html`<div class="tab-more-menu" id=${id} role="menu" tabIndex="-1" ref=${list} style=${style} onKeyDown=${keys}>
     ${items.map(([tabId, name]) => html`<button type="button" role="menuitem" tabIndex="-1" key=${tabId} onClick=${() => onPick(tabId)}>${name}</button>`)}
   </div>`
 }

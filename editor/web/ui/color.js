@@ -183,10 +183,11 @@ function CurvesEditor({ target }) {
     setDrag(null)
   }
 
+  const channelNames = { master: 'Master curve', r: 'Red curve', g: 'Green curve', b: 'Blue curve' }
   return html`
     <div class="curves">
-      <div class="seg">${['master', 'r', 'g', 'b'].map(k => html`<button class=${channel === k ? 'on' : ''} style=${{ color: colors[k] }} onClick=${() => setChannel(k)}>${k === 'master' ? 'Y' : k.toUpperCase()}</button>`)}
-        <button class="ghost tiny" onClick=${() => edit(ops(null))}>Reset</button></div>
+      <div class="seg" role="group" aria-label="Curve channel">${['master', 'r', 'g', 'b'].map(k => html`<button type="button" class=${channel === k ? 'on' : ''} aria-pressed=${channel === k} aria-label=${channelNames[k]} style=${{ color: colors[k] }} onClick=${() => setChannel(k)}>${k === 'master' ? 'Y' : k.toUpperCase()}</button>`)}
+        <button type="button" class="ghost tiny" onClick=${() => edit(ops(null))}>Reset</button></div>
       <canvas ref=${cv} style=${{ width: `${S}px`, height: `${S}px` }} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up} onContextMenu=${e => e.preventDefault()} title="Click to add a point, drag to shape, right-click to remove"></canvas>
     </div>
   `
@@ -454,7 +455,7 @@ function GradeControls({ clip, target }) {
         </div>
         <div class="grade-look">
           <h4 class="grade-group-title">Look and LUT</h4>
-          <div class="look-grid">${LOOKS.map(l => html`<button class=${`ghost tiny ${(g.look ?? 'none') === l ? 'on' : ''}`} onClick=${() => upd({ look: l === 'none' ? null : l }, `look ${l} on ${target.name}`)}>${l}</button>`)}</div>
+          <div class="look-grid" role="group" aria-label="Look">${LOOKS.map(l => html`<button type="button" class=${`ghost tiny ${(g.look ?? 'none') === l ? 'on' : ''}`} aria-pressed=${(g.look ?? 'none') === l} onClick=${() => upd({ look: l === 'none' ? null : l }, `look ${l} on ${target.name}`)}>${l}</button>`)}</div>
           ${store.caps?.host === 'browser-local' && !luts.length && !g.lut
             ? html`<div class="hint">LUT import needs Arya for Mac or the local editor.</div>`
             : html`<div class="field"><label>LUT</label><select value=${g.lut ?? ''} onChange=${e => upd({ lut: e.target.value || null }, `LUT on ${target.name}`)}><option value="">None</option>${luts.map(l => html`<option value=${l}>${l.split('/').pop()}</option>`)}</select></div>
@@ -500,13 +501,26 @@ function Palettes({ clip }) {
   const tab = usable[wanted] ? wanted : target ? 'primaries' : 'node'
   const num = node ? nodeNumbers(graphOf(clip)).get(node.id) : null
 
+  const enabledPalettes = PALETTES.filter(([k]) => usable[k]).map(([k]) => k)
+  const paletteKey = (event, current) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || !enabledPalettes.length) return
+    event.preventDefault()
+    event.stopPropagation()
+    const index = Math.max(0, enabledPalettes.indexOf(current))
+    const next = event.key === 'Home' ? enabledPalettes[0]
+      : event.key === 'End' ? enabledPalettes[enabledPalettes.length - 1]
+      : enabledPalettes[(index + (event.key === 'ArrowRight' ? 1 : -1) + enabledPalettes.length) % enabledPalettes.length]
+    set({ colorTab: next })
+    event.currentTarget.closest('.palette-tabs')?.querySelector(`[data-palette="${next}"]`)?.focus()
+  }
+
   return html`
     <div class="color-head">
       <b title=${clipIdTitle(clip)}>${shownClipName(viewProject(), clip)}</b>
       <span class="muted">${s.selection.length ? 'Selected clip' : 'Clip under the playhead'}</span>
       ${node ? html`<span class=${`node-chip ${node.enabled === false ? 'off' : ''}`} title="The grade controls edit this node">${num ? `${num} ` : ''}${nodeTitle(node)}${node.label ? ` (${TYPE_LABEL[node.type]})` : ''}${node.enabled === false ? ' · bypassed' : ''}</span>` : null}
       <span class="grow"></span>
-      <div class="palette-tabs">${PALETTES.map(([k, l]) => html`<button class=${tab === k ? 'on' : ''} disabled=${!usable[k]} title=${usable[k] ? '' : 'Add a corrector with + Serial for this palette'} onClick=${() => set({ colorTab: k })}>${l}</button>`)}</div>
+      <div class="palette-tabs" role="tablist" aria-label="Color palettes">${PALETTES.map(([k, l]) => html`<button type="button" role="tab" data-palette=${k} aria-selected=${tab === k} tabIndex=${tab === k ? 0 : -1} class=${tab === k ? 'on' : ''} disabled=${!usable[k]} title=${usable[k] ? '' : 'Add a corrector with + Serial for this palette'} onClick=${() => set({ colorTab: k })} onKeyDown=${e => paletteKey(e, k)}>${l}</button>`)}</div>
     </div>
     ${!corrector ? html`<p class="hint palette-hint" role="note">Add a corrector with + Serial to use Qualifier and Window. <button class="ghost tiny" onClick=${() => nodeActions(clip, node?.id).serial()}>+ Serial</button></p>` : null}
     ${clip.kind === 'adjustment' && clip.nodes ? html`<div class="warn">Adjustment clips render their primary grade only; their node graph does not render yet.</div>` : null}

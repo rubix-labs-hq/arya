@@ -210,7 +210,7 @@ label.btn { background: var(--accent); color: var(--accent-ink); border-radius: 
 .section-head .chev { color: var(--muted); width: 10px; }
 .section-body { padding: 4px 10px 10px; display: flex; flex-direction: column; gap: 5px; }
 .field { display: flex; align-items: center; gap: 6px; min-height: 24px; }
-.field > label { width: 92px; flex: none; color: var(--muted); font-size: 12px; user-select: none; }
+.field > label, .field > .field-label { width: 92px; flex: none; color: var(--muted); font-size: 12px; user-select: none; }
 .field.num > label { cursor: ew-resize; }
 .field.num > label:hover { color: var(--text); }
 .field input:not([type=checkbox]):not([type=color]) { width: 76px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -603,7 +603,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, summary:focus-v
 /* Stack label above field before a select's value gets cut off (Motion inspector at 1024 wide). */
 @container (max-width: 280px) {
   .field { flex-wrap: wrap; gap: 5px; }
-  .field > label { flex: 1 0 72px; width: auto; }
+  .field > label, .field > .field-label { flex: 1 0 72px; width: auto; }
   .field select { width: 100%; flex-basis: 100%; }
   .field .kf { margin-left: 0; }
   .anim-grid, .look-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -703,6 +703,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, summary:focus-v
   .page.deliver { display: flex; flex-direction: column; overflow: auto; }
   .deliver-center { order: 0; flex: none; height: 330px; }
   .deliver-settings { order: 1; flex: none; overflow: visible; }
+  .deliver-actions { position: static; bottom: auto; margin: 4px 0 0; padding: 10px 0 0; }
   .deliver-queue { order: 2; flex: none; overflow: visible; }
 }
 .field:not(.num) > input:not([type]) { flex: 1; min-width: 0; width: 100%; text-align: left; }
@@ -1140,3 +1141,47 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, summary:focus-v
 .deliver-actions { flex-wrap: wrap; }
 .deliver-actions button { white-space: normal; }
 .hosted-note { margin: 2px 0 0; padding: 0 2px; }
+
+/* Preserve active tabs, toggles, selections, progress bars and focus rings in Windows High Contrast. */
+@media (forced-colors: active) {
+  button, select, input:not([type=range]):not([type=checkbox]):not([type=radio]), textarea { border-color: ButtonBorder; }
+  button.ghost, .pages button, .tabs button, .palette-tabs button, .seg button, .tab-more { border: 1px solid transparent; }
+  button.ghost:hover:not(:disabled), .pages button:hover:not(:disabled), .tabs button:hover:not(:disabled), .palette-tabs button:hover:not(:disabled), .seg button:hover:not(:disabled), .tab-more:hover:not(:disabled), .tab-more.open { border-color: ButtonBorder; }
+  :is(
+    button.on, button.ghost.on, button[aria-pressed="true"],
+    .pages button.on, .tabs button.on, .workflow-pages .tabs button.on,
+    .palette-tabs button.on, .page.color .palette-tabs button.on,
+    .page.color .grade-look .look-grid button.on, .compact-panel-picker > button.on,
+    .seg button.on, [role="tab"][aria-selected="true"], .settings-nav button.on,
+    .deliver-preset.on, .strip-clip.on, .page.color .strip-clip.on,
+    .assistant-entry.on, .topbar .assistant-entry.on, .tr-word.sel
+  ):not(:disabled) {
+    forced-color-adjust: none;
+    background: Highlight !important;
+    color: HighlightText !important;
+    border: 1px solid Highlight !important;
+  }
+  :is(
+    button.on, button.ghost.on, button[aria-pressed="true"],
+    .deliver-preset.on, .strip-clip.on, .page.color .strip-clip.on,
+    .assistant-entry.on, .topbar .assistant-entry.on, [role="tab"][aria-selected="true"]
+  ):not(:disabled) :is(.muted, .ico, .strip-meta, .strip-meta > b, .strip-name, .assistant-entry-word, .assistant-entry-hint) {
+    color: HighlightText !important;
+  }
+  button:disabled, button:disabled:is(.ghost, .tiny):not(.primary) {
+    forced-color-adjust: auto;
+    opacity: 1;
+    background: ButtonFace !important;
+    color: GrayText !important;
+    border-color: GrayText !important;
+  }
+  .menu, .submenu, .tab-more-menu, .workspace-options, .modal, .settings-dialog, .assistant-sharing-dialog, .topbar-action-list.open { border: 1px solid CanvasText; }
+  .project-recovery-copy:has(:checked) { border: 2px solid Highlight; }
+  .bar { border: 1px solid ButtonBorder; }
+  .workspace-divider:hover, .workspace-divider:focus-visible, .bar div, .job.done .bar div { forced-color-adjust: none; background: Highlight !important; }
+  :focus-visible, button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:focus-visible, summary:focus-visible, .section-toggle:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .seg button:focus-visible, [role="tab"]:focus-visible, .menu-item:focus-visible, .tab-more-menu button:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+}

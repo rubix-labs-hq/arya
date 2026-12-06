@@ -72,6 +72,9 @@ function Menu({ x, y, items, sub }) {
       const idx = list.indexOf(document.activeElement)
       if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); focusItem(list, idx + 1) }
       else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); focusItem(list, idx < 0 ? list.length - 1 : idx - 1) }
+      else if (e.key === 'Home') { e.preventDefault(); e.stopPropagation(); focusItem(list, 0) }
+      else if (e.key === 'End') { e.preventDefault(); e.stopPropagation(); focusItem(list, list.length - 1) }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation() }
       else if (e.key === 'ArrowLeft') {
         e.preventDefault(); e.stopPropagation()
         setOpenSub(null)

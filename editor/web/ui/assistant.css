@@ -502,3 +502,16 @@
   .assistant-switch, .assistant-switch::after { transition: none; }
   .main > .chat.panel { transition: none; }
 }
+@media (forced-colors: active) {
+  .side-tabs button[aria-selected="true"]:not(:disabled), .topbar .assistant-entry.on:not(:disabled) { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; border: 1px solid Highlight !important; }
+  .topbar .assistant-entry.on:not(:disabled) > .ico { color: HighlightText !important; }
+  .topbar .assistant-entry.on::before { forced-color-adjust: none; background: Highlight !important; }
+  .topbar .assistant-entry[data-state="working"]:not(.on)::before { forced-color-adjust: none; background: transparent !important; border: 2px solid Highlight; }
+  .assistant-switch { forced-color-adjust: none; border: 1px solid ButtonBorder; background: Canvas; }
+  .assistant-switch::after { top: 1px; left: 1px; background: ButtonText; }
+  .assistant-preview-toggle input:checked + .assistant-switch { background: Highlight; border-color: Highlight; }
+  .assistant-preview-toggle input:checked + .assistant-switch::after { background: HighlightText; }
+  .chat .assistant-field:has(textarea:focus-visible) { border-color: Highlight; outline: 2px solid Highlight; outline-offset: 1px; }
+  .assistant-preview-toggle:has(input:focus-visible) { outline: 2px solid Highlight; outline-offset: 2px; }
+  .chat .assistant-input-tools > :is(.assistant-script-import, label > select, details > summary) { border: 1px solid ButtonBorder; }
+}

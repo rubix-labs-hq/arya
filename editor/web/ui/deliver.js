@@ -190,15 +190,15 @@ export function DeliverPage() {
             return html`<button type="button" class=${`deliver-preset ${choice.id === pr.id ? 'on' : ''}`} aria-pressed=${choice.id === pr.id} title=${`${pr.name}: ${detail}`} onClick=${() => choosePreset(pr)}><b>${pr.name}</b><span class="muted">${detail}</span></button>`
           })}
         </div>
-        <div class="field"><label>File name</label><input value=${name} onInput=${e => setName(e.target.value)} onKeyDown=${e => e.stopPropagation()} /></div>
+        <div class="field"><label for="deliver-file-name">File name</label><input id="deliver-file-name" value=${name} onInput=${e => setName(e.target.value)} onKeyDown=${e => e.stopPropagation()} /></div>
         ${!choice.preset.startsWith('audio') ? html`
-          <div class="field"><label>Resolution</label><select value=${outW} onChange=${e => setWidth(Number(e.target.value))}>
+          <div class="field"><label for="deliver-resolution">Resolution</label><select id="deliver-resolution" value=${outW} onChange=${e => setWidth(Number(e.target.value))}>
             ${sizes.map(size => html`<option value=${size.width}>${size.width}×${size.height}</option>`)}
           </select></div>
-          <div class="field"><label>Frame rate</label><select value=${fps ?? p.fps} onChange=${e => setFps(Number(e.target.value))}>${[p.fps, 24, 25, 30, 50, 60].filter((v, i, a) => a.indexOf(v) === i).map(f => html`<option value=${f}>${f}</option>`)}</select></div>` : null}
-        <div class="field"><label>Range</label><div class="seg">
-          <button class=${rangeMode === 'all' ? 'on' : ''} onClick=${() => setRangeMode('all')}>Entire timeline</button>
-          <button class=${rangeMode === 'range' ? 'on' : ''} disabled=${!p.range} onClick=${() => setRangeMode('range')}>In → Out</button>
+          <div class="field"><label for="deliver-fps">Frame rate</label><select id="deliver-fps" value=${fps ?? p.fps} onChange=${e => setFps(Number(e.target.value))}>${[p.fps, 24, 25, 30, 50, 60].filter((v, i, a) => a.indexOf(v) === i).map(f => html`<option value=${f}>${f}</option>`)}</select></div>` : null}
+        <div class="field"><span class="field-label" id="deliver-range-label">Range</span><div class="seg" role="group" aria-labelledby="deliver-range-label">
+          <button type="button" class=${rangeMode === 'all' ? 'on' : ''} aria-pressed=${rangeMode === 'all'} onClick=${() => setRangeMode('all')}>Entire timeline</button>
+          <button type="button" class=${rangeMode === 'range' ? 'on' : ''} aria-pressed=${rangeMode === 'range'} disabled=${!p.range} onClick=${() => setRangeMode('range')}>In → Out</button>
         </div></div>
         <div class="kv"><span>Length</span><b>${timecode(range.out - range.in, p.fps)}</b></div>
         <div class="kv"><span>Output</span><b>renders/${deliverOutputName(name, host.kind)}.${choice.preset.startsWith('prores') ? 'mov' : choice.preset === 'gif' ? 'gif' : choice.preset === 'audio-wav' ? 'wav' : choice.preset === 'audio-m4a' ? 'm4a' : choice.preset === 'png-seq' ? 'png…' : 'mp4'}</b></div>
