@@ -46,3 +46,18 @@ test('deleting other clips keeps a layer parented', () => {
   assert.equal(findClip(p, 'c1').clip.parent, 'c2')
   assert.ok(findClip(p, 'c1').clip.parentRef)
 })
+
+// The parent op accepts a clip in any composition, so a layer can be parented across scopes.
+for (const [name, remove] of [['inside its composition', { op: 'delete', id: 'c2' }], ['with its whole composition', { op: 'delete_comp', target: 'k1' }]]) {
+  test(`a layer whose parent in a composition is deleted ${name} is unparented`, () => {
+    let p = applyOps(newProject('scopes'), [
+      { op: 'add_shape', track: 'V1', start: 0, dur: 5, set: { x: 600, y: 300 } },
+      { op: 'add_comp', name: 'Rig' },
+    ]).project
+    p = applyOps(p, [{ op: 'add_null', comp: 'k1', track: 'V1', start: 0, dur: 5, set: { x: 200, y: 200 } }]).project
+    p = applyOps(p, [{ op: 'parent', id: 'c1', parent: 'c2', at: 0 }, remove]).project
+    assert.equal(findClip(p, 'c2'), null)
+    assert.equal(findClip(p, 'c1').clip.parent, undefined)
+    assert.equal(findClip(p, 'c1').clip.parentRef, undefined)
+  })
+}

@@ -551,8 +551,11 @@ function settingChanges(target, set, prefix = '') {
 
 // A layer whose parent is deleted already renders without it. Its parent field must go too: the
 // deleted clip's id is free again, and the next clip made would take it and become the parent.
-function unparentFrom(tracks, gone) {
+// The parent op accepts a clip in any composition, so every scope is checked.
+function unparentFrom(p, gone) {
   const ids = new Set([...gone].map(c => c.id))
+  if (!ids.size) return
+  const tracks = new Set([...p.tracks, ...(p.__rootTracks ?? []), ...Object.values(p.comps ?? {}).flatMap(k => k.tracks ?? [])])
   for (const t of tracks) for (const c of t.clips) if (ids.has(c.parent)) { delete c.parent; delete c.parentRef }
 }
 
@@ -679,7 +682,7 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
       out.push(c)
     }
   }
-  unparentFrom(p.tracks, track.clips.filter(c => !out.includes(c)))
+  unparentFrom(p, track.clips.filter(c => !out.includes(c)))
   track.clips = out
   sortTrack(track)
 }
@@ -1333,7 +1336,7 @@ export function applyOps(source, ops) {
           for (const m of members) spans.set(m.track, [...(spans.get(m.track) ?? []), [anchor.clip.start, clipEnd(anchor.clip)]])
         }
         for (const track of p.tracks) track.clips = track.clips.filter(c => !gone.has(c))
-        unparentFrom(p.tracks, gone)
+        unparentFrom(p, gone)
         if (ripple) {
           const plans = [...spans].flatMap(([track, list]) => mergeSpans(list).map(([s, e]) => ({ track, from: e, delta: -(e - s) })))
           rippleTracks(p, plans, op.unlinked)
@@ -1626,7 +1629,7 @@ export function applyOps(source, ops) {
         // A caption track is made on demand, so the last one can go. Picture and sound keep one each.
         if (['video', 'audio'].includes(track.kind) && p.tracks.filter(t => t.kind === track.kind).length <= 1) throw new Error(`keep at least one ${track.kind} track`)
         p.tracks = p.tracks.filter(t => t !== track)
-        unparentFrom(p.tracks, track.clips)
+        unparentFrom(p, track.clips)
         log.push(`deleted track ${op.id}`)
         break
       }
@@ -1950,7 +1953,9 @@ function applyMotionOp(p, op, ctx) {
     case 'delete_comp': {
       const users = [...(p.__rootTracks ?? p.tracks), ...Object.values(p.comps).flatMap(k => k.tracks)].flatMap(t => t.clips).filter(c => c.kind === 'comp' && c.comp === op.target)
       if (users.length) throw new Error(`composition ${op.target} is used by ${users.map(c => c.id).join(', ')}`)
+      const removed = (p.comps[op.target]?.tracks ?? []).flatMap(t => t.clips)
       delete p.comps[op.target]
+      unparentFrom(p, removed)
       log.push(`deleted composition ${op.target}`)
 
       return true
