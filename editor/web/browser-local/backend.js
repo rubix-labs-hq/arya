@@ -195,7 +195,9 @@ export class BrowserBackend {
     if (!this.caps().presets.includes(spec.preset)) throw new Error('This browser cannot encode that preset. Choose an available preset.')
     const context = this.context(), original = copy(this.record.project), project = spec.comp ? this.core.compView(original, spec.comp) : original
     const validated = this.validateExportSpec(spec, { ...project, duration: this.core.duration(project) })
-    if (validated.range.out > this.core.duration(project) + 1e-6 || validated.range.out - validated.range.in > 300) throw new Error('Export a valid timeline range of at most five minutes in the hosted browser.')
+    // The timeline length keeps 4 decimals but clip ends and In/Out keep 5, so an Out on the last
+    // frame can sit up to 0.00005 s past it.
+    if (validated.range.out > this.core.duration(project) + 1e-4 || validated.range.out - validated.range.in > 300) throw new Error('Export a valid timeline range of at most five minutes in the hosted browser.')
     delete validated.expectedProject
     const id = this.uuid(), extension = spec.preset === 'audio-wav' ? 'wav' : spec.preset === 'audio-m4a' ? 'm4a' : 'mp4'
     const output = `renders/${safeName(spec.name || project.name)}-${id.slice(0, 8)}.${extension}`
