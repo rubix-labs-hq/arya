@@ -88,6 +88,26 @@ test('direct unverified import operation is rejected instead of producing fake a
 test('media URLs are confined to copied project paths and project switch revokes old URLs', async () => { const f = await started(), path = await imported(f), url = f.backend.url(`/media?path=${encodeURIComponent(path)}`); await assert.rejects(f.backend.resource('/media?path=/Users/private')); assert.throws(() => f.backend.url('/media?path=../secret')); await f.backend.request('/api/new', { name: 'Second' }); assert.equal(f.urls.has(url), false); assert.equal(f.backend.fileForURL(url), null) })
 test('unsupported subscription and analysis calls give honest errors and no success jobs', async () => { const f = await started(); assert.equal(f.backend.assistantStatus().configured, false); assert.equal(f.backend.caps().analysis.transcript, false); await assert.rejects(f.backend.request('/api/assistant/login', {}), /no agent/); await assert.rejects(f.backend.request('/api/analyze', {}), /Mac app/); assert.equal(f.backend.jobs.size, 0) })
 test('export admission rejects unsupported presets and stale snapshots', async () => { const f = await started(); await edit(f.backend, 'Ready'); await assert.rejects(f.backend.request('/api/export', { preset: 'prores', expectedProject: JSON.stringify(f.backend.record.project) }), /cannot encode/); await assert.rejects(f.backend.request('/api/export', { preset: 'h264-high', expectedProject: '{}' }), /changed/); assert.equal(f.backend.jobs.size, 0) })
+// Clip ends and In/Out keep 5 decimals and the timeline length 4, so an Out on the last frame of a
+// 31-frame title (1.03333 s) sits past the 1.0333 s length. It is still the timeline's end.
+for (const fps of [24, 30, 30000 / 1001]) test(`an In → Out export that ends on the timeline's last frame is accepted at ${Math.round(fps * 100) / 100} fps`, async () => {
+  const f = await started()
+  await f.backend.request('/api/ops', { ops: [{ op: 'project', set: { fps } }], expectedVersion: f.backend.record.version })
+  // Lengths whose last-frame end is past the 4-decimal timeline length, as about a third are.
+  const lengths = Array.from({ length: 60 }, (_, i) => i + 20).filter(n => core.snapToFrame(n / fps, fps) > Math.round(n / fps * 1e4) / 1e4 + 1e-6).slice(0, 2)
+  assert.equal(lengths.length, 2)
+  for (const frames of lengths) {
+    await f.backend.request('/api/ops', { ops: [{ op: 'add_title', text: 'End', start: 0, dur: frames / fps }, { op: 'range', in: 0 }], expectedVersion: f.backend.record.version })
+    const { range } = f.backend.record.project
+    assert.ok(range.out > core.duration(f.backend.record.project) + 1e-6, 'Out is on the last clip end, past the rounded length')
+    const job = await f.backend.request('/api/export', { renderer: 'webcodecs', preset: 'h264-high', range, expectedProject: JSON.stringify(f.backend.record.project) })
+    assert.equal(job.state, 'running')
+    await f.backend.request('/api/jobs/cancel', { id: job.id })
+    await f.backend.request('/api/export/finish', { id: job.id, drained: true })
+    await f.backend.request('/api/ops', { ops: [{ op: 'delete', ids: f.backend.record.project.tracks.flatMap(t => t.clips.map(c => c.id)) }, { op: 'range', in: null }], expectedVersion: f.backend.record.version })
+  }
+  await assert.rejects(f.backend.request('/api/export', { renderer: 'webcodecs', preset: 'h264-high', range: { in: 0, out: 1 }, expectedProject: JSON.stringify(f.backend.record.project) }), /valid timeline range/)
+})
 test('accepted export snapshot is immutable across subsequent editable operations', async () => { const f = await started(), path = await imported(f); await f.backend.request('/api/ops', { ops: [{ op: 'append', src: path }] }); const job = await exportJob(f); await edit(f.backend, 'Later edit'); assert.equal(job.acceptedProject.tracks.flatMap(track => track.clips).filter(clip => clip.kind === 'title').length, 0); assert.equal(f.backend.jobs.get(job.id).sourceCohort[0].path, path); await assert.rejects(f.backend.request('/api/new', { name: 'Blocked' }), /export/) })
 test('completed export closes its writer and verifies actual output before delivery', async () => { const f = await started(), job = await exportJob(f); await f.backend.save(new Uint8Array([3, 4, 5]), { job: job.id, position: 0 }); assert.equal(f.backend.record.deliveries.length, 0); const finished = await f.backend.request('/api/export/finish', { id: job.id, drained: true }); assert.equal(finished.state, 'done'); assert.equal(f.backend.record.deliveries[0].size, 3); assert.equal((await f.backend.request('/api/deliveries')).deliveries[0].available, true) })
 test('zero-byte or un-drained exports never become saved deliveries', async () => { const f = await started(), job = await exportJob(f); await assert.rejects(f.backend.request('/api/export/finish', { id: job.id }), /drain/); await assert.rejects(f.backend.request('/api/export/finish', { id: job.id, drained: true }), /completed export/); assert.equal(f.backend.record.deliveries.length, 0); assert.equal(f.backend.jobs.get(job.id).state, 'failed'); assert.equal(f.outputs.size, 0); assert.equal(f.storage.exportDisposals, 1) })

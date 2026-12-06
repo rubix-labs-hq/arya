@@ -549,6 +549,27 @@ function settingChanges(target, set, prefix = '') {
   return out
 }
 
+// A layer whose parent is deleted already renders without it. Its parent field must go too: the
+// deleted clip's id is free again, and the next clip made would take it and become the parent.
+// The parent op accepts a clip in any composition, so every scope is checked.
+function unparentFrom(p, gone) {
+  const ids = new Set([...gone].map(c => c.id))
+  if (!ids.size) return
+  const tracks = new Set([...p.tracks, ...(p.__rootTracks ?? []), ...Object.values(p.comps ?? {}).flatMap(k => k.tracks ?? [])])
+  for (const t of tracks) for (const c of t.clips) if (ids.has(c.parent)) { delete c.parent; delete c.parentRef }
+}
+
+// A deleted mask or node gives up its keyframes and expressions. Its id is free again, and the
+// next mask or node added to the clip takes it, so anything left under the old prefix would
+// animate the new one.
+function dropAnimated(c, prefixes) {
+  for (const field of ['anim', 'expr']) {
+    if (!c[field]) continue
+    for (const prop of Object.keys(c[field])) if (prefixes.some(prefix => prop.startsWith(prefix))) delete c[field][prop]
+    if (!Object.keys(c[field]).length) delete c[field]
+  }
+}
+
 function shiftKeys(c, delta) {
   if (c.words) c.words = c.words.map(w => ({ ...w, t: round(w.t + delta), end: round(w.end + delta) }))
   if (!c.anim) return
@@ -661,6 +682,7 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
       out.push(c)
     }
   }
+  unparentFrom(p, track.clips.filter(c => !out.includes(c)))
   track.clips = out
   sortTrack(track)
 }
@@ -1314,6 +1336,7 @@ export function applyOps(source, ops) {
           for (const m of members) spans.set(m.track, [...(spans.get(m.track) ?? []), [anchor.clip.start, clipEnd(anchor.clip)]])
         }
         for (const track of p.tracks) track.clips = track.clips.filter(c => !gone.has(c))
+        unparentFrom(p, gone)
         if (ripple) {
           const plans = [...spans].flatMap(([track, list]) => mergeSpans(list).map(([s, e]) => ({ track, from: e, delta: -(e - s) })))
           rippleTracks(p, plans, op.unlinked)
@@ -1606,6 +1629,7 @@ export function applyOps(source, ops) {
         // A caption track is made on demand, so the last one can go. Picture and sound keep one each.
         if (['video', 'audio'].includes(track.kind) && p.tracks.filter(t => t.kind === track.kind).length <= 1) throw new Error(`keep at least one ${track.kind} track`)
         p.tracks = p.tracks.filter(t => t !== track)
+        unparentFrom(p, track.clips)
         log.push(`deleted track ${op.id}`)
         break
       }
@@ -1929,7 +1953,9 @@ function applyMotionOp(p, op, ctx) {
     case 'delete_comp': {
       const users = [...(p.__rootTracks ?? p.tracks), ...Object.values(p.comps).flatMap(k => k.tracks)].flatMap(t => t.clips).filter(c => c.kind === 'comp' && c.comp === op.target)
       if (users.length) throw new Error(`composition ${op.target} is used by ${users.map(c => c.id).join(', ')}`)
+      const removed = (p.comps[op.target]?.tracks ?? []).flatMap(t => t.clips)
       delete p.comps[op.target]
+      unparentFrom(p, removed)
       log.push(`deleted composition ${op.target}`)
 
       return true
@@ -2060,6 +2086,7 @@ function applyMotionOp(p, op, ctx) {
       const { clip } = clipOf(op.id)
       clip.masks = (clip.masks ?? []).filter(x => x.id !== op.mask)
       if (!clip.masks.length) delete clip.masks
+      dropAnimated(clip, [`mask.${op.mask}.`])
       log.push(`deleted mask ${op.mask} on ${op.id}`)
 
       return true
@@ -2168,6 +2195,7 @@ function applyMotionOp(p, op, ctx) {
       g.links = g.links.filter(l => l.to !== n.id)
       for (const l of g.links) if (l.from === n.id) l.from = feed ?? 'n1'
       g.list = g.list.filter(x => x !== n)
+      dropAnimated(clip, [`node.${n.id}.`])
       log.push(`deleted node ${op.node} on ${op.id}`)
 
       return true
@@ -2194,6 +2222,7 @@ function applyMotionOp(p, op, ctx) {
     case 'nodes_reset': {
       const { clip } = clipOf(op.id)
       delete clip.nodes
+      dropAnimated(clip, ['node.'])
       log.push(`reset nodes on ${op.id}`)
 
       return true
