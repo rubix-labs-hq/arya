@@ -60,6 +60,4 @@ test('the home FAQ links the pages it tells the reader to open', async () => {
 test('every image of the film carries or sits beside its credit', async () => {
   const figures = JSON.parse(await readFile(join(root, 'assets/product/figures.json'), 'utf8'));
   assert.match(figures.shorts.caption, /Tears of Steel, \(CC\) Blender Foundation, CC BY 3\.0\./);
-  const provenance = await readFile(join(root, 'assets/product/README.md'), 'utf8');
-  assert.ok(provenance.includes('credits the film beside the gallery and in the caption of the rendered 9:16 frame'));
 });

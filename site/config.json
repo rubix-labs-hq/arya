@@ -52,7 +52,6 @@
   "externalHosts": [
     "editwitharya.app",
     "www.editwitharya.app",
-    "arya-beta-delta.vercel.app",
     "github.com"
   ],
   "indexing": true,

@@ -39,10 +39,6 @@ Pick the option that fits how you want to start.
 
 Help with import, playback, backups, export and direct feedback is at [editwitharya.app/help](https://editwitharya.app/help/).
 
-### Moving browser projects to the new domain
-
-The official website is https://editwitharya.app. Browser projects are stored per site address. Projects created at https://arya-beta-delta.vercel.app/editor/ stay at that address; opening the new domain does not move them. Keep the old editor open long enough to export your project backup, then import the backup at https://editwitharya.app/editor/. The old editor remains accessible for this migration.
-
 <p align="center">
   <img src="site/assets/product/edit-workspace.webp" alt="Arya Edit page with a scene from Tears of Steel: a viewer with a selected title, and a timeline with seven picture clips, linked dialogue, a location card and markers." width="900">
 </p>
@@ -102,7 +98,7 @@ The official website is https://editwitharya.app. Browser projects are stored pe
 - Import a frame with your own Figma access token in the native apps (Mac, iPhone and iPad) or the local browser editor. The Claude Code plugin can also import frame data supplied by the Figma MCP server; the native apps accept pasted MCP data.
 - Text, rectangles, ellipses and nested frames arrive as editable layers. Other layers arrive as rendered images.
 - Smart Animate turns two frames into an animated transition.
-- Public Figma sign-in is not available yet. See [Figma account connection](docs/figma-account-setup.md).
+- Public Figma sign-in is not available yet.
 
 **AI assistant**
 - Select clips, a title or a range and say what should change.
@@ -205,7 +201,7 @@ The Xcode project includes Mac, iPad and iPhone targets. The `Reel` scheme build
 xcodebuild -project native/Reel.xcodeproj -scheme "Reel iOS" -destination 'generic/platform=iOS Simulator' -derivedDataPath build/DerivedData build
 ```
 
-Install the result from `build/DerivedData/Build/Products/Debug-iphonesimulator/Arya.app` with `xcrun simctl install`. A physical iPhone or iPad needs your own signing team in Xcode. Its build phase bundles the shared JavaScript core, the web editor, fonts and third-party notices. `native/project.yml` is the XcodeGen source if the project needs regenerating. See [Native builds and distribution](docs/native-release.md).
+Install the result from `build/DerivedData/Build/Products/Debug-iphonesimulator/Arya.app` with `xcrun simctl install`. A physical iPhone or iPad needs your own signing team in Xcode. Its build phase bundles the shared JavaScript core, the web editor, fonts and third-party notices. `native/project.yml` is the XcodeGen source if the project needs regenerating.
 
 ### Run the tests
 
@@ -254,7 +250,7 @@ Type-checking the plugin needs the Claude Code API declarations. Run `/plugin-ty
 | `scripts/` | Repository checks, including the third-party notices check. |
 | `site/` | The static website. |
 | `services/` | Optional serverless receivers packaged with the website deploy: Stripe tip webhook (`services/tips/`) and feedback form (`services/feedback/`). |
-| `docs/` | Project format, build, release and design documents. |
+| `docs/` | Project format and architecture documents. |
 
 The native app has its own assistant connection and exports without the Node server. iPhone, iPad and the Mac App Store edition do not launch desktop CLIs locally and can connect to an explicitly configured HTTPS companion.
 
@@ -268,13 +264,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 - [Docs index](docs/README.md)
 - [Project format and backend API](docs/format.md)
-- [Native builds and distribution](docs/native-release.md)
-- [Mac distribution and installation](docs/arya-distribution.md)
-- [App Store release](docs/app-store-release.md)
-- [Native roadmap](docs/native-roadmap.md)
-- [Subscription agent bridge](docs/subscription-agent-bridge.md)
 - [Assistant accounts and model routing](docs/assistant-routing.md)
-- [Figma account connection](docs/figma-account-setup.md)
 - [Website](site/README.md)
 
 ## Contributing, support and security

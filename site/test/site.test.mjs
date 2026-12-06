@@ -159,7 +159,9 @@ test('configured tips expose only reviewed HTTPS checkout links and keep downloa
     assert.equal(result.custom, amount === 17);
   }
   const support = await readFile(join(root, 'support/index.html'), 'utf8');
-  assert.match(support, /REVRNT \(Pulsar Campaigns\)/);
+  assert.match(support, /Payments are processed by Stripe under Stripe's privacy policy\./);
+  assert.ok(!support.includes('REVRNT'));
+  assert.ok(!support.includes('Pulsar Campaigns'));
   assert.match(support, /one-time contribution/);
   assert.match(support, /does not include an AI provider subscription/);
   const download = await readFile(join(root, 'download/index.html'), 'utf8');
@@ -181,7 +183,7 @@ test('public site copy, scripts and README avoid em dashes and distinguish Mac A
   for (const name of files) {
     assert.ok(!(await readFile(join(root, name), 'utf8')).includes('—'), `em dash in site/${name}`);
   }
-  for (const name of ['../README.md', '../CONTRIBUTING.md', '../SUPPORT.md', '../docs/README.md', '../docs/figma-account-setup.md', '../docs/native-release.md', '../docs/format.md', '../docs/ui-qa.md', 'README.md']) {
+  for (const name of ['../README.md', '../CONTRIBUTING.md', '../SUPPORT.md', '../docs/README.md', '../docs/format.md', 'README.md']) {
     assert.ok(!(await readFile(join(root, name), 'utf8')).includes('—'), `em dash in ${name}`);
   }
   const formatDoc = await readFile(join(root, '../docs/format.md'), 'utf8');
@@ -200,15 +202,8 @@ test('public site copy, scripts and README avoid em dashes and distinguish Mac A
   assert.ok(readmeDoc.includes('linked J/L cuts that stay in sync across move, slip, ripple trim and gap closing'));
   assert.ok(readmeDoc.includes('without unused files in Media blocking an export'));
   assert.ok(readmeDoc.includes('tablet and split-pane workspaces alongside the assistant'));
-  const uiQaDoc = await readFile(join(root, '../docs/ui-qa.md'), 'utf8');
-  assert.ok(uiQaDoc.includes('color-workspace-fit-regression.mjs'));
-  assert.ok(uiQaDoc.includes('editor-layout-a11y-wave3-regression.mjs'));
   const helpHtml = await readFile(join(root, 'help/index.html'), 'utf8');
   assert.ok(helpHtml.includes('unused files in Media do not block an export'));
-  const figmaDoc = await readFile(join(root, '../docs/figma-account-setup.md'), 'utf8');
-  assert.ok(figmaDoc.includes('In the native apps (Mac, iPhone and iPad), open Settings → Figma.'));
-  const nativeReleaseDoc = await readFile(join(root, '../docs/native-release.md'), 'utf8');
-  assert.ok(nativeReleaseDoc.includes('npm test --prefix services/feedback'));
   const contributing = await readFile(join(root, '../CONTRIBUTING.md'), 'utf8');
   assert.ok(contributing.includes('Reel Mac App Store'));
   assert.ok(contributing.includes('npm test --prefix services/feedback'));

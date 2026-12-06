@@ -357,14 +357,11 @@ test('the link preview image exists at the size the metadata declares and makes 
   assert.equal(String(bytes.readUInt32BE(20)), live.home.match(/property="og:image:height" content="(\d+)"/)[1]);
   assert.ok(live.home.includes('property="og:image:type" content="image/png"'));
   assert.ok(bytes.length < 400_000, 'link previews should stay small');
-  // Previews are cached for a long time, so the words on the image and its alt text name what
-  // is shown and promise nothing about platforms, prices, sign-in or the assistant.
-  const source = await readFile(join(root, '../docs/design/link-preview.html'), 'utf8');
-  const words = source.slice(source.indexOf('<main')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  assert.equal(words, 'Your edit. Every layer. Editing, motion, color and delivery in one project.');
+  // Previews are cached for a long time, so the alt text names what
+  // is shown and promises nothing about platforms, prices, sign-in or the assistant.
   for (const alt of [live.home.match(/property="og:image:alt" content="([^"]+)"/)[1], live.home.match(/name="twitter:image:alt" content="([^"]+)"/)[1]]) {
     assert.match(alt, /Color inspector/);
-    assert.doesNotMatch(`${alt} ${words}`, /\b(AI|assistant|sign in|free|iPhone|iPad|App Store)\b/i);
+    assert.doesNotMatch(alt, /\b(AI|assistant|sign in|free|iPhone|iPad|App Store)\b/i);
   }
   // The earlier artwork stays published so previews that platforms cached still resolve.
   assert.ok(allowlist.includes('assets/brand/social.png'));

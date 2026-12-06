@@ -15,7 +15,7 @@ Arya supports timeline editing, titles and shapes, color adjustments, motion key
 
 ## Hosted browser limits
 
-The hosted editor has no assistant, Figma import, speech transcription, captions, denoise, voice cleanup, multicam audio sync or FCPXML/OTIO interchange. Hosted exports are limited to H.264, HEVC, WAV and AAC and five minutes. Projects created at the previous arya-beta-delta.vercel.app origin stay there; export a .arya backup before moving them to this domain.
+The hosted editor has no assistant, Figma import, speech transcription, captions, denoise, voice cleanup, multicam audio sync or FCPXML/OTIO interchange. Hosted exports are limited to H.264, HEVC, WAV and AAC and five minutes.
 
 ## Optional connections
 
@@ -23,7 +23,7 @@ The assistant is in the native Mac, iPad and iPhone apps and the local browser e
 
 ## Cost and privacy
 
-The Mac download and the browser editor are free and never need Arya Pro. There is no Arya subscription for them. Tips are voluntary one-time payments and unlock no features. Website tips use Stripe checkout for REVRNT (Pulsar Campaigns). In the App Store edition for iPhone, iPad and Mac, editing and export up to 1080p are free, with no watermark, ads or account. Arya Pro adds export above 1080p (4K and up to 8K), Apple ProRes 422, 422 HQ and 4444, and HDR10 (PQ) and HLG delivery. Arya Pro is an optional in-app purchase through Apple. One Arya Pro purchase covers iPhone, iPad and the Mac App Store edition. Plans are monthly, yearly with a one-week free trial, or a one-time lifetime purchase. Prices are shown in the app and vary by storefront; do not quote a price. App Store installs from before version 1.2.0 include Arya Pro at no charge. Project media stays local unless the user explicitly chooses an external service. Payment providers process their own payment data.
+The Mac download and the browser editor are free and never need Arya Pro. There is no Arya subscription for them. Tips are voluntary one-time payments and unlock no features. Payments are processed by Stripe under Stripe's privacy policy. In the App Store edition for iPhone, iPad and Mac, editing and export up to 1080p are free, with no watermark, ads or account. Arya Pro adds export above 1080p (4K and up to 8K), Apple ProRes 422, 422 HQ and 4444, and HDR10 (PQ) and HLG delivery. Arya Pro is an optional in-app purchase through Apple. One Arya Pro purchase covers iPhone, iPad and the Mac App Store edition. Plans are monthly, yearly with a one-week free trial, or a one-time lifetime purchase. Prices are shown in the app and vary by storefront; do not quote a price. App Store installs from before version 1.2.0 include Arya Pro at no charge. Project media stays local unless the user explicitly chooses an external service. Payment providers process their own payment data.
 
 ## Official pages
 
