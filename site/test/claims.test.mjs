@@ -22,7 +22,7 @@ test('home makes no feature claim the review found untrue', async () => {
 });
 
 test('guide pages repeat none of those claims', async () => {
-  for (const route of ['download', 'install', 'privacy', 'project', 'support']) {
+  for (const route of ['download', 'install', 'privacy', 'project', 'support', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma']) {
     const text = await page(route);
     assert.ok(!/polygon window|4:5|reported rendering fallbacks|lists each one|4444 with alpha/i.test(text), route);
   }
@@ -47,7 +47,7 @@ test('EDL export is credited to the Mac app as well as the local browser editor'
   const home = await page('');
   assert.match(home, /FCPXML and OTIO, CMX 3600 EDL export, ProRes 4444/);
   assert.match(home, /CMX 3600 EDL from the Mac app or the local browser editor/);
-  for (const route of ['', 'project', 'help', 'install', 'download']) assert.doesNotMatch(await page(route), /EDL[^.]{0,40}from the local browser editor/, route);
+  for (const route of ['', 'project', 'help', 'install', 'download', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma']) assert.doesNotMatch(await page(route), /EDL[^.]{0,40}from the local browser editor/, route);
 });
 
 test('the home FAQ links the pages it tells the reader to open', async () => {

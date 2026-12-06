@@ -353,7 +353,7 @@ struct NativeDeliverPanel: View {
                 if let size = outputSize { Text("\(size.width) × \(size.height) · \((outputOverrides ? outputFPS : model.fps).formatted()) fps").font(.caption).foregroundStyle(NativeEditorStyle.muted) }
                 if let outputError { Text(outputError).font(.caption).foregroundStyle(NativeEditorStyle.warning) }
                 if needsPro {
-                    Text("Exports above 1080p, Apple ProRes and HDR are part of Arya Pro. Choose 1080p, or get Arya Pro.")
+                    Text("Exports above 1080p, Apple ProRes and HDR are part of Arya Pro. Try free for 1 week on the yearly plan, or unlock lifetime across iPhone, iPad and Mac. 1080p stays free.")
                         .font(.caption).foregroundStyle(NativeEditorStyle.muted)
                         .accessibilityIdentifier("deliver.proNote")
                 }

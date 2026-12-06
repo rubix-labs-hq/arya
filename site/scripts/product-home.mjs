@@ -305,11 +305,23 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
 
   // What each place gives you. Facts only, each one already stated on a guide page or in the table below.
   const platforms = [
-    `<article class="platform"><h3>Mac</h3><p class="platform-state">${releaseReady ? `Arya ${version}, a ${size ? `${size} ` : ''}notarized universal DMG for ${minimumOS} or later.` : 'Private beta, by invitation.'}</p><ul><li>Local project folders with automatic proxies.</li><li>FCPXML and OpenTimelineIO interchange, with ProRes 4444 and PNG alpha export.</li><li>Assistant connections, Figma import and transcription with Apple Speech.</li></ul>${link(action.href, action.label)}</article>`,
+    `<article class="platform"><h3>Mac</h3><p class="platform-state">${releaseReady ? `Arya ${version}, a ${size ? `${size} ` : ''}notarized universal DMG for ${minimumOS} or later.` : 'Private beta, by invitation.'}</p><ul><li>Local project folders with automatic proxies.</li><li>FCPXML and OpenTimelineIO interchange, with ProRes 4444 and PNG alpha export.</li><li>Assistant connections, Figma import and transcription with Apple Speech.</li></ul><div class="platform-links">${link(action.href, action.label)}${link('/mac/', 'Mac overview')}</div></article>`,
     mobileURL
-      ? `<article class="platform"><h3>iPhone and iPad</h3><p class="platform-state">Arya ${mobileVersion} for iPhone and iPad. ${pro ? proCopy.short : 'Free core editor.'}</p><ul>${pro ? `<li>${proCopy.free} ${proCopy.adds}</li><li>${proCopy.plans} ${proCopy.early}</li>` : ''}<li>${assistantCopy.card}</li><li>Add media from Files or Photos.</li><li>New projects are saved in Arya’s Projects folder in Files. You can also open project folders you choose.</li><li>Export from Deliver. Keep Arya active until the export finishes if your device does not support background export.</li></ul>${link(appStoreCampaignURL(mobileURL, 'site-home-platforms', mobileProviderToken), 'Download on the App Store')}</article>`
-      : '<article class="platform"><h3>iPhone and iPad</h3><p class="platform-state">Coming later. There is no public mobile download or TestFlight link yet.</p><ul><li>iPad and iPhone builds share the project format.</li></ul></article>',
-    browserEditor ? `<article class="platform"><h3>Browser</h3><p class="platform-state">Free editing and export in Chrome and Edge. No install.</p><ul><li>Exports up to five minutes in supported formats.</li><li>Timeline editing, color grading, motion and audio, with projects kept in your browser profile.</li><li>No AI assistant, Figma import, transcription or captions.</li></ul>${link(browserEditor, 'Open browser editor')}</article>` : '',
+      ? `<article class="platform"><h3>iPhone and iPad</h3><p class="platform-state">Arya ${mobileVersion} for iPhone and iPad. ${pro ? proCopy.short : 'Free core editor.'}</p><ul>${pro ? `<li>${proCopy.free} ${proCopy.adds}</li><li>${proCopy.plans} ${proCopy.early}</li>` : ''}<li>${assistantCopy.card}</li><li>Add media from Files or Photos.</li><li>New projects are saved in Arya’s Projects folder in Files. You can also open project folders you choose.</li><li>Export from Deliver. Keep Arya active until the export finishes if your device does not support background export.</li></ul><div class="platform-links">${link(appStoreCampaignURL(mobileURL, 'site-home-platforms', mobileProviderToken), 'Download on the App Store')}${link('/ios/', 'iPhone and iPad overview')}</div></article>`
+      : `<article class="platform"><h3>iPhone and iPad</h3><p class="platform-state">Coming later. There is no public mobile download or TestFlight link yet.</p><ul><li>iPad and iPhone builds share the project format.</li></ul><div class="platform-links">${link('/ios/', 'iPhone and iPad overview')}</div></article>`,
+    browserEditor ? `<article class="platform"><h3>Browser</h3><p class="platform-state">Free editing and export in Chrome and Edge. No install.</p><ul><li>Exports up to five minutes in supported formats.</li><li>Timeline editing, color grading, motion and audio, with projects kept in your browser profile.</li><li>No AI assistant, Figma import, transcription or captions.</li></ul><div class="platform-links">${link(browserEditor, 'Open browser editor')}</div></article>` : '',
+  ].join('');
+  const heroTrust = [
+    'No watermark',
+    'No ads',
+    'No account',
+    ...(publicSource ? ['MIT open source'] : []),
+  ].join(' · ');
+  const midActions = [
+    releaseReady && releaseURL
+      ? `<a class="button" href="${releaseURL}" data-direct-download>Download Arya for Mac</a>`
+      : '',
+    mobileURL ? button(appStoreCampaignURL(mobileURL, 'site-home-assistant', mobileProviderToken), 'App Store for iPhone and iPad', 'secondary hero-ios') : '',
   ].join('');
 
   return `<section class="hero">
@@ -317,9 +329,11 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
 <div class="hero-intro"><h1>One AI-native suite for editing, color, motion and shorts. <em>Your edit. Every layer.</em></h1>
 <div class="hero-side">
 <p class="lead">Work by hand on a timeline, or tell the <a href="#ai">built-in assistant</a> what should change. Every change is an ordinary edit you can adjust and undo.</p>
+<p class="hero-trust">${heroTrust}</p>
 <div class="actions hero-actions">${heroActions}</div>
+<p class="download-next" id="home-download-next" role="status" aria-live="polite" hidden></p>
 <p class="hero-meta">${releaseReady ? `<span id="hero-release">Free Mac download · ${minimumOS} or later · Apple silicon and Intel.</span>` : releaseLine}${browserEditor ? ` ${assistantCopy.hostedLimit}` : ''}</p>
-<div class="actions hero-links">${browserEditor ? link(browserEditor, 'Open browser editor (no install)') : ''}${link('/download/', releaseReady ? 'All downloads' : 'Release status')}</div>
+<div class="actions hero-links">${browserEditor ? `<a class="text-link" href="${browserEditor}" data-browser-cta>Open browser editor (no install)<span aria-hidden="true"> →</span></a>` : ''}${link('/download/', releaseReady ? 'All downloads' : 'Release status')}</div>
 <ul class="craft-pills" aria-label="Editing workflow highlights">${heroCraft}</ul>
 </div>
 </div>
@@ -330,7 +344,8 @@ ${family}
 <div class="wrap assistant-grid">
 <div class="chapter-copy assistant-intro"><p class="where">${mobileURL ? assistantCopy.scopeMobile : assistantCopy.scope}</p><h2 id="ai-heading">${assistantCopy.heading}</h2><p>${assistantCopy.lead}</p>
 ${askNote}
-${link(...assistantCopy.link)}</div>
+${midActions ? `<div class="actions assistant-cta">${midActions}</div>` : ''}
+<div class="actions hero-links">${link('/ai-editor/', 'Explore AI editing')}${link(...assistantCopy.link)}</div></div>
 ${assistantFigure}
 <ul class="points">${assistantPoints.map(([lead, text]) => `<li><strong>${lead}</strong> ${text}</li>`).join('')}</ul>
 </div>
@@ -361,10 +376,10 @@ ${chapters}
 <section class="extras wrap" aria-label="Shorts and Figma">
 <article class="extra extra-shorts" id="shorts" aria-labelledby="shorts-heading">
 ${figure('shorts', '')}
-<div class="chapter-copy"><p class="where">${mobileURL ? 'In the Mac, iPad and iPhone apps and the local browser editor' : 'In the Mac app and the local browser editor'}</p><h2 id="shorts-heading">Cut long recordings into editable shorts.</h2><p>Transcribe speech, search passages by topic or duration, and build each short as its own 9:16, 1:1 or 16:9 composition with linked audio, tracked reframing keyframes and captions in plain, boxed, word-highlight or one-word styles.</p></div>
+<div class="chapter-copy"><p class="where">${mobileURL ? 'In the Mac, iPad and iPhone apps and the local browser editor' : 'In the Mac app and the local browser editor'}</p><h2 id="shorts-heading">Cut long recordings into editable shorts.</h2><p>Transcribe speech, search passages by topic or duration, and build each short as its own 9:16, 1:1 or 16:9 composition with linked audio, tracked reframing keyframes and captions in plain, boxed, word-highlight or one-word styles.</p>${link('/shorts/', 'Shorts and captions guide')}</div>
 </article>
 <article class="extra extra-figma" id="figma" aria-labelledby="figma-heading">
-<div class="chapter-copy"><p class="where">${mobileURL ? 'In the Mac, iPad and iPhone apps and the local browser editor' : 'In the Mac app and the local browser editor'}</p><h2 id="figma-heading">Bring Figma frames in as layers.</h2><p>Import frames with a Figma personal access token. If you use the Figma MCP server in Claude Code, Claude can import frames for you. Smart Animate turns two frames into an animated transition.</p></div>
+<div class="chapter-copy"><p class="where">${mobileURL ? 'In the Mac, iPad and iPhone apps and the local browser editor' : 'In the Mac app and the local browser editor'}</p><h2 id="figma-heading">Bring Figma frames in as layers.</h2><p>Import frames with a Figma personal access token. If you use the Figma MCP server in Claude Code, Claude can import frames for you. Smart Animate turns two frames into an animated transition.</p>${link('/figma/', 'Figma to video guide')}</div>
 <ul class="figma-limits"><li><strong>Editable layers</strong>Text, rectangles and ellipses with a solid or gradient fill, and nested frames arrive as live Arya layers.</li><li><strong>Rendered images</strong>Complex vectors, boolean shapes, stars, polygons, lines, image fills, shadows and masked groups arrive as images you can still animate.</li><li><strong>Local token</strong>Your Figma personal access token stays on your device. Hosted OAuth sign-in is planned for a later release.</li></ul>
 </article>
 </section>
@@ -379,6 +394,7 @@ ${figure('shorts', '')}
 <section class="switching wrap" id="switch" aria-labelledby="switch-heading">
 <div class="section-head"><h2 id="switch-heading">Bring your timeline with you.</h2><p>Move timelines with FCPXML or OpenTimelineIO, and captions with SRT or WebVTT. This is what carries over from the tool you use now, and what does not yet.</p></div>
 <div class="table-wrap" tabindex="0" role="region" aria-label="What carries over from other tools"><table role="table"><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Coming from</th><th scope="col" role="columnheader">What carries over</th><th scope="col" role="columnheader">What does not, yet</th></tr></thead><tbody role="rowgroup">${switching}</tbody></table></div>
+<div class="actions switch-cta">${button('/compare/', 'Compare editors and migration guide', 'secondary')}${releaseReady ? button(action.href, action.label) : ''}</div>
 </section>
 <section class="faq-section wrap" id="faq" aria-labelledby="faq-heading">
 <h2 id="faq-heading">Questions before you start</h2>

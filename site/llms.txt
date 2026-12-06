@@ -12,6 +12,15 @@
 - [Support and tips](https://editwitharya.app/support/): Optional one-time website tips. Arya Pro is bought in the App Store edition, not on this page.
 - [Privacy](https://editwitharya.app/privacy/): Local storage, optional services and payment processing.
 
+## Guides and comparisons
+
+- [Arya for Mac](https://editwitharya.app/mac/): Free open-source Mac video editor features, formats and requirements.
+- [Arya for iPhone and iPad](https://editwitharya.app/ios/): Native iPhone and iPad editor, local Files projects and export options.
+- [AI video editor (Ask Arya)](https://editwitharya.app/ai-editor/): Plain-language timeline editing with your own AI account, Preview and Undo.
+- [Compare editors and switch](https://editwitharya.app/compare/): How Arya compares with Final Cut Pro, DaVinci Resolve, Premiere Pro, After Effects, CapCut and Opus Clip.
+- [Shorts and captions](https://editwitharya.app/shorts/): Local speech transcription, 9:16/1:1/16:9 compositions, four caption styles and reframing.
+- [Figma to video](https://editwitharya.app/figma/): Import Figma frames as editable video layers and Smart Animate transitions.
+
 ## Source
 
 - [Source code](https://github.com/rubix-labs-hq/arya): MIT-licensed repository and issue tracker.

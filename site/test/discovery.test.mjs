@@ -27,7 +27,7 @@ test('generated share metadata and structured data identify the canonical page',
   const sitemap = await readFile(new URL('sitemap.xml', root), 'utf8');
   const robots = await readFile(new URL('robots.txt', root), 'utf8');
   assert.ok(robots.includes(`Sitemap: ${config.siteURL}/sitemap.xml`));
-  for (const route of ['', 'download/', 'install/', 'support/', 'privacy/', 'project/', 'help/']) {
+  for (const route of ['', 'download/', 'install/', 'support/', 'privacy/', 'project/', 'help/', 'mac/', 'ios/', 'ai-editor/', 'compare/', 'shorts/', 'figma/']) {
     const html = await readFile(new URL(`${route}index.html`, root), 'utf8');
     const canonical = new URL(route, config.siteURL + '/').href;
     assert.ok(html.includes(`rel="canonical" href="${canonical}"`));
@@ -81,7 +81,7 @@ test('generated share metadata and structured data identify the canonical page',
       assert.equal(page.mainEntity, undefined);
     }
     const faqs = data['@graph'].filter(item => item['@type'] === 'FAQPage');
-    if (route === '' || route === 'install/') {
+    if (['', 'install/', 'mac/', 'ios/', 'ai-editor/', 'compare/', 'shorts/', 'figma/'].includes(route)) {
       assert.equal(faqs.length, 1, route);
       assert.equal(faqs[0]['@id'], `${canonical}#faq`);
       assert.deepEqual(faqs[0].isPartOf, { '@id': canonical });
