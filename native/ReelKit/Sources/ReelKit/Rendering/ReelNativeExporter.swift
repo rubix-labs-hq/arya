@@ -161,7 +161,7 @@ extension ReelMetalRenderer {
                             try Task.checkCancellation()
                             let frame = try await hdr == nil ? render(project: project, at: from + Double(i) / fps, width: width, height: exportHeight) : renderHDR(project: project, at: from + Double(i) / fps, width: width, height: exportHeight)
                             guard frame.height == (adaptor.sourcePixelBufferAttributes?[kCVPixelBufferHeightKey as String] as? Int) else { throw ReelRenderingError("custom export height must match the project aspect ratio") }
-                            while !video.isReadyForMoreMediaData { try Task.checkCancellation(); if writer.status == .failed { throw writer.error ?? ReelRenderingError("native video encoder failed") }; try await Task.sleep(nanoseconds: 1_000_000) }
+                            while !video.isReadyForMoreMediaData { try Task.checkCancellation(); if writer.status != .writing { throw writer.error ?? ReelRenderingError("native video encoder failed") }; try await Task.sleep(nanoseconds: 1_000_000) }
                             let buffer = try hdr.map { try NativeHDR.encode(frame.pixelBuffer, transfer: $0, maximum: hdrMaximum, context: hdrContext, alpha: preset == "prores-4444") } ?? frame.pixelBuffer
                             guard adaptor.append(buffer, withPresentationTime: CMTime(seconds: Double(i) / fps, preferredTimescale: 600000)) else { throw writer.error ?? ReelRenderingError("native encoder rejected frame \(i)") }
                             progress(Double(i + 1) / Double(frames))
@@ -181,7 +181,7 @@ extension ReelMetalRenderer {
                     try Task.checkCancellation()
                 } onCancel: { finish.cancel() }
                 guard writer.status == .completed else { throw writer.error ?? ReelRenderingError("native export did not finish") }
-            } catch { writer.cancelWriting(); throw error }
+            } catch { if writer.status == .writing { writer.cancelWriting() }; throw error }
         }
         try Task.checkCancellation()
         try validateLUTSnapshot(snapshot)
@@ -239,7 +239,7 @@ private func appendNativeAudio(_ url: URL, to input: AVAssetWriterInput, writer:
     defer { reader.cancelReading() }
     while let sample = output.copyNextSampleBuffer() {
         try Task.checkCancellation()
-        while !input.isReadyForMoreMediaData { try Task.checkCancellation(); if writer.status == .failed { throw writer.error ?? ReelRenderingError("native audio encoder failed") }; try await Task.sleep(nanoseconds: 1_000_000) }
+        while !input.isReadyForMoreMediaData { try Task.checkCancellation(); if writer.status != .writing { throw writer.error ?? ReelRenderingError("native audio encoder failed") }; try await Task.sleep(nanoseconds: 1_000_000) }
         guard input.append(sample) else { throw writer.error ?? ReelRenderingError("native encoder rejected mixed audio") }
     }
     guard reader.status != .failed else { throw reader.error ?? ReelRenderingError("could not finish reading mixed audio") }

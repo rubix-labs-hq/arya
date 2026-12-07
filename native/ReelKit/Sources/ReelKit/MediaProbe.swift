@@ -25,6 +25,7 @@ public enum MediaProbe {
             let audio = try AVAudioFile(forReading: url)
             let rate = audio.fileFormat.sampleRate
             guard rate.isFinite, rate > 0 else { throw Unreadable(path: url.lastPathComponent, reason: "audio file has no valid sample rate") }
+            guard audio.length > 0, audio.fileFormat.channelCount > 0 else { throw Unreadable(path: url.lastPathComponent, reason: "audio file has no audio samples") }
             return .object([("duration", .number(Double(audio.length) / rate)), ("hasVideo", false), ("hasAudio", true), ("channels", .int(Int(audio.fileFormat.channelCount))), ("codec", .string(audioCodecName(audio.fileFormat.streamDescription.pointee.mFormatID))), ("size", .number(Double(size)))])
         }
 
@@ -50,6 +51,9 @@ public enum MediaProbe {
                 height = Double(abs(natural.height)).rounded()
                 if rotation % 180 != 0 { swap(&width, &height) }
             }
+            guard let w = width, let h = height, w > 0, h > 0 else {
+                throw Unreadable(path: url.lastPathComponent, reason: "video track has no valid dimensions")
+            }
             if rate.isFinite, rate > 0 { fps = (Double(rate) * 1000).rounded() / 1000 }
             if let format = formats.first {
                 let fourcc = CMFormatDescriptionGetMediaSubType(format)
@@ -65,7 +69,10 @@ public enum MediaProbe {
                 if let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee { channels = Int(asbd.mChannelsPerFrame) }
             }
         }
-        let seconds = duration.isNumeric && duration.seconds.isFinite ? (duration.seconds * 1000).rounded() / 1000 : nil
+        guard duration.isNumeric, duration.seconds.isFinite, duration.seconds > 0 else {
+            throw Unreadable(path: url.lastPathComponent, reason: "media file has no playable duration")
+        }
+        let seconds: Double? = max(0.001, (duration.seconds * 1000).rounded() / 1000)
         return JSON.compact([
             ("duration", JSON.num(seconds)),
             ("width", JSON.num(width)),
@@ -91,6 +98,10 @@ public enum MediaProbe {
         }
         var w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue
         var h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue
+        guard let width = w, let height = h, width.isFinite, height.isFinite, width > 0, height > 0 else {
+            throw Unreadable(path: url.lastPathComponent, reason: "image has no valid dimensions")
+        }
+        w = width; h = height
         let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
         if orientation >= 5 { swap(&w, &h) } // EXIF orientations 5-8 turn the image a quarter
         let codecs = ["png": "png", "jpg": "mjpeg", "jpeg": "mjpeg", "gif": "gif", "webp": "webp", "heic": "hevc", "tif": "tiff", "tiff": "tiff", "bmp": "bmp"]
