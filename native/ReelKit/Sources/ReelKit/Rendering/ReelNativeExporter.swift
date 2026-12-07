@@ -151,26 +151,39 @@ extension ReelMetalRenderer {
                 let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings); input.expectsMediaDataInRealTime = false
                 guard writer.canAdd(input) else { throw ReelRenderingError("could not add native audio encoder") }; writer.add(input); audioInput = input
             }
+            let exportDuration = audioOnly ? (to - from) : Double(frames) / fps
             guard writer.startWriting() else { throw writer.error ?? ReelRenderingError("could not start native export") }
             writer.startSession(atSourceTime: .zero)
             do {
                 try await withThrowingTaskGroup(of: Void.self) { group in
-                    if let audio, let audioInput { group.addTask { try await appendNativeAudio(audio, to: audioInput, writer: writer, duration: Double(frames) / fps) } }
-                    if let video, let adaptor {
-                        for i in 0..<frames {
-                            try Task.checkCancellation()
-                            let frame = try await hdr == nil ? render(project: project, at: from + Double(i) / fps, width: width, height: exportHeight) : renderHDR(project: project, at: from + Double(i) / fps, width: width, height: exportHeight)
-                            guard frame.height == (adaptor.sourcePixelBufferAttributes?[kCVPixelBufferHeightKey as String] as? Int) else { throw ReelRenderingError("custom export height must match the project aspect ratio") }
-                            while !video.isReadyForMoreMediaData { try Task.checkCancellation(); if writer.status != .writing { throw writer.error ?? ReelRenderingError("native video encoder failed") }; try await Task.sleep(nanoseconds: 1_000_000) }
-                            let buffer = try hdr.map { try NativeHDR.encode(frame.pixelBuffer, transfer: $0, maximum: hdrMaximum, context: hdrContext, alpha: preset == "prores-4444") } ?? frame.pixelBuffer
-                            guard adaptor.append(buffer, withPresentationTime: CMTime(seconds: Double(i) / fps, preferredTimescale: 600000)) else { throw writer.error ?? ReelRenderingError("native encoder rejected frame \(i)") }
-                            progress(Double(i + 1) / Double(frames))
+                    if let audio, let audioInput {
+                        let audioProgress: (@Sendable (Double) -> Void)? = audioOnly ? progress : nil
+                        group.addTask {
+                            try await appendNativeAudio(audio, to: audioInput, writer: writer, duration: exportDuration, progress: audioProgress)
                         }
-                        video.markAsFinished()
                     }
-                    try await group.waitForAll()
+                    if let video, let adaptor {
+                        group.addTask {
+                            for i in 0..<frames {
+                                try Task.checkCancellation()
+                                let frame = try await hdr == nil ? self.render(project: project, at: from + Double(i) / fps, width: width, height: exportHeight) : self.renderHDR(project: project, at: from + Double(i) / fps, width: width, height: exportHeight)
+                                guard frame.height == (adaptor.sourcePixelBufferAttributes?[kCVPixelBufferHeightKey as String] as? Int) else { throw ReelRenderingError("custom export height must match the project aspect ratio") }
+                                while !video.isReadyForMoreMediaData { try Task.checkCancellation(); if writer.status != .writing { throw writer.error ?? ReelRenderingError("native video encoder failed") }; try await Task.sleep(nanoseconds: 1_000_000) }
+                                let buffer = try hdr.map { try NativeHDR.encode(frame.pixelBuffer, transfer: $0, maximum: hdrMaximum, context: self.hdrContext, alpha: preset == "prores-4444") } ?? frame.pixelBuffer
+                                guard adaptor.append(buffer, withPresentationTime: CMTime(seconds: Double(i) / fps, preferredTimescale: 600000)) else { throw writer.error ?? ReelRenderingError("native encoder rejected frame \(i)") }
+                                progress(Double(i + 1) / Double(frames))
+                            }
+                            video.markAsFinished()
+                        }
+                    }
+                    do {
+                        while try await group.next() != nil {}
+                    } catch {
+                        group.cancelAll()
+                        throw error
+                    }
                 }
-                writer.endSession(atSourceTime: CMTime(seconds: Double(frames) / fps, preferredTimescale: 600000))
+                writer.endSession(atSourceTime: CMTime(seconds: exportDuration, preferredTimescale: 600000))
                 _ = try folder.output(part.path)
                 // A task cancelled before this point runs onCancel first, and finishWriting on a
                 // cancelled writer raises an Objective-C exception that ends the app.
@@ -230,7 +243,7 @@ final class NativeWriterFinishGate: @unchecked Sendable {
     }
 }
 
-private func appendNativeAudio(_ url: URL, to input: AVAssetWriterInput, writer: AVAssetWriter, duration: Double) async throws {
+private func appendNativeAudio(_ url: URL, to input: AVAssetWriterInput, writer: AVAssetWriter, duration: Double, progress: (@Sendable (Double) -> Void)? = nil) async throws {
     let asset = AVURLAsset(url: url)
     guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw ReelRenderingError("mixed audio file has no audio track") }
     let reader = try AVAssetReader(asset: asset), output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false])
@@ -241,9 +254,16 @@ private func appendNativeAudio(_ url: URL, to input: AVAssetWriterInput, writer:
         try Task.checkCancellation()
         while !input.isReadyForMoreMediaData { try Task.checkCancellation(); if writer.status != .writing { throw writer.error ?? ReelRenderingError("native audio encoder failed") }; try await Task.sleep(nanoseconds: 1_000_000) }
         guard input.append(sample) else { throw writer.error ?? ReelRenderingError("native encoder rejected mixed audio") }
+        if let progress, duration > 0 {
+            let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+            if pts.isNumeric, pts.seconds.isFinite {
+                progress(min(0.99, max(0, pts.seconds / duration)))
+            }
+        }
     }
     guard reader.status != .failed else { throw reader.error ?? ReelRenderingError("could not finish reading mixed audio") }
     input.markAsFinished()
+    progress?(1)
 }
 
 private func projectHasLUT(_ value: Any) -> Bool {

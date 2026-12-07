@@ -176,6 +176,62 @@ final class NativeExportTests: XCTestCase {
             XCTAssertTrue(error.localizedDescription.contains("HDR mastering luminance"), error.localizedDescription)
         }
     }
+
+    func testExportFailsPromptlyWithoutHangingWhenAudioInputHasNoAudioTrack() async throws {
+        let root = try Support.tempFolder("export-audio-failure"), folder = ProjectFolder(root: root)
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let core = try ReelCore(scriptURL: Support.core())
+        let base = try core.newProject(name: "Audio failure", options: #"{"width":160,"height":90,"fps":30}"#)
+        let project = try core.applyOps(project: base, ops: ##"[{"op":"add_color","color":"#224488","dur":5}]"##).project
+        let renderer = try ReelMetalRenderer(folder: folder, coreScriptURL: Support.core())
+        // Create a valid video-only movie (no audio track) to trigger an immediate appendNativeAudio failure
+        // on a multi-second export that would previously deadlock on AVAssetWriter interleave backpressure.
+        let silentMovie = try await renderer.export(project: project, spec: ReelNativeExportSpec(body: #"{"preset":"h264-fast","name":"silent-source","to":0.2,"fps":30}"#))
+        let progressLock = NSLock()
+        var progressCalls = 0
+        do {
+            _ = try await renderer.export(
+                project: project,
+                spec: ReelNativeExportSpec(body: #"{"preset":"h264-fast","name":"should-fail","to":5,"fps":30}"#),
+                audioURL: silentMovie,
+                progress: { _ in progressLock.withLock { progressCalls += 1 } }
+            )
+            XCTFail("export with an audio file that has no audio track must fail")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("no audio track"), error.localizedDescription)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("renders/should-fail.mp4").path))
+        XCTAssertLessThan(progressLock.withLock { progressCalls }, 150, "video rendering should cancel promptly once audio fails")
+    }
+
+    func testAudioOnlyExportPreservesNonFrameAlignedDurationAndReportsProgress() async throws {
+        let root = try Support.tempFolder("export-audio-duration"), folder = ProjectFolder(root: root)
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let core = try ReelCore(scriptURL: Support.core())
+        let project = try core.applyOps(
+            project: core.newProject(name: "Audio duration", options: #"{"width":160,"height":90,"fps":24}"#),
+            ops: #"[{"op":"add_color","dur":2}]"#
+        ).project
+        let renderer = try ReelMetalRenderer(folder: folder, coreScriptURL: Support.core())
+        let count = Int((1.02 * 48000).rounded())
+        let samples = (0..<count).map { Float(sin(Double($0) * 2 * Double.pi * 440 / 48000) * 0.2) }
+        let audio = root.appendingPathComponent("mix.wav")
+        try NativeAudioProcessing.writeFloat32(.init(channels: [samples, samples], rate: 48000), to: audio)
+        let progressLock = NSLock()
+        var reported: [Double] = []
+        // At 24 fps, 1.02s * 24 = 24.48 frames (rounds to 24 frames = 1.000s). Audio-only export must keep 1.02s.
+        let output = try await renderer.export(
+            project: project,
+            spec: ReelNativeExportSpec(body: #"{"preset":"audio-wav","name":"exact-audio","from":0,"to":1.02,"fps":24}"#),
+            audioURL: audio,
+            progress: { value in progressLock.withLock { reported.append(value) } }
+        )
+        let decoded = try await NativeAudioProcessing.decode(output)
+        XCTAssertEqual(decoded.duration, 1.02, accuracy: 0.005)
+        let values = progressLock.withLock { reported }
+        XCTAssertFalse(values.isEmpty)
+        XCTAssertEqual(values.last ?? 0, 1.0, accuracy: 0.0001)
+    }
 }
 
 private func fourCC(_ value: FourCharCode) -> String { String(bytes: [UInt8((value >> 24) & 255), UInt8((value >> 16) & 255), UInt8((value >> 8) & 255), UInt8(value & 255)], encoding: .ascii) ?? "" }

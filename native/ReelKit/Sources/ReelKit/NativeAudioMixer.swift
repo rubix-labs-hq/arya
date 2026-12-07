@@ -111,7 +111,11 @@ public enum NativeAudioMixer {
         var ranges:[String:(Double,Double)]=[:]
         collect(buses,into:&ranges)
         for (src,range) in ranges {
-            let audio = try await NativeAudioProcessing.decode(folder.resolve(src), rate: rate, from: range.0, duration: range.1-range.0)
+            if range.1 <= range.0 {
+                sources[src] = NativeAudioProcessing.PCM(channels: [[], []], rate: rate)
+                continue
+            }
+            let audio = try await NativeAudioProcessing.decode(folder.resolve(src), rate: rate, from: range.0, duration: range.1-range.0, emptyPastEnd: true)
             sources[src] = audio
         }
         let decoded = sources

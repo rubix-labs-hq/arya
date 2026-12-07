@@ -22,6 +22,10 @@ public enum NativeAudioProcessing {
     }
 
     public static func decode(_ file: URL, rate: Int = 48000, channels: Int = 2, from: Double = 0, duration: Double? = nil) async throws -> PCM {
+        try await decode(file, rate: rate, channels: channels, from: from, duration: duration, emptyPastEnd: false)
+    }
+
+    static func decode(_ file: URL, rate: Int = 48000, channels: Int = 2, from: Double = 0, duration: Double? = nil, emptyPastEnd: Bool) async throws -> PCM {
         try Task.checkCancellation()
         guard (4000...192000).contains(rate), (1...2).contains(channels), from.isFinite, from >= 0,
               duration == nil || duration!.isFinite && duration! > 0 else { throw ReelBackend.APIError("Invalid audio range or format.") }
@@ -30,7 +34,17 @@ public enum NativeAudioProcessing {
         let channelGain = try await stereoDecodeGain(track: track, channels: channels)
         let assetDuration = try await asset.load(.duration)
         try Task.checkCancellation()
-        guard assetDuration.isNumeric, assetDuration.epoch == 0 else { throw ReelBackend.APIError("The audio source has no finite asset duration.") }
+        guard assetDuration.isNumeric, assetDuration.epoch == 0, assetDuration.seconds.isFinite, assetDuration.seconds > 0 else { throw ReelBackend.APIError("The audio source has no finite asset duration.") }
+        if emptyPastEnd {
+            if from >= assetDuration.seconds {
+                return PCM(channels: Array(repeating: [], count: channels), rate: rate)
+            }
+            let start = try DecodeWindow.sourceTime(from, rate: rate)
+            let remaining = CMTimeSubtract(assetDuration, start)
+            if remaining.isNumeric, remaining.epoch == 0, remaining.seconds <= 0 {
+                return PCM(channels: Array(repeating: [], count: channels), rate: rate)
+            }
+        }
         let window = try DecodeWindow(assetDuration: assetDuration, rate: rate, channels: channels, from: from, duration: duration)
         var timeline = try DecodeTimeline(window: window)
         let reader = try AVAssetReader(asset: asset)
@@ -108,7 +122,7 @@ public enum NativeAudioProcessing {
             return Int(count)
         }
 
-        private static func sourceTime(_ seconds: Double, rate: Int) throws -> CMTime {
+        static func sourceTime(_ seconds: Double, rate: Int) throws -> CMTime {
             let scaled = seconds * Double(rate)
             guard scaled.isFinite, scaled >= 0, scaled < Double(Int64.max / 4) else { throw ReelBackend.APIError("The source start exceeds the sample coordinate limit.") }
             let coordinate = snappedCoordinate(scaled)

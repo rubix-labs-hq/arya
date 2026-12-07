@@ -236,4 +236,102 @@ final class NativeAudioTimelineTests: XCTestCase {
         XCTAssertEqual(crop.count, count / 2)
         for index in crop.channels[0].indices { XCTAssertEqual(crop.channels[0][index], full.channels[0][count*5/4 + index], accuracy: 0.00001) }
     }
+
+    func testAudioMixerRendersSilenceForSubRangePastSourceEOF() async throws {
+        let root = try Support.tempFolder("mixer-past-eof")
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let folder = ProjectFolder(root: root)
+        try FileManager.default.createDirectory(at: folder.mediaDir, withIntermediateDirectories: true)
+        let audioURL = folder.mediaDir.appendingPathComponent("short.wav")
+        let samples = (0..<48000).map { Float(0.25 * sin(2 * .pi * 440 * Double($0) / 48000)) }
+        try NativeAudioProcessing.write(.init(channels: [samples, samples], rate: 48000), to: audioURL)
+
+        let forwardPlan = JSON(any: [
+            "from": 1.2,
+            "to": 1.7,
+            "rate": 48000,
+            "buses": [[
+                "id": "A1",
+                "gain": 1.0,
+                "pan": 0.0,
+                "chain": [],
+                "items": [[
+                    "id": "c1",
+                    "kind": "leaf",
+                    "src": "media/short.wav",
+                    "from": 1.2,
+                    "to": 1.7,
+                    "sourceIn": 1.2,
+                    "speed": 1.0,
+                    "chain": [],
+                    "gain": ["from": 1.2, "step": 0.02, "values": [1.0]],
+                    "pan": ["from": 1.2, "step": 0.02, "values": [0.0]],
+                ]],
+            ]],
+            "master": ["gain": 1.0, "chain": []],
+        ])
+        let forwardPCM = try await NativeAudioMixer.render(plan: forwardPlan, folder: folder)
+        XCTAssertEqual(forwardPCM.count, 24000)
+        XCTAssertEqual(forwardPCM.channels[0].map(abs).max(), 0)
+        XCTAssertEqual(forwardPCM.channels[1].map(abs).max(), 0)
+
+        let reversedPlan = JSON(any: [
+            "from": 0.0,
+            "to": 0.4,
+            "rate": 48000,
+            "buses": [[
+                "id": "A1",
+                "gain": 1.0,
+                "pan": 0.0,
+                "chain": [],
+                "items": [[
+                    "id": "c2",
+                    "kind": "leaf",
+                    "src": "media/short.wav",
+                    "from": 0.0,
+                    "to": 0.4,
+                    "sourceIn": 2.0,
+                    "speed": 1.0,
+                    "reverse": true,
+                    "chain": [],
+                    "gain": ["from": 0.0, "step": 0.02, "values": [1.0]],
+                    "pan": ["from": 0.0, "step": 0.02, "values": [0.0]],
+                ]],
+            ]],
+            "master": ["gain": 1.0, "chain": []],
+        ])
+        let reversedPCM = try await NativeAudioMixer.render(plan: reversedPlan, folder: folder)
+        XCTAssertEqual(reversedPCM.count, 19200)
+        XCTAssertEqual(reversedPCM.channels[0].map(abs).max(), 0)
+
+        // Missing files must still fail loudly even when sourceIn is beyond EOF.
+        let missingPlan = JSON(any: [
+            "from": 1.2,
+            "to": 1.7,
+            "rate": 48000,
+            "buses": [[
+                "id": "A1",
+                "gain": 1.0,
+                "pan": 0.0,
+                "chain": [],
+                "items": [[
+                    "id": "c3",
+                    "kind": "leaf",
+                    "src": "media/missing.wav",
+                    "from": 1.2,
+                    "to": 1.7,
+                    "sourceIn": 1.2,
+                    "speed": 1.0,
+                    "chain": [],
+                    "gain": ["from": 1.2, "step": 0.02, "values": [1.0]],
+                    "pan": ["from": 1.2, "step": 0.02, "values": [0.0]],
+                ]],
+            ]],
+            "master": ["gain": 1.0, "chain": []],
+        ])
+        do {
+            _ = try await NativeAudioMixer.render(plan: missingPlan, folder: folder)
+            XCTFail("missing audio source must fail")
+        } catch {}
+    }
 }

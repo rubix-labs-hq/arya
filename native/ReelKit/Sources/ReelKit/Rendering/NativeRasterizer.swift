@@ -122,13 +122,16 @@ struct NativeRasterizer {
         guard let mask = CGImage(maskWidth: w, height: h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: w, provider: CGDataProvider(data: Data(coverage) as CFData)!, decode: nil, shouldInterpolate: false) else { throw ReelRenderingError("could not create text coverage mask") }
         let image = try image(width: w, height: h) { ctx in
             if let plate = t["plate"] as? String {
-                let radius = CGFloat(t.number("radius", 10) * scale)
                 let plateX: Double = roomX - pad
                 let plateY: Double = room - pad
-                let plateWidth: Double = textW + pad * 2
-                let plateHeight: Double = textH + pad * 2
-                let rect = CGRect(x: CGFloat(plateX), y: CGFloat(plateY), width: CGFloat(plateWidth), height: CGFloat(plateHeight))
-                ctx.setFillColor(cgColor(plate)); ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)); ctx.fillPath()
+                let plateWidth: Double = max(0, textW + pad * 2)
+                let plateHeight: Double = max(0, textH + pad * 2)
+                let rawRadius = t.number("radius", 10) * scale
+                let radius = CGFloat(rawRadius.isFinite ? max(0, min(rawRadius, min(plateWidth, plateHeight) / 2)) : 0)
+                if plateWidth > 0 && plateHeight > 0 {
+                    let rect = CGRect(x: CGFloat(plateX), y: CGFloat(plateY), width: CGFloat(plateWidth), height: CGFloat(plateHeight))
+                    ctx.setFillColor(cgColor(plate)); ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)); ctx.fillPath()
+                }
             }
             ctx.setShouldSmoothFonts(true); ctx.setAllowsFontSmoothing(true)
             ctx.setAllowsFontSubpixelPositioning(true); ctx.setShouldSubpixelPositionFonts(true)

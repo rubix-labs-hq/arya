@@ -30,6 +30,36 @@ final class RasterTests: XCTestCase {
         let script = CTFontCreateWithName("MrsSaintDelafield-Regular" as CFString,32,nil)
         XCTAssertEqual(CTFontCopyFamilyName(script) as String,"Mrs Saint Delafield")
     }
+
+    func testTitlePlateClampsOversizedNegativeAndNonFiniteCornerRadius() throws {
+        let raster = NativeRasterizer()
+        for radius in [200.0, -20.0, Double.nan, Double.infinity] {
+            let drawn = try raster.title(
+                ["text": "Hi", "font": "Helvetica Neue", "size": 24, "plate": "#112233ff", "padding": 4, "radius": radius],
+                state: [:],
+                scale: 1
+            )
+            XCTAssertGreaterThan(drawn.image.width, 0)
+            XCTAssertGreaterThan(drawn.image.height, 0)
+            XCTAssertFalse(nonemptyRows(drawn.image).isEmpty)
+        }
+        // Oversized radius must clamp equally on both axes (circular pill corners, matching half the shorter side).
+        let oversized = try raster.title(
+            ["text": "Wide caption plate", "font": "Helvetica Neue", "size": 24, "plate": "#112233ff", "padding": 4, "radius": 200],
+            state: [:],
+            scale: 1
+        )
+        let exactHalfHeight = try raster.title(
+            ["text": "Wide caption plate", "font": "Helvetica Neue", "size": 24, "plate": "#112233ff", "padding": 4, "radius": 17.8],
+            state: [:],
+            scale: 1
+        )
+        XCTAssertEqual(oversized.image.width, exactHalfHeight.image.width)
+        XCTAssertEqual(oversized.image.height, exactHalfHeight.image.height)
+        let a = Array(try XCTUnwrap(oversized.image.dataProvider?.data) as Data)
+        let b = Array(try XCTUnwrap(exactHalfHeight.image.dataProvider?.data) as Data)
+        XCTAssertEqual(a, b, "clamped oversized plate radius should match circular half-height pill corners")
+    }
 }
 
 private func nonemptyRows(_ image:CGImage,maximumX:Int?=nil)->[Int] {
