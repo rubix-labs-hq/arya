@@ -62,9 +62,9 @@ button.text-link{background:transparent;border:0;padding:0;font:inherit;cursor:p
 
 /* Home hero: product, launch actions and real editor captures */
 .hero{padding:clamp(44px,5.8vw,88px) 0 clamp(44px,5.5vw,84px);background:radial-gradient(64% 72% at 76% 42%,rgba(239,188,104,.075),rgba(32,39,30,.38) 48%,transparent 76%),linear-gradient(115deg,var(--ink) 36%,#1d251e)}
-.hero-grid{display:grid;grid-template-columns:minmax(480px,2fr) minmax(0,3fr);gap:32px clamp(28px,3vw,52px);align-items:center}
-.hero h1{font-size:clamp(2.5rem,4.1vw,3.75rem);letter-spacing:-.04em;line-height:1.02}
-.hero h1 em{display:block;margin:.22em 0 .62em;color:var(--amber);font-size:.78em;letter-spacing:-.015em}
+.hero-grid{display:grid;grid-template-columns:minmax(520px,5fr) minmax(0,6fr);gap:32px clamp(28px,3vw,52px);align-items:center}
+.hero h1{font-size:clamp(2.5rem,3.6vw,3.25rem);letter-spacing:-.04em;line-height:1.02}
+.hero h1 em{display:block;margin:.22em 0 .5em;color:var(--amber);font-size:.78em;letter-spacing:-.015em}
 .hero .lead{margin:0 0 22px;color:var(--soft)}
 .hero .lead a{white-space:nowrap;color:var(--amber);text-decoration-color:rgba(239,188,104,.75);text-decoration-thickness:1px;transition:text-decoration-color .15s var(--ease)}
 .hero .lead a:hover{text-decoration-color:currentColor}
@@ -77,6 +77,17 @@ button.text-link{background:transparent;border:0;padding:0;font:inherit;cursor:p
 .reading-surface .download-next{border-color:var(--amber-ink);background:rgba(107,74,22,.08);color:var(--ink)}
 .reading-surface .download-next a{color:var(--amber-ink)}
 .hero-links{gap:0 24px}
+/* Homebrew one-liner under the download buttons. The Copy button keeps its box before scripts run and across Copy and Copied */
+.hero-brew{display:flex;align-items:center;gap:6px 12px;margin:14px 0 0;padding:4px 4px 4px 14px;border:1px solid rgba(242,240,233,.2);border-radius:8px;background:rgba(10,11,10,.55)}
+.hero-brew[hidden]{display:none}
+.hero-brew-label{flex:none;font-size:.75rem;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--sage)}
+.hero-brew .hero-brew-command{flex:1 1 auto;min-width:0;padding:0;background:none;color:var(--paper);font-size:.8125rem;line-height:1.45;overflow-wrap:normal;font-variant-ligatures:none}
+.hero-brew-command span{white-space:nowrap}
+.hero-brew-copy{flex:none;min-width:6.5rem;min-height:44px;padding:0 14px;background:rgba(242,240,233,.07);color:var(--paper);border:1px solid rgba(242,240,233,.3);border-radius:6px;font:600 .875rem/1 var(--font);cursor:pointer;transition:background .15s var(--ease),border-color .15s var(--ease)}
+.hero-brew-copy:hover{background:rgba(242,240,233,.13);border-color:rgba(242,240,233,.5)}
+.hero-brew-copy:not([data-ready]){visibility:hidden}
+.hero-brew-copy[data-state=copied]{color:var(--amber);border-color:rgba(239,188,104,.6)}
+.hero-note{margin:2px 0 0;color:var(--muted);font-size:.8125rem}
 .hero-links .text-link{font-size:.9375rem}
 /* Device-aware CTA elevation for iPad/iPhone visitors at any viewport width and non-Mac desktop visitors */
 html[data-visitor-platform=ios] .hero-actions .hero-ios,html[data-visitor-platform=ios] .closing-actions .closing-ios{order:-1;background:var(--amber);color:var(--ink);border-color:transparent}
@@ -581,6 +592,10 @@ td{color:var(--soft)}
   .feedback-row{grid-template-columns:1fr}
   .hero .lead{margin-bottom:16px}
   .hero-actions .button{width:100%}
+  .hero-brew{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'label copy' 'command copy';gap:2px 12px;padding:8px 6px 8px 14px}
+  .hero-brew-label{grid-area:label}
+  .hero-brew .hero-brew-command{grid-area:command}
+  .hero-brew-copy{grid-area:copy;align-self:center}
   /* A phone visitor's download comes first */
   .hero-actions .hero-ios,.closing-actions .closing-ios{order:-1;background:var(--amber);color:var(--ink);border-color:transparent}
   .hero-actions .hero-ios:hover,.closing-actions .closing-ios:hover{background:#f6cf8b;border-color:transparent}

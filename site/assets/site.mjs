@@ -125,6 +125,35 @@ if (copyChecksum && typeof navigator !== 'undefined' && typeof navigator.clipboa
     }
   });
 }
+// Homebrew one-liner on Home. The button copies the command and confirms in place. A button copy
+// raises no DOM copy event, so after a successful write it dispatches one on the command's <code>
+// element, the same signal assets/insights.mjs already counts when a visitor copies it by hand.
+const copyBrew = document.querySelector('#copy-brew');
+const brewCommand = document.querySelector('#brew-command');
+if (copyBrew && brewCommand && typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+  const label = copyBrew.querySelector('[data-copy-label]');
+  const status = document.querySelector('#copy-brew-status');
+  let brewTimer = 0;
+  const show = (text, state, announce) => {
+    if (label) label.textContent = text;
+    if (state) copyBrew.dataset.state = state; else delete copyBrew.dataset.state;
+    if (status) status.textContent = announce;
+  };
+  copyBrew.addEventListener('click', async () => {
+    const value = brewCommand.textContent?.trim();
+    if (!value) return;
+    clearTimeout(brewTimer);
+    try {
+      await navigator.clipboard.writeText(value);
+      show('Copied', 'copied', 'Homebrew command copied to clipboard.');
+      try { brewCommand.dispatchEvent(new Event('copy', { bubbles: true })); } catch { /* counting must never break copying */ }
+    } catch {
+      show('Copy failed', 'failed', 'Could not copy the Homebrew command. Select it and copy it by hand.');
+    }
+    brewTimer = setTimeout(() => show('Copy', '', ''), 2000);
+  });
+  copyBrew.dataset.ready = '';
+}
 // The generated links also work without JavaScript. While refreshing their destinations,
 // send early clicks to the release information instead of an installer that may be stale.
 directDownloads.forEach(anchor => { anchor.href = '/download/#mac'; });
@@ -164,6 +193,7 @@ const configLoad=fetch('/config.json',{cache:'no-store',signal:configController.
   } else {
     directDownloads.forEach(anchor => { anchor.textContent = 'Check Mac availability'; });
     document.querySelector('#hero-release')?.replaceChildren(document.createTextNode('Check the download page for the Mac release.'));
+    document.querySelector('#hero-brew')?.setAttribute('hidden', '');
     document.querySelector('#release-state')?.replaceChildren(document.createTextNode('Release validation in progress'));
     document.querySelector('#release-description')?.replaceChildren(document.createTextNode('The public installer is not ready.'));
     document.querySelector('.download-hero .lead')?.replaceChildren(document.createTextNode('See which editions are available.'));
@@ -175,6 +205,7 @@ const configLoad=fetch('/config.json',{cache:'no-store',signal:configController.
   config=null;
   directDownloads.forEach(anchor => { anchor.textContent = 'Check Mac availability'; });
   document.querySelector('#hero-release')?.replaceChildren(document.createTextNode('Check the download page for the Mac release.'));
+  document.querySelector('#hero-brew')?.setAttribute('hidden', '');
   document.querySelector('#release-state')?.replaceChildren(document.createTextNode('Release status unavailable'));
   document.querySelector('#release-description')?.replaceChildren(document.createTextNode('Reload this page to check the release status before downloading.'));
   document.querySelector('.download-hero .lead')?.replaceChildren(document.createTextNode('See which editions are available.'));
