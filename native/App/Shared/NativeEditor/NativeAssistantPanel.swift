@@ -198,7 +198,6 @@ struct NativeAssistantPanel: View {
     @State private var inspectedReceipt: NativeChangeReceipt?
     @State private var inspectedReferences: NativeAssistantReferenceInspection?
     @State private var activityExpanded = false
-    @State private var resultChangesExpanded = false
     @State private var runReceipts = NativeAssistantRunReceipts()
     @State private var draftWidth = 280.0
     /// Counts the times the run line grew a second line, so the history can keep it in view.
@@ -803,10 +802,18 @@ struct NativeAssistantPanel: View {
         let changed = (latest?.clips ?? []).filter { $0.status != "deleted" && model.receiptSelection($0) != nil }
         let kind = undoable.map { $0.kind == "preview" ? "Applied the preview" : $0.kind == "history" ? ReelBackend.historyChangeTitle(moves: $0.moves) : "Made \($0.edits) edit\($0.edits == 1 ? "" : "s")" }
             ?? "Recent assistant edits"
+        // Each changed parameter with how its value moved, grouped by the layer or settings it belongs to.
+        let groups = latest?.groups ?? []
+        let total = groups.reduce(0) { $0 + $1.rows.count }
+        // The count is the headline only when the receipt lists everything that changed.
+        let counted = total > 0 && latest?.truncated == false ? "\(total) change\(total == 1 ? "" : "s")" : nil
+        // One group names itself under the headline: "Color · Coastal arrival".
+        let scope = groups.count == 1 ? groups[0].title : nil
         // The sentence says what changed. How it happened is the quiet line under it. A run that
         // only moved through history is named by that move.
-        let sentence = undoable?.kind == "history" ? kind : latest.flatMap { $0.summary.isEmpty ? nil : $0.summary } ?? kind
-        let rows = latest.map(NativeAssistantChangeText.rows) ?? []
+        let sentence = undoable?.kind == "history" ? kind : counted ?? latest.flatMap { $0.summary.isEmpty ? nil : $0.summary } ?? kind
+        // How many commits a request took adds nothing beside the count and the place it changed.
+        let quiet = sentence == kind || scope != nil && undoable?.kind == "request" ? nil : kind
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: undone ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
@@ -814,28 +821,29 @@ struct NativeAssistantPanel: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(sentence).font(.callout.weight(.semibold)).foregroundStyle(undone ? NativeEditorStyle.muted : NativeEditorStyle.text)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let scope {
+                        Text(scope).font(.caption).foregroundStyle(NativeEditorStyle.muted).fixedSize(horizontal: false, vertical: true)
+                    }
                     if undone {
                         Text("Undone. Redo brings it back.").font(.caption).foregroundStyle(NativeEditorStyle.muted)
-                    } else if sentence != kind {
-                        Text(kind).font(.caption).foregroundStyle(NativeEditorStyle.muted)
+                    } else if let quiet {
+                        Text(quiet).font(.caption).foregroundStyle(NativeEditorStyle.muted)
                     }
                 }
             }.accessibilityElement(children: .combine)
-            if let latest, !rows.isEmpty {
-                // One line counts the change. It opens to the same rows the preview showed.
-                DisclosureGroup(isExpanded: $resultChangesExpanded) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(rows.prefix(12).enumerated()), id: \.offset) { _, row in
-                            NativeAssistantChangeRow(layer: row.layer, change: row.change)
-                        }
-                        if rows.count > 12 {
-                            Text("\(rows.count - 12) more changes are in Details.").font(.caption).foregroundStyle(NativeEditorStyle.muted)
-                        }
-                    }.padding(.top, 4).frame(maxWidth: .infinity, alignment: .leading)
-                } label: {
-                    Text(NativeAssistantChangeText.count(latest)).font(.caption).foregroundStyle(NativeEditorStyle.muted)
-                        .frame(minHeight: Self.touch ? 44 : 22, alignment: .leading)
+            if total > 0 {
+                // The parameters are on the card itself, not behind a disclosure: a receipt is read at a glance.
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(Self.resultRows(groups, limit: 8).enumerated()), id: \.offset) { _, line in
+                        if let row = line.row { NativeAssistantParameterRow(row: row) }
+                        else { Text(line.title).font(.caption.weight(.medium)).foregroundStyle(NativeEditorStyle.text).fixedSize(horizontal: false, vertical: true).padding(.top, 2) }
+                    }
+                    if total > 8 {
+                        Text("\(total - 8) more change\(total - 8 == 1 ? " is" : "s are") in Details.").font(.caption).foregroundStyle(NativeEditorStyle.muted)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading).opacity(undone ? 0.6 : 1)
+                .accessibilityElement(children: .contain).accessibilityLabel(undone ? "Changes that were undone" : "Changes")
                 .accessibilityIdentifier("editor.assistant.resultChanges")
             }
             // Side by side where both fit. A narrow pane stacks them, so no title is cut short.
@@ -858,6 +866,17 @@ struct NativeAssistantPanel: View {
         .background(NativeEditorStyle.background, in: RoundedRectangle(cornerRadius: NativeRadius.panel))
         .overlay { RoundedRectangle(cornerRadius: NativeRadius.panel).stroke(NativeEditorStyle.line) }
         .accessibilityElement(children: .contain).accessibilityLabel("Assistant changes")
+    }
+
+    /// The card's lines: up to `limit` parameter rows, each group's title before its rows when
+    /// there is more than one group. A single group is named under the headline instead.
+    private static func resultRows(_ groups: [NativeChangeReceipt.Group], limit: Int) -> [(title: String, row: NativeChangeReceipt.Row?)] {
+        var lines: [(title: String, row: NativeChangeReceipt.Row?)] = [], shown = 0
+        for group in groups where shown < limit {
+            if groups.count > 1 { lines.append((title: group.title, row: nil)) }
+            for row in group.rows.prefix(limit - shown) { lines.append((title: group.title, row: row)); shown += 1 }
+        }
+        return lines
     }
 
     /// Undo for the run the card holds, Redo once that Undo has run, and the layers to select.
@@ -1595,33 +1614,6 @@ enum NativeAssistantChangeText {
         if change.after == missing { return "\(change.property) cleared, was \(change.before)" }
         return "\(change.property) \(change.before) to \(change.after)"
     }
-
-    /// Every changed value in a receipt, each with the layer or settings group it belongs to.
-    static func rows(_ receipt: NativeChangeReceipt) -> [(layer: String, change: Item)] {
-        receipt.scopes.flatMap { scope in scope.changes.flatMap(readable).map { (layer: scope.name, change: $0) } }
-            + receipt.clips.flatMap { clip in
-                clip.status == "changed" ? clip.changes.flatMap(readable).map { (layer: clip.name, change: $0) }
-                    : [(layer: clip.name, change: (property: clip.status == "added" ? "added" : "removed", before: "", after: ""))]
-            }
-    }
-
-    /// "2 layers, opacity": how much changed, on one line.
-    static func count(_ receipt: NativeChangeReceipt) -> String {
-        let layers = max(receipt.totalClips, receipt.clips.count), groups = max(receipt.totalScopes, receipt.scopes.count)
-        var parts: [String] = []
-        if layers > 0 { parts.append("\(layers) layer\(layers == 1 ? "" : "s")") }
-        if groups > 0 { parts.append("\(groups) settings group\(groups == 1 ? "" : "s")") }
-        var names: [String] = []
-        for clip in receipt.clips where clip.status == "changed" {
-            for item in clip.changes.flatMap(readable) {
-                let name = item.property.split(separator: ".").last.map(String.init) ?? item.property
-                if !names.contains(name) { names.append(name) }
-            }
-        }
-        if names.count > 3 { parts.append("\(names.count) properties") }
-        else if !names.isEmpty { parts.append(names.joined(separator: ", ")) }
-        return parts.isEmpty ? "Changes" : parts.joined(separator: ", ")
-    }
 }
 
 /// A changed value as one row: the layer first, then the property and its values, in the body
@@ -1634,6 +1626,19 @@ struct NativeAssistantChangeRow: View {
         let values = NativeAssistantChangeText.sentence(change)
         (Text(layer.map { "\($0): " } ?? "").foregroundStyle(NativeEditorStyle.text).fontWeight(.medium)
             + Text(values).foregroundStyle(NativeEditorStyle.muted))
+            .font(.caption).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// One changed parameter on a card: its name, then how its value moved. "Gain, warm +0.06",
+/// "Lift +0.03", "Opacity 1 to 0.85".
+struct NativeAssistantParameterRow: View {
+    let row: NativeChangeReceipt.Row
+
+    var body: some View {
+        (Text(row.name).foregroundStyle(NativeEditorStyle.text).fontWeight(.medium)
+            + Text(row.detail.isEmpty ? "" : row.described ? ", \(row.detail)" : " \(row.detail)").foregroundStyle(NativeEditorStyle.muted))
             .font(.caption).monospacedDigit().fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1723,9 +1728,10 @@ private struct NativeAssistantPreviewCard: View {
                             Text(clip.compositionName).font(.caption2).foregroundStyle(NativeEditorStyle.muted).lineLimit(1)
                         }
                         if clip.status == "changed" {
-                            let changes = clip.changes.flatMap(NativeAssistantChangeText.readable)
+                            // The same rows the result card shows once this is applied. Exact values are under "Show all changes".
+                            let changes = NativeChangeReceipt.rows(clip.changes)
                             ForEach(Array(changes.prefix(4).enumerated()), id: \.offset) { _, change in
-                                NativeAssistantChangeRow(layer: nil, change: change)
+                                NativeAssistantParameterRow(row: change)
                             }
                             if changes.count > 4 { note("\(changes.count - 4) more properties") }
                         }

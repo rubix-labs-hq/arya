@@ -213,4 +213,40 @@ let nearest = NativeChangeReceipt.decimals(0.1 + 0.2, 0.3)
 expect(nearest.before != nearest.after, "Adjacent doubles still read differently.")
 expect(NativeChangeReceipt.decimals(0.5, 0.5) == ("0.5", "0.5"), "Equal values are not padded.")
 
+// The result card's rows: each changed parameter in the editor's words, with how its value moved.
+func gradeFixture(_ clip: [String: Any] = [:], settings: [String: Any] = [:]) -> [String: Any] {
+    var shot: [String: Any] = ["id": "c1", "kind": "video", "label": "Coastal arrival", "src": "media/coast.mp4", "start": 0, "dur": 8]
+    shot.merge(clip) { $1 }
+    var project: [String: Any] = ["name": "Rows", "fps": 30, "tracks": [["id": "V1", "name": "Picture", "clips": [shot]]]]
+    project.merge(settings) { $1 }
+    return project
+}
+typealias Row = NativeChangeReceipt.Row
+let graded = receipt(gradeFixture(), gradeFixture(["grade": ["gain": [0.06, 0, -0.06], "lift": [0.03, 0.03, 0.03]]]))!
+expect(graded.groups == [NativeChangeReceipt.Group(title: "Color · Coastal arrival", rows: [Row(name: "Gain", detail: "warm +0.06", described: true), Row(name: "Lift", detail: "+0.03")])],
+       "A new grade lists each wheel it set, under Color and the shot's name: \(graded.groups)")
+expect(graded.groups[0].rows.map(\.text) == ["Gain, warm +0.06", "Lift +0.03"], "A direction follows a comma and a value follows the name.")
+let regraded = receipt(gradeFixture(["grade": ["gain": [0.06, 0, -0.06], "contrast": 1.1, "offset": 0.01]]),
+                       gradeFixture(["grade": ["gain": [0.1, 0.02, -0.06], "exposure": 0.3, "offset": [0.01, 0.03, 0.01], "shadowTint": [-0.02, 0, 0.02]]]))!
+expect(regraded.groups[0].rows.map(\.text) == ["Contrast -0.1", "Exposure +0.3", "Gain +0.02, warm +0.02", "Offset +0.007, green +0.013", "Shadows, cool +0.02"],
+       "Wheels split into level, warm or cool and green or magenta; numbers read from the editor's default: \(regraded.groups[0].rows.map(\.text))")
+expect(NativeChangeReceipt.wheelChange(before: [0, 0, 0], after: [0.02, -0.04, 0.02]) == "magenta +0.04", "A pure green or magenta move names only that.")
+expect(NativeChangeReceipt.wheelChange(before: [0.1, 0.1, 0.1], after: [0.1, 0.1, 0.1]) == nil && NativeChangeReceipt.wheelChange(before: [0], after: [0, 0, 0]) == nil, "A wheel that did not move, or is not three channels, has no change.")
+expect(NativeChangeReceipt.wheelChange(before: [0, 0, 0], after: [0.00004, 0.00004, 0.00004]) == "+0.00004", "A small move never reads as zero.")
+let mixed = receipt(gradeFixture(["anim": ["opacity": [[0, 0], [1, 1]]], "title": ["text": "Old"]]),
+                    gradeFixture(["opacity": 0.85, "mute": true, "anim": ["opacity": [[0, 0], [0.5, 1]]], "title": ["text": "New", "size": 80], "volume": -3, "grade": ["exposure": 0.2]]))!
+expect(mixed.groups[0].title == "Coastal arrival", "Changes from more than one page are titled with the layer alone.")
+expect(mixed.groups[0].rows.map(\.text) == ["Opacity keyframes changed", "Exposure +0.2", "Muted on", "Opacity 1 to 0.85", "Title size set to 80", "Title text \"Old\" to \"New\"", "Volume 0 to -3"],
+       "Numbers read from and to, flags on or off, text in quotes, lists as changed: \(mixed.groups[0].rows.map(\.text))")
+let longNodes = (0..<60).map { ["id": "n\($0)", "type": "corrector", "label": "Node \($0)", "gain": [0.01, 0.02, 0.03]] as [String: Any] }
+let cut = receipt(gradeFixture(["nodes": ["list": longNodes]]), gradeFixture(["nodes": ["list": Array(longNodes.dropLast())], "grade": ["gain": "warm"]]))!
+expect(cut.truncated && cut.groups[0].title == "Color · Coastal arrival" && cut.groups[0].rows.map(\.text) == ["Gain set to \"warm\"", "Nodes list changed"],
+       "A value cut short, or one that is not numbers, is never turned into a number: \(cut.groups[0].rows.map(\.text))")
+var twoShots = gradeFixture(settings: ["fps": 24])
+twoShots["tracks"] = [["id": "V1", "name": "Picture", "mute": true, "clips": [["id": "c2", "kind": "title", "start": 0, "dur": 2, "title": ["text": "After the Tide"]]]]]
+let restructured = receipt(gradeFixture(), twoShots)!
+expect(restructured.groups.map(\.title) == ["Main timeline", "Track V1 · Picture · Main timeline", "Coastal arrival", "After the Tide"], "Settings groups come first, then layers: \(restructured.groups.map(\.title))")
+expect(restructured.groups.map { $0.rows.map(\.text) } == [["Frame rate 30 to 24"], ["Muted on", "Clips on this track changed"], ["Removed"], ["Added"]],
+       "Added and removed layers and settings each get a plain row: \(restructured.groups.map { $0.rows.map(\.text) })")
+
 print("Passed \(assertions) native change-receipt assertions.")
