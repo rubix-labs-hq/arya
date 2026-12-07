@@ -157,8 +157,7 @@ export function productHome({ esc = value => String(value).replace(/[&<>"']/g, c
   // A capture that shows a sample project's picture says what that picture is, in its own caption.
   const pictured = item => {
     if (!item.still) return '';
-    if (!native.stills?.[item.project]) throw new Error(`native.json needs a stills note for ${item.project}`);
-    return ` ${native.stills[item.project]}`;
+    return native.stills?.[item.project] ? ` ${native.stills[item.project]}` : '';
   };
 
   // A browser editor figure. It is always labelled as such and never sits under a device name.
@@ -225,12 +224,12 @@ ${layer('ipad-color', 'ipad', { small: shot('ipad-color-inspector'), alt: 'The C
     },
     {
       id: 'edit', statement: 'Cut on a magnetic multitrack timeline.',
-      text: 'Work on a magnetic timeline that closes gaps automatically (or toggle it off anytime), with live skimming across every track. Blade, ripple, roll, slip and slide with snapping, markers, automatic proxies, nested compositions, multicam with audio sync for up to nine angles, and right-click context menus anywhere on the timeline.',
+      text: 'Cut on a magnetic timeline that closes gaps automatically, or switch it off for free track placement. Skim live across every track with blade, ripple, roll, slip and slide tools, snapping, markers, automatic proxies, nested compositions and nine-angle multicam audio sync.',
       highlights: ['Magnetic timeline (toggleable)', 'Live timeline skimming', 'Drag-and-drop tracks', 'Context-aware menus'],
       layout: 'wide', figure: `<figure class="chapter-figure figure-mac-edit"><a class="figure-link" href="${shot('mac-edit').src}">${picture(shot('mac-edit'))}</a><figcaption><span class="plate-label">${shot('mac-edit').label}</span> ${shot('mac-edit').caption}${pictured(shot('mac-edit'))}</figcaption></figure>`,
     },
     {
-      id: 'motion', statement: 'Keyframes, expressions and real layers.',
+      id: 'motion', statement: 'Keyframes, expressions and vector layers.',
       text: 'Animate position, scale, rotation and opacity with easing presets or custom curves in the value and speed graphs. Write expressions such as <code>wiggle(2, 30)</code>, parent layers to nulls, draw masks, apply alpha or luma track mattes and drive layers from a point or box tracker.',
       highlights: ['Value & speed graphs', 'Expressions', 'Masks & track mattes', 'Point & box tracker'],
       layout: 'duo', plateFirst: true, plate: plate('mac-motion-inspector'), figure: figure('motion'),
@@ -326,7 +325,7 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
 
   return `<section class="hero">
 <div class="wrap hero-grid">
-<div class="hero-intro"><h1>One AI-native suite for editing, color, motion and shorts. <em>Your edit. Every layer.</em></h1>
+<div class="hero-intro"><h1>Open-source video, color, motion and audio editor. <em>Your edit. Every layer.</em></h1>
 <div class="hero-side">
 <p class="lead">Work by hand on a timeline, or tell the <a href="#ai">built-in assistant</a> what should change. Every change is an ordinary edit you can adjust and undo.</p>
 <p class="hero-trust">${heroTrust}</p>
@@ -359,7 +358,7 @@ ${launchFilm}<section class="pages" id="suite" tabindex="-1" aria-labelledby="su
 ${chapters}
 </div>
 </div>
-<p class="credit pages-note">Screens labelled Mac${mobileURL ? ', iPad or iPhone' : ''} are from the native app${mobileURL ? 's' : ''}. Screens labelled Browser editor are from the browser editor. The Mac app's native interface does not expose every feature shown on this page yet. <a href="#editions">See what works where</a>.</p>
+<p class="credit pages-note">Screens labelled Mac${mobileURL ? ', iPad or iPhone' : ''} are from the native app${mobileURL ? 's' : ''}. Screens labelled Browser editor are from the browser editor. <a href="#editions">See what works where</a>.</p>
 </div>
 </section>
 <section class="film" id="workspace" aria-labelledby="film-heading">

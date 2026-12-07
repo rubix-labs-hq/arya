@@ -27,7 +27,7 @@ test('generated share metadata and structured data identify the canonical page',
   const sitemap = await readFile(new URL('sitemap.xml', root), 'utf8');
   const robots = await readFile(new URL('robots.txt', root), 'utf8');
   assert.ok(robots.includes(`Sitemap: ${config.siteURL}/sitemap.xml`));
-  for (const route of ['', 'download/', 'install/', 'support/', 'privacy/', 'project/', 'help/', 'mac/', 'ios/', 'ai-editor/', 'compare/', 'shorts/', 'figma/']) {
+  for (const route of ['', 'download/', 'install/', 'support/', 'privacy/', 'terms/', 'project/', 'help/', 'mac/', 'ios/', 'ai-editor/', 'compare/', 'shorts/', 'figma/']) {
     const html = await readFile(new URL(`${route}index.html`, root), 'utf8');
     const canonical = new URL(route, config.siteURL + '/').href;
     assert.ok(html.includes(`rel="canonical" href="${canonical}"`));
@@ -52,7 +52,7 @@ test('generated share metadata and structured data identify the canonical page',
     assert.deepEqual(org.sameAs, [config.publicSourceURL]);
     const website = data['@graph'].find(item => item['@type'] === 'WebSite');
     assert.equal(website.inLanguage, 'en');
-    if (route === 'privacy/') assert.equal(page.dateModified, '2026-12-04');
+    if (route === 'privacy/' || route === 'terms/') assert.equal(page.dateModified, '2026-12-07');
     if (route === '' || route === 'download/') {
       assert.equal(apps.length, 3);
       assert.deepEqual(page.mainEntity, apps.map(app => ({ '@id': app['@id'] })));
@@ -141,8 +141,8 @@ test('generated share metadata and structured data identify the canonical page',
       const items = crumbs[0].itemListElement;
       assert.deepEqual(items.map(item => [item.position, item.item]), [[1, `${config.siteURL}/`], [2, canonical]]);
       assert.equal(items[0].name, 'Arya');
-      // The last crumb uses a label visitors can see in this page's navigation.
-      assert.ok(html.includes(`>${items[1].name}</a>`), `${route}: ${items[1].name}`);
+      // The last crumb uses a label visitors can see in this page's navigation (except unlisted /project/).
+      if (route !== 'project/') assert.ok(html.includes(`>${items[1].name}</a>`), `${route}: ${items[1].name}`);
     }
     for (const app of apps) assert.equal(app.image, `${config.siteURL}/assets/brand/icon.png`);
     assert.ok(!JSON.stringify(data).includes('aggregateRating'));

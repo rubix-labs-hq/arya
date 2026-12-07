@@ -180,7 +180,7 @@ struct NativeSupportPromptCard: View {
     #if os(iOS)
     private static let icon = "film.stack"
     private static let label = "Arya Pro"
-    private static let message = "Editing and 1080p export stay free. Arya Pro adds 4K and higher, Apple ProRes and HDR export, and funds an independent editor."
+    private static let message = "Editing and 1080p export stay free. Arya Pro adds 4K to 8K, Apple ProRes and HDR10/HLG export, and funds Arya development."
     private static let action = "See Arya Pro"
     private static let hint = "Shows plans and prices. Nothing is charged until you confirm."
     #else
