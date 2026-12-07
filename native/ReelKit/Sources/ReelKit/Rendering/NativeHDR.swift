@@ -109,34 +109,39 @@ enum NativeHDR {
 final class NativeHDRDecoder {
     let asset: AVURLAsset, track: AVAssetTrack, transform: CGAffineTransform
     let alpha: Bool
-    var reader: AVAssetReader?, output: AVAssetReaderTrackOutput?, pending: CMSampleBuffer?, last: CMSampleBuffer?
-    var requested = -Double.infinity
-    init(asset: AVURLAsset, track: AVAssetTrack, transform: CGAffineTransform, alpha: Bool) { self.asset = asset; self.track = track; self.transform = transform; self.alpha = alpha }
+    private let sampleReader: NativeVideoSampleReader
+
+    init(asset: AVURLAsset, track: AVAssetTrack, transform: CGAffineTransform, alpha: Bool, trackEnd: Double? = nil, nominalFrameRate: Float = 30) {
+        self.asset = asset
+        self.track = track
+        self.transform = transform
+        self.alpha = alpha
+        self.sampleReader = NativeVideoSampleReader(
+            asset: asset,
+            track: track,
+            outputSettings: [
+                kCVPixelBufferPixelFormatTypeKey as String: alpha ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                AVVideoAllowWideColorKey: true,
+            ],
+            trackEnd: trackEnd,
+            nominalFrameRate: nominalFrameRate,
+            decodeErrorMessage: "could not decode HDR source",
+            emptyErrorMessage: { _ in "HDR source has no frame" }
+        )
+    }
+
     static func make(url: URL) async throws -> NativeHDRDecoder {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ReelRenderingError("source has no video track") }
-        return try await NativeHDRDecoder(asset: asset, track: track, transform: track.load(.preferredTransform), alpha: track.load(.mediaCharacteristics).contains(.containsAlphaChannel))
+        let timing = try await NativeVideoSampleReader.trackTiming(for: track)
+        return try await NativeHDRDecoder(asset: asset, track: track, transform: track.load(.preferredTransform), alpha: track.load(.mediaCharacteristics).contains(.containsAlphaChannel), trackEnd: timing.end, nominalFrameRate: timing.nominalFrameRate)
     }
+
     func image(at time: Double) throws -> CIImage {
-        if reader == nil || time < requested - 1e-6 || time - requested > 1 {
-            reader?.cancelReading(); last = nil; pending = nil
-            let r = try AVAssetReader(asset: asset), o = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: alpha ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, AVVideoAllowWideColorKey: true])
-            o.alwaysCopiesSampleData = false; r.add(o)
-            r.timeRange = CMTimeRange(start: CMTime(seconds: max(0, time - 1 / 30), preferredTimescale: 600000), duration: .positiveInfinity)
-            guard r.startReading() else { throw r.error ?? ReelRenderingError("could not decode HDR source") }; reader = r; output = o
-        }
-        requested = time
-        while let sample = pending ?? output?.copyNextSampleBuffer() {
-            pending = nil
-            let pts = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-            if pts > time + 1e-6 && last != nil { pending = sample; break }
-            last = sample; if pts > time + 1e-6 { break }
-        }
-        guard let last, let buffer = CMSampleBufferGetImageBuffer(last) else { throw reader?.error ?? ReelRenderingError("HDR source has no frame") }
+        let buffer = try sampleReader.pixelBuffer(at: time)
         let image = CIImage(cvPixelBuffer: buffer).transformed(by: transform.coreImageDisplay)
         return image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
     }
-    deinit { reader?.cancelReading() }
 }
 
 extension ReelMetalRenderer {

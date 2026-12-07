@@ -60,6 +60,30 @@ final class MediaProbeTests: XCTestCase {
             XCTFail("expected an error")
         } catch {}
     }
+
+    func testZeroFrameWavThrows() async throws {
+        let dir = try Support.tempFolder("empty-wav")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let emptyWav = dir.appendingPathComponent("empty.wav")
+        try MediaDerivatives.wavHeader(dataBytes: 0, sampleRate: 48000, channels: 2).write(to: emptyWav)
+        do {
+            _ = try await MediaProbe.probe(emptyWav)
+            XCTFail("expected empty wav to be rejected")
+        } catch let error as MediaProbe.Unreadable {
+            XCTAssertTrue(error.reason.contains("no audio samples"), "unexpected reason: \(error.reason)")
+        }
+    }
+
+    func testCorruptImageThrows() async throws {
+        let dir = try Support.tempFolder("corrupt-png")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let badImage = dir.appendingPathComponent("corrupt.png")
+        try Data("not a png".utf8).write(to: badImage)
+        do {
+            _ = try await MediaProbe.probe(badImage)
+            XCTFail("expected corrupt image to be rejected")
+        } catch is MediaProbe.Unreadable {}
+    }
 }
 
 final class MediaDerivativeTests: XCTestCase {

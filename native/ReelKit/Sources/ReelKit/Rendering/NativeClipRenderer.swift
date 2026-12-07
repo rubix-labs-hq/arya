@@ -121,12 +121,12 @@ extension ReelMetalRenderer {
                     source = try rasterSource(image); if imageCache.count >= 8 { imageCache.removeAll() }; imageCache[key] = source
                 }
             } else if NativeHDR.rendering {
-                let fps = c.object("asset").number("fps", view.number("fps", 30)), time = (floor(c.number("srcTime") * fps + 0.001) + 0.5) / fps
+                let time = Self.videoSampleTime(clip: c, view: view)
                 source = try await hdrVideo(src, url: url, time: time, maximum: max(1920, max(width, height)), sampling: movieSampling)
             } else {
                 let decoder: NativeVideoDecoder
                 if let cached = decoders[src] { decoder = cached } else { decoder = try await NativeVideoDecoder.make(url: url); if decoders.count >= 4 { decoders.removeAll() }; decoders[src] = decoder }
-                let fps = c.object("asset").number("fps", view.number("fps", 30)), time = (floor(c.number("srcTime") * fps + 0.001) + 0.5) / fps
+                let time = Self.videoSampleTime(clip: c, view: view)
                 source = !decoder.hasAlpha && decoder.transform == .identity ? try videoTexture(decoder.buffer(at: time), command: command) : try upload(decoder.frame(at: time, maximum: max(1920, max(width, height)), sampling: movieSampling))
             }
             guard source.width > 0, source.height > 0 else { throw ReelRenderingError("decoded media has zero dimensions") }
@@ -149,6 +149,15 @@ extension ReelMetalRenderer {
         try draw(input, target: target, matrix: matrix, layerWidth: sw, layerHeight: sh, viewport: [vw, vh], opacity: c.number("opacity", 1), crop: c.object("crop"), grade: nodes.isEmpty ? c.object("grade") : [:], key: nodes.isEmpty ? c.object("key") : [:], fx: c.object("fx"), mask: mask, matte: matte, matteMode: c.object("matte").string("mode"), time: view.number("time"), command: command)
         geometry?.append(clip: c, width: sw, height: sh, matrix: matrix, nodePlanes: planes.records)
         return try effects(target, fx: c.object("fx"), scale: scale, command: command)
+    }
+
+    static func videoSampleTime(clip c: [String: Any], view: [String: Any]) -> Double {
+        let assetFPS = c.object("asset").number("fps", 0)
+        let viewFPS = view.number("fps", 30)
+        let fps = (assetFPS.isFinite && assetFPS > 0) ? assetFPS : (viewFPS.isFinite && viewFPS > 0 ? viewFPS : 30)
+        let rawSrcTime = c.number("srcTime")
+        let srcTime = rawSrcTime.isFinite ? max(0, rawSrcTime) : 0
+        return (floor(srcTime * fps + 0.001) + 0.5) / fps
     }
 
     func rasterSource(_ image: CGImage) throws -> MTLTexture {
