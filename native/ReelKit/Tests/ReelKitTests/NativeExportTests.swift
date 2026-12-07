@@ -176,6 +176,96 @@ final class NativeExportTests: XCTestCase {
             XCTAssertTrue(error.localizedDescription.contains("HDR mastering luminance"), error.localizedDescription)
         }
     }
+
+    func testExportFailsPromptlyWithoutHangingWhenAudioInputHasNoAudioTrack() async throws {
+        let root = try Support.tempFolder("export-audio-failure"), folder = ProjectFolder(root: root)
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let core = try ReelCore(scriptURL: Support.core())
+        let base = try core.newProject(name: "Audio failure", options: #"{"width":160,"height":90,"fps":30}"#)
+        let project = try core.applyOps(project: base, ops: ##"[{"op":"add_color","color":"#224488","dur":5}]"##).project
+        let renderer = try ReelMetalRenderer(folder: folder, coreScriptURL: Support.core())
+        // Create a valid video-only movie (no audio track) to trigger an immediate appendNativeAudio failure
+        // on a multi-second export that would previously deadlock on AVAssetWriter interleave backpressure.
+        let silentMovie = try await renderer.export(project: project, spec: ReelNativeExportSpec(body: #"{"preset":"h264-fast","name":"silent-source","to":0.2,"fps":30}"#))
+        let recorder = ExportProgressRecorder()
+        let spec = try ReelNativeExportSpec(body: #"{"preset":"h264-fast","name":"should-fail","to":5,"fps":30}"#)
+        enum Outcome: Sendable { case timedOut, returned, failed(String) }
+        let outcome = await withTaskGroup(of: Outcome.self) { group -> Outcome in
+            group.addTask {
+                do {
+                    _ = try await renderer.export(project: project, spec: spec, audioURL: silentMovie, progress: { recorder.record($0) })
+                    return .returned
+                } catch {
+                    return .failed(error.localizedDescription)
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(5))
+                return .timedOut
+            }
+            let first = await group.next() ?? .timedOut
+            group.cancelAll()
+            return first
+        }
+        switch outcome {
+        case .timedOut:
+            XCTFail("export hung past deadline when audio input had no audio track")
+        case .returned:
+            XCTFail("export with an audio file that has no audio track must fail")
+        case .failed(let message):
+            XCTAssertTrue(message.contains("no audio track"), message)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("renders/should-fail.mp4").path))
+        XCTAssertLessThan(recorder.values.count, 150, "video rendering should cancel promptly once audio fails")
+    }
+
+    func testAudioOnlyExportPreservesFractionalSampleDurationAndReportsProgress() async throws {
+        let root = try Support.tempFolder("export-audio-duration"), folder = ProjectFolder(root: root)
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let core = try ReelCore(scriptURL: Support.core())
+        let project = try core.applyOps(
+            project: core.newProject(name: "Audio duration", options: #"{"width":160,"height":90,"fps":24}"#),
+            ops: #"[{"op":"add_color","dur":2}]"#
+        ).project
+        let renderer = try ReelMetalRenderer(folder: folder, coreScriptURL: Support.core())
+        let count = Int(ceil(1.020005 * 48000))
+        let samples = (0..<count).map { Float(sin(Double($0) * 2 * Double.pi * 440 / 48000) * 0.2) }
+        let audio = root.appendingPathComponent("mix.wav")
+        try NativeAudioProcessing.writeFloat32(.init(channels: [samples, samples], rate: 48000), to: audio)
+        let recorder = ExportProgressRecorder()
+        // At 24 fps, 1.020005s rounds to 24 frames (1.000s), and fractional sample 48960.24 rounds up to 48961 samples.
+        let output = try await renderer.export(
+            project: project,
+            spec: ReelNativeExportSpec(body: #"{"preset":"audio-wav","name":"exact-audio","from":0,"to":1.020005,"fps":24}"#),
+            audioURL: audio,
+            progress: { recorder.record($0) }
+        )
+        let decoded = try await NativeAudioProcessing.decode(output)
+        XCTAssertEqual(decoded.count, count)
+        let values = recorder.values
+        XCTAssertTrue(values.contains { $0 > 0 && $0 < 1.0 }, "audio-only export should report intermediate progress, got \(values)")
+        XCTAssertEqual(values.last ?? 0, 1.0, accuracy: 0.0001)
+
+        // A 20 us range (0.96 samples at 48 kHz) rounds up to 1 sample, matching NativeAudioRenderRange.
+        let tinyAudio = root.appendingPathComponent("tiny.wav")
+        try NativeAudioProcessing.writeFloat32(.init(channels: [[0.25], [0.25]], rate: 48000), to: tinyAudio)
+        for preset in ["audio-wav", "audio-m4a"] {
+            let tinyOut = try await renderer.export(
+                project: project,
+                spec: ReelNativeExportSpec(body: JSON(any: ["preset": preset, "name": "tiny-\(preset)", "from": 0, "to": 0.00002, "fps": 24]).text),
+                audioURL: tinyAudio
+            )
+            let tinyDecoded = try await NativeAudioProcessing.decode(tinyOut)
+            XCTAssertGreaterThanOrEqual(tinyDecoded.count, 1)
+        }
+    }
+}
+
+private final class ExportProgressRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [Double] = []
+    func record(_ value: Double) { lock.withLock { recorded.append(value) } }
+    var values: [Double] { lock.withLock { recorded } }
 }
 
 private func fourCC(_ value: FourCharCode) -> String { String(bytes: [UInt8((value >> 24) & 255), UInt8((value >> 16) & 255), UInt8((value >> 8) & 255), UInt8(value & 255)], encoding: .ascii) ?? "" }

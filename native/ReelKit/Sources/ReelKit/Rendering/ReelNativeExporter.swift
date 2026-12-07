@@ -151,26 +151,53 @@ extension ReelMetalRenderer {
                 let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings); input.expectsMediaDataInRealTime = false
                 guard writer.canAdd(input) else { throw ReelRenderingError("could not add native audio encoder") }; writer.add(input); audioInput = input
             }
+            let exportDurationTime: CMTime
+            if audioOnly {
+                let rawSamples = ceil((to - from) * 48000)
+                guard rawSamples.isFinite, rawSamples >= 1, rawSamples <= Double(Int64.max / 4) else { throw ReelRenderingError("invalid export range") }
+                exportDurationTime = CMTime(value: Int64(rawSamples), timescale: 48000)
+            } else {
+                exportDurationTime = CMTime(seconds: Double(frames) / fps, preferredTimescale: 600000)
+            }
             guard writer.startWriting() else { throw writer.error ?? ReelRenderingError("could not start native export") }
             writer.startSession(atSourceTime: .zero)
             do {
                 try await withThrowingTaskGroup(of: Void.self) { group in
-                    if let audio, let audioInput { group.addTask { try await appendNativeAudio(audio, to: audioInput, writer: writer, duration: Double(frames) / fps) } }
+                    let audioFailure = NativeExportFailureLatch()
+                    if let audio, let audioInput {
+                        let audioProgress: (@Sendable (Double) -> Void)? = audioOnly ? progress : nil
+                        let target = NativeAudioWriterTarget(input: audioInput, writer: writer)
+                        group.addTask {
+                            do {
+                                try await appendNativeAudio(audio, to: target.input, writer: target.writer, duration: exportDurationTime, progress: audioProgress)
+                            } catch {
+                                audioFailure.record(error)
+                                throw error
+                            }
+                        }
+                    }
                     if let video, let adaptor {
                         for i in 0..<frames {
                             try Task.checkCancellation()
+                            if let audioError = audioFailure.error { throw audioError }
                             let frame = try await hdr == nil ? render(project: project, at: from + Double(i) / fps, width: width, height: exportHeight) : renderHDR(project: project, at: from + Double(i) / fps, width: width, height: exportHeight)
                             guard frame.height == (adaptor.sourcePixelBufferAttributes?[kCVPixelBufferHeightKey as String] as? Int) else { throw ReelRenderingError("custom export height must match the project aspect ratio") }
-                            while !video.isReadyForMoreMediaData { try Task.checkCancellation(); if writer.status != .writing { throw writer.error ?? ReelRenderingError("native video encoder failed") }; try await Task.sleep(nanoseconds: 1_000_000) }
+                            while !video.isReadyForMoreMediaData {
+                                try Task.checkCancellation()
+                                if let audioError = audioFailure.error { throw audioError }
+                                if writer.status != .writing { throw audioFailure.error ?? writer.error ?? ReelRenderingError("native video encoder failed") }
+                                try await Task.sleep(nanoseconds: 1_000_000)
+                            }
+                            if let audioError = audioFailure.error { throw audioError }
                             let buffer = try hdr.map { try NativeHDR.encode(frame.pixelBuffer, transfer: $0, maximum: hdrMaximum, context: hdrContext, alpha: preset == "prores-4444") } ?? frame.pixelBuffer
-                            guard adaptor.append(buffer, withPresentationTime: CMTime(seconds: Double(i) / fps, preferredTimescale: 600000)) else { throw writer.error ?? ReelRenderingError("native encoder rejected frame \(i)") }
+                            guard adaptor.append(buffer, withPresentationTime: CMTime(seconds: Double(i) / fps, preferredTimescale: 600000)) else { throw audioFailure.error ?? writer.error ?? ReelRenderingError("native encoder rejected frame \(i)") }
                             progress(Double(i + 1) / Double(frames))
                         }
                         video.markAsFinished()
                     }
                     try await group.waitForAll()
                 }
-                writer.endSession(atSourceTime: CMTime(seconds: Double(frames) / fps, preferredTimescale: 600000))
+                writer.endSession(atSourceTime: exportDurationTime)
                 _ = try folder.output(part.path)
                 // A task cancelled before this point runs onCancel first, and finishWriting on a
                 // cancelled writer raises an Objective-C exception that ends the app.
@@ -230,20 +257,52 @@ final class NativeWriterFinishGate: @unchecked Sendable {
     }
 }
 
-private func appendNativeAudio(_ url: URL, to input: AVAssetWriterInput, writer: AVAssetWriter, duration: Double) async throws {
+/// Surfaces an audio-muxing failure to the actor-isolated video loop so interleave backpressure
+/// cannot block indefinitely waiting for a failed audio input.
+private final class NativeExportFailureLatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failure: Error?
+
+    func record(_ error: Error) {
+        lock.withLock {
+            if failure == nil { failure = error }
+        }
+    }
+
+    var error: Error? { lock.withLock { failure } }
+}
+
+/// Transfers an audio writer input and status handle into the audio muxing task; AVAssetWriter
+/// coordinates concurrent feeding of separate video and audio inputs internally.
+private struct NativeAudioWriterTarget: @unchecked Sendable {
+    let input: AVAssetWriterInput
+    let writer: AVAssetWriter
+}
+
+private func appendNativeAudio(_ url: URL, to input: AVAssetWriterInput, writer: AVAssetWriter, duration: CMTime, progress: (@Sendable (Double) -> Void)? = nil) async throws {
     let asset = AVURLAsset(url: url)
     guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw ReelRenderingError("mixed audio file has no audio track") }
     let reader = try AVAssetReader(asset: asset), output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false])
-    reader.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 48000)); reader.add(output)
+    reader.timeRange = CMTimeRange(start: .zero, duration: duration); reader.add(output)
     guard reader.startReading() else { throw reader.error ?? ReelRenderingError("could not read mixed audio") }
     defer { reader.cancelReading() }
+    let durationSeconds = duration.seconds
     while let sample = output.copyNextSampleBuffer() {
         try Task.checkCancellation()
         while !input.isReadyForMoreMediaData { try Task.checkCancellation(); if writer.status != .writing { throw writer.error ?? ReelRenderingError("native audio encoder failed") }; try await Task.sleep(nanoseconds: 1_000_000) }
         guard input.append(sample) else { throw writer.error ?? ReelRenderingError("native encoder rejected mixed audio") }
+        if let progress, durationSeconds.isFinite, durationSeconds > 0 {
+            let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+            if pts.isNumeric, pts.seconds.isFinite {
+                let sampleEnd = pts.seconds + CMSampleBufferGetDuration(sample).seconds
+                let position = sampleEnd.isFinite ? sampleEnd : pts.seconds
+                progress(min(0.99, max(0, position / durationSeconds)))
+            }
+        }
     }
     guard reader.status != .failed else { throw reader.error ?? ReelRenderingError("could not finish reading mixed audio") }
     input.markAsFinished()
+    progress?(1)
 }
 
 private func projectHasLUT(_ value: Any) -> Bool {

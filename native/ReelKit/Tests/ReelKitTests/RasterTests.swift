@@ -30,6 +30,52 @@ final class RasterTests: XCTestCase {
         let script = CTFontCreateWithName("MrsSaintDelafield-Regular" as CFString,32,nil)
         XCTAssertEqual(CTFontCopyFamilyName(script) as String,"Mrs Saint Delafield")
     }
+
+    func testTitlePlateClampsOversizedNegativeAndNonFiniteCornerRadius() throws {
+        let raster = NativeRasterizer()
+        let zeroPlate = try raster.title(
+            ["text": "Hi", "font": "Helvetica Neue", "size": 24, "plate": "#112233ff", "padding": 4, "radius": 0],
+            state: [:],
+            scale: 1
+        )
+        let zeroBytes = Array(try XCTUnwrap(zeroPlate.image.dataProvider?.data) as Data)
+        // Verify plate background color (#112233ff) is actually rendered in the plate pixels.
+        var hasPlatePixel = false
+        for offset in stride(from: 0, to: zeroBytes.count, by: 4) {
+            if zeroBytes[offset] == 0x11, zeroBytes[offset + 1] == 0x22, zeroBytes[offset + 2] == 0x33, zeroBytes[offset + 3] == 0xff {
+                hasPlatePixel = true
+                break
+            }
+        }
+        XCTAssertTrue(hasPlatePixel)
+        for radius in [-20.0, Double.nan, Double.infinity] {
+            let drawn = try raster.title(
+                ["text": "Hi", "font": "Helvetica Neue", "size": 24, "plate": "#112233ff", "padding": 4, "radius": radius],
+                state: [:],
+                scale: 1
+            )
+            XCTAssertEqual(drawn.image.width, zeroPlate.image.width)
+            XCTAssertEqual(drawn.image.height, zeroPlate.image.height)
+            let bytes = Array(try XCTUnwrap(drawn.image.dataProvider?.data) as Data)
+            XCTAssertEqual(bytes, zeroBytes, "radius \(radius) should render identically to an explicit zero-radius plate")
+        }
+        // Oversized radius must clamp equally on both axes (circular pill corners, matching half the shorter side).
+        let oversized = try raster.title(
+            ["text": "Wide caption plate", "font": "Helvetica Neue", "size": 24, "plate": "#112233ff", "padding": 4, "radius": 200],
+            state: [:],
+            scale: 1
+        )
+        let exactHalfHeight = try raster.title(
+            ["text": "Wide caption plate", "font": "Helvetica Neue", "size": 24, "plate": "#112233ff", "padding": 4, "radius": 17.8],
+            state: [:],
+            scale: 1
+        )
+        XCTAssertEqual(oversized.image.width, exactHalfHeight.image.width)
+        XCTAssertEqual(oversized.image.height, exactHalfHeight.image.height)
+        let a = Array(try XCTUnwrap(oversized.image.dataProvider?.data) as Data)
+        let b = Array(try XCTUnwrap(exactHalfHeight.image.dataProvider?.data) as Data)
+        XCTAssertEqual(a, b, "clamped oversized plate radius should match circular half-height pill corners")
+    }
 }
 
 private func nonemptyRows(_ image:CGImage,maximumX:Int?=nil)->[Int] {
