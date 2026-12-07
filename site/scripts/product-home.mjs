@@ -171,7 +171,8 @@ export function productHome({ esc = value => String(value).replace(/[&<>"']/g, c
     return `<figure class="chapter-figure figure-${id}"><a href="${item.src}" class="figure-link"><img src="${item.src}" alt="${item.alt}" width="${item.width}" height="${item.height}" loading="lazy" decoding="async"></a><figcaption>${label ? `<span class="plate-label">${label}</span> ` : ''}${item.caption}</figcaption></figure>`;
   };
   // A native capture, labelled with its device. `small` swaps in a detail of the same screen on phones.
-  const picture = (item, { small = null, alt = item.alt, eager = false, priority = false } = {}) => `<picture>${small ? `<source media="(max-width:760px)" srcset="${small.src}" width="${small.width}" height="${small.height}">` : ''}<img src="${item.src}" alt="${alt}" width="${item.width}" height="${item.height}"${eager ? '' : ' loading="lazy"'}${priority ? ' fetchpriority="high"' : ''} decoding="async"></picture>`;
+  // sizes is the slot the image draws in; with item.srcset the browser fetches the smallest copy that fills it.
+  const picture = (item, { small = null, alt = item.alt, eager = false, priority = false, sizes = null } = {}) => `<picture>${small ? `<source media="(max-width:760px)" srcset="${small.src}" width="${small.width}" height="${small.height}">` : ''}<img src="${item.src}"${item.srcset && sizes ? ` srcset="${item.srcset}" sizes="${sizes}"` : ''} alt="${alt}" width="${item.width}" height="${item.height}"${eager ? '' : ' loading="lazy"'}${priority ? ' fetchpriority="high"' : ''} decoding="async"></picture>`;
   const plate = (id, note = '') => {
     const item = shot(id);
     return `<figure class="plate plate-${id}"><div class="plate-frame">${picture(item)}</div><figcaption><span class="plate-label">${item.label}</span> ${item.caption}${pictured(item)}${note ? ` ${note}` : ''}</figcaption></figure>`;
@@ -219,9 +220,9 @@ export function productHome({ esc = value => String(value).replace(/[&<>"']/g, c
   const layer = (id, kind, options) => `<div class="family-layer family-${kind}"><a class="family-tag" href="${shot(id).src}" aria-label="${shot(id).label}. Open the capture at full size.">${shot(id).label}</a>${picture(shot(id), options)}</div>`;
   const family = `<figure class="family${mobileURL ? '' : ' family-solo'}">
 <div class="family-stage">
-${mobileURL ? `${layer('iphone-edit', 'iphone', { eager: true })}
-${layer('ipad-color', 'ipad', { small: shot('ipad-color-inspector'), alt: 'The Color inspector on iPad with the grade for Coastal arrival open.', eager: true })}
-` : ''}${layer('mac-color', 'mac', { small: shot('mac-color-inspector'), alt: 'The Color inspector on Mac with a waveform and four color wheels for Coastal arrival.', eager: true, priority: true })}
+${mobileURL ? `${layer('iphone-edit', 'iphone', { eager: true, sizes: '(max-width:760px) min(51.5vw,212px), (max-width:1100px) 12vw, 90px' })}
+${layer('ipad-color', 'ipad', { small: shot('ipad-color-inspector'), alt: 'The Color inspector on iPad with the grade for Coastal arrival open.', eager: true, sizes: '(max-width:1100px) 22.3vw, 166px' })}
+` : ''}${layer('mac-color', 'mac', { small: shot('mac-color-inspector'), alt: 'The Color inspector on Mac with a waveform and four color wheels for Coastal arrival.', eager: true, priority: true, sizes: mobileURL ? '(max-width:1100px) 73vw, 540px' : '(max-width:1100px) 91vw, 670px' })}
 </div>
 <figcaption class="credit">${captureNote}</figcaption>
 </figure>`;

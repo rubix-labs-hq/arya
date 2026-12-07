@@ -125,7 +125,9 @@ export async function preparePublicOutput({ repoRoot = defaultRoot, outputRoot =
     Object.assign(inventory.find(row => row.target === 'editor/index.html'), { bytes: entryBytes.length, sha256: sha(entryBytes), transform: 'support-link-meta' })
   }
   const hashes = [...entry.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].filter(match => !/\bsrc\s*=/.test(match[1]) && match[2].trim()).map(match => `'sha256-${createHash('sha256').update(match[2]).digest('base64')}'`)
-  const structuredHashes = [...files].filter(([name]) => name.endsWith('.html')).flatMap(([, bytes]) => [...bytes.toString('utf8').matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(match => `'sha256-${createHash('sha256').update(match[1]).digest('base64')}'`));
+  // Marketing pages carry two kinds of inline script: JSON-LD and the classic navigation bootstrap from build.mjs.
+  // Each is allowed by the hash of its exact text, never by 'unsafe-inline'. The editor has its own policy below.
+  const structuredHashes = [...files].filter(([name]) => name.endsWith('.html') && !name.startsWith('editor/')).flatMap(([, bytes]) => [...bytes.toString('utf8').matchAll(/<script(?: type="application\/ld\+json")?>([\s\S]*?)<\/script>/g)].map(match => `'sha256-${createHash('sha256').update(match[1]).digest('base64')}'`));
   const marketing = `default-src 'self'; script-src 'self' ${[...new Set(structuredHashes)].join(' ')}; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`
   const editor = `default-src 'self'; script-src 'self' ${hashes.join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`
   const routes = [

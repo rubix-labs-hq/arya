@@ -26,6 +26,22 @@ async function fixture(t) {
   await put('editor/server.mjs', 'private server'); await put('.env', 'private setting')
   return { repo, output, put }
 }
+test('marketing CSP allows each inline page script by the hash of its exact text', async t => {
+  const f = await fixture(t)
+  const bootstrap = "document.documentElement.classList.add('has-navigation')"
+  const data = '{"@context":"https://schema.org"}'
+  await f.put('site/index.html', `<script>${bootstrap}</script><script type="application/ld+json">${data}</script><h1>Arya</h1>`)
+  await preparePublicOutput({ repoRoot: f.repo, outputRoot: f.output })
+  const config = JSON.parse(await readFile(join(f.output, '.vercel/output/config.json')))
+  const marketing = config.routes[1].headers['Content-Security-Policy']
+  const { createHash } = await import('node:crypto')
+  const hash = text => `'sha256-${createHash('sha256').update(text).digest('base64')}'`
+  assert.ok(marketing.includes(hash(bootstrap)), 'navigation bootstrap must be allowed')
+  assert.ok(marketing.includes(hash(data)), 'structured data must be allowed')
+  assert.ok(!marketing.includes(hash('{"imports":{}}')), 'editor inline scripts stay out of the marketing policy')
+  assert.doesNotMatch(marketing, /unsafe-inline/)
+})
+
 test('static package contains only explicit files and separates editor CSP from marketing', async t => {
   const f = await fixture(t), result = await preparePublicOutput({ repoRoot: f.repo, outputRoot: f.output })
   assert.equal(result.fileCount, 7); assert.equal(result.status, 'prepared-not-deployed')

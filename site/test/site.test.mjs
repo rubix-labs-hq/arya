@@ -310,3 +310,23 @@ test('high-intent landing pages, campaign attribution and device-aware conversio
   const compare=await readFile(join(root,'compare/index.html'),'utf8');
   assert.doesNotMatch(compare,/\bin the app store edition\b|\bon iphone and ipad\b/);
 });
+test('the collapsed header and article index apply before first paint, so pages do not shift',async()=>{
+  for(const route of [...routes,'404']){
+    const html=await readFile(join(root,route==='404'?'404.html':route?`${route}/index.html`:'index.html'),'utf8');
+    const bootstrap=html.indexOf("<script>document.documentElement.classList.add('has-navigation');");
+    assert.ok(bootstrap>0,`${route||'home'} needs the navigation bootstrap`);
+    assert.ok(bootstrap<html.indexOf('<link rel="stylesheet"'),`${route||'home'} must set the class before the stylesheet`);
+    assert.ok(html.includes("if(!d.dataset.nav)d.classList.remove('has-navigation')"),`${route||'home'} must fall back to the full navigation when site.mjs does not run`);
+    if(html.includes('class="article-index"'))assert.match(html,/<\/details><script>if\(matchMedia\('\(max-width:960px\)'\)\.matches\)document\.currentScript\.previousElementSibling\.open=false<\/script><\/nav>/);
+  }
+});
+test('the home device stage offers right-sized copies of its large captures',async()=>{
+  const home=await readFile(join(root,'index.html'),'utf8');
+  for(const [name,widths] of [['native-mac-color',[800,1200,1600,2560]],['native-ipad-color-ask-arya',[520,1032]],['native-iphone-edit-ask-arya',[400,660]]]){
+    const img=home.match(new RegExp(`<img src="/assets/product/${name}\\.webp\\?v=[0-9a-f]{12}"[^>]*>`))?.[0];
+    assert.ok(img,`${name} must be on the home page`);
+    const srcset=img.match(/ srcset="([^"]+)"/)?.[1];
+    assert.ok(srcset&&/ sizes="[^"]+"/.test(img),`${name} needs srcset and sizes`);
+    assert.deepEqual(srcset.split(', ').map(candidate=>Number(candidate.split(' ')[1].slice(0,-1))),widths);
+  }
+});
