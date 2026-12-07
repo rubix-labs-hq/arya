@@ -45,6 +45,7 @@ test('all local links and assets resolve, fragments exist and all pages have lan
       const href=match[1];if(/^(https:|data:|mailto:)/.test(href))continue;
       const [pathWithQuery,hash]=href.split('#');
       const [path,query]=pathWithQuery.split('?');
+      if(path==='/_vercel/insights/script.js')continue;
       if(path==='/editor/'){const mapped=JSON.parse(await readFile(join(root,'../editor/browser-public-files.json'),'utf8'));assert.ok(mapped.some(row=>row.target==='editor/index.html'),'hosted editor entry is not packaged');continue;}
       let target=path?join(root,path.replace(/^\//,'')):route==='404.html'?join(root,route):join(root,route,'index.html');
       const info=await stat(target);if(info.isDirectory())target=join(target,'index.html');
@@ -55,12 +56,15 @@ test('all local links and assets resolve, fragments exist and all pages have lan
     }
   }
 });
-test('public defaults cannot bill, download, expose private source or track visitors',async()=>{
+test('public defaults cannot bill, download, expose private source or track visitors beyond cookieless analytics',async()=>{
   if(config.release.ready){assert.equal(config.release.notarized,true);assert.match(config.release.sha256,/^[a-f0-9]{64}$/);assert.ok(releaseDestination(config));}else assert.equal(releaseDestination(config),null);
   for(const url of Object.values(config.contributions.checkoutURLs))if(url!==null)assert.ok(safeDestination(url,config.contributions.allowedHosts),url);
   for(const url of [config.publicSourceURL,config.contactURL,config.requestAccessURL])if(url!==null)assert.ok(safeDestination(url,config.externalHosts),url);
   const js=await readFile(join(root,'assets/site.mjs'),'utf8');
-  assert.ok(!/(localStorage|sessionStorage|document\.cookie|sendBeacon|analytics|window\.open)/.test(js));
+  assert.ok(!/(localStorage|sessionStorage|document\.cookie|sendBeacon|analytics|window\.open|\bva\b)/.test(js));
+  // Vercel Web Analytics lives in its own module. It only queues events: no storage, cookies, beacons or network calls of its own.
+  const insights=await readFile(join(root,'assets/insights.mjs'),'utf8');
+  assert.ok(!/(localStorage|sessionStorage|document\.cookie|sendBeacon|fetch\(|XMLHttpRequest|preventDefault|window\.open|import )/.test(insights));
   assert.ok(!/fetch\([^\n]+(?:POST|payment|charge)/.test(js));
   const robots=await readFile(join(root,'robots.txt'),'utf8');
   if(config.indexing===true){assert.ok(robots.includes('Allow: /')&&robots.includes('Disallow: /editor/'));assert.ok((await readFile(join(root,'sitemap.xml'),'utf8')).includes('<loc>'));}else assert.ok(robots.includes('Disallow: /'));

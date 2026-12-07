@@ -1,6 +1,6 @@
 # Arya website
 
-A framework-free static website with thirteen pages and a 404 page, real editor captures, local fonts and no third-party scripts. It is a separate marketing site, not the editing application.
+A framework-free static website with thirteen pages and a 404 page, real editor captures and local fonts. Its only analytics script is Vercel Web Analytics, served from the site's own origin. It is a separate marketing site, not the editing application.
 
 ## Build and check
 
@@ -13,7 +13,7 @@ npm test
 
 The build needs no package install. The tests package the real repository, so run `npm ci --prefix editor` and `npm ci --prefix services/tips` from the repository root first. Serve this directory as the document root with any local static server. All links use root paths, so opening the HTML directly as a file is not the supported preview method.
 
-The generated HTML is checked in. Edit `scripts/build.mjs`, then regenerate it. CSS and browser behavior live in `assets/`. The site has no card form or visitor tracking. Optional tips open Stripe-hosted checkout; the server-only receiver lives in `../services/tips`. The beta access form is an unconnected placeholder used only when no release is available.
+The generated HTML is checked in. Edit `scripts/build.mjs`, then regenerate it. CSS and browser behavior live in `assets/`. The site has no card form. `assets/insights.mjs` loads Vercel Web Analytics on the marketing pages only (never `/editor/`): cookieless page views plus four funnel events, `Mac DMG download`, `App Store click` (with the button's `ct` token as `placement`), `Web editor open` and `Homebrew copy`. Events are decided from the link address at click time and never delay a click. Web Analytics must be enabled on the Vercel project, which serves `/_vercel/insights/script.js` from the same origin, so the content security policy stays `'self'`. Custom events are recorded only on Vercel Pro or Enterprise; Hobby records page views. Optional tips open Stripe-hosted checkout; the server-only receiver lives in `../services/tips`. The beta access form is an unconnected placeholder used only when no release is available.
 
 For deployment, install the locked editor and tip-receiver dependencies, prepare the editor persistence writer, and run `node site/scripts/prepare-public.mjs` from the repository root. It writes a new `build/web-public` directory containing the allowlisted website, browser editor, bundled tip signature-verification endpoint (`services/tips`) and feedback endpoint (`services/feedback`), plus a hashed receipt. Deploy that prepared directory using Vercel's prebuilt-output support after the release checks pass. Keep payment signing secrets in sensitive server environment variables.
 

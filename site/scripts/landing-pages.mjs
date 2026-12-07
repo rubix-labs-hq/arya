@@ -245,8 +245,8 @@ ${ctaBand(
   const compareFaq = [
     ['Can I open Final Cut Pro or DaVinci Resolve timelines in Arya?', 'Yes. Arya imports and exports FCPXML (including .fcpxmld bundles) and OpenTimelineIO (OTIO). Resolve grades, Fusion compositions and Premiere XML/AAF do not import yet.'],
     ['How does Arya compare to CapCut for free editing?', pro
-      ? `Arya has no watermarks, no ads, no required account and no behavioral analytics. The direct Mac download is free for all formats; ${scope.where.charAt(0).toLowerCase()}${scope.where.slice(1)}, editing and 1080p export are free while Arya Pro adds 4K to 8K, ProRes and HDR.`
-      : 'Arya has no watermarks, no ads, no required account and no behavioral analytics, with local project folders you own.'],
+      ? `Arya has no watermarks, no ads, no required account and no analytics in the app. The direct Mac download is free for all formats; ${scope.where.charAt(0).toLowerCase()}${scope.where.slice(1)}, editing and 1080p export are free while Arya Pro adds 4K to 8K, ProRes and HDR.`
+      : 'Arya has no watermarks, no ads, no required account and no analytics in the app, with local project folders you own.'],
     ['Can Arya replace After Effects or DaVinci Resolve?', 'Not for every studio pipeline. Arya covers timeline editing, node-based color grading, keyframe motion graphics, expressions, masks, track mattes and audio mixing in one app, but it has no planar tracker, no third-party plug-in host and no Premiere XML/AAF import.'],
     ['Can I try Arya before switching?', browserEditor
       ? `Yes. Download Arya free for Mac${mobileReady ? ' or iPhone and iPad' : ''}, or open the hosted browser editor at /editor/ in Chrome or Edge. ${assistantCopy.hostedLimit}`
@@ -269,7 +269,7 @@ ${ctaBand(
 <h2 id="at-a-glance">What sets Arya apart</h2>
 <div class="table-wrap" tabindex="0" role="region" aria-label="Arya positioning summary"><table><thead><tr><th scope="col">Area</th><th scope="col">Arya</th></tr></thead><tbody>
 <tr><th scope="row">Pricing &amp; license</th><td>MIT open source. Direct Mac download and browser editor are free with no paid tiers.${pro ? ` ${scope.store}` : ''}</td></tr>
-<tr><th scope="row">Watermark, ads &amp; accounts</th><td>None. No watermark, no ads, no forced account and no behavioral analytics.</td></tr>
+<tr><th scope="row">Watermark, ads &amp; accounts</th><td>None. No watermark, no ads, no forced account and no analytics in the app.</td></tr>
 <tr><th scope="row">Platforms</th><td>Native SwiftUI &amp; Metal app for Mac${mobileReady ? ', iPhone and iPad' : ''}, plus a local and hosted browser editor sharing one project format.</td></tr>
 <tr><th scope="row">AI editing</th><td>Optional Ask Arya assistant using your own ChatGPT, Claude Code, Codex, Antigravity or Anthropic API account, making ordinary timeline edits with Preview and Undo.</td></tr>
 <tr><th scope="row">Interchange</th><td>FCPXML &amp; OpenTimelineIO import/export, SRT &amp; WebVTT captions, CMX 3600 EDL export from the Mac app or the local browser editor.</td></tr>
