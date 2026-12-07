@@ -1276,7 +1276,8 @@ final class NativeAssistant: ObservableObject {
         state = "working"; partialReply = ""
         startedAt = Date(); updatedAt = startedAt; finishedAt = nil
         localDiagnostic = nil
-        progress = "Thinking about the edit"
+        // Names what this request carries. Tool calls then say what is read next, such as a rendered frame.
+        progress = NativeAskAryaSentChips.reading(refs)
         publish()
         let requestText = NativeAssistantRoutingPolicy.composePrompt(text, referenceText: referenceText)
         let client = self.client, chatgptClient = credentialRoute == .chatgpt ? self.chatgptClient : nil
@@ -3640,10 +3641,10 @@ extension NativeAssistant {
             row("assistant", "I trimmed the first 0.8 seconds of clip.mp4 so it starts on movement, and added a Launch day title from 1 s to 5 s on Video 2. Undo removes both changes together."),
             row("you", "Make the title rise in more slowly."),
         ]
-        if kind == "working" {
+        if kind == "working" || kind == "reading" {
             state = "working"; startedAt = Date().addingTimeInterval(-14); updatedAt = Date(); finishedAt = nil
-            progress = "Updating the title animation"
-            partialReply = "I'm lengthening the rise on the Launch day title to 1.2 seconds"
+            progress = kind == "reading" ? NativeAskAryaSentChips.reading((try? JSON.parse(chat[0].text) as? [String: Any])?["refs"]) : "Updating the title animation"
+            partialReply = kind == "reading" ? "" : "I'm lengthening the rise on the Launch day title to 1.2 seconds"
         } else if kind == "failed" || kind == "stopped" {
             if kind == "failed" {
                 chat.append(JSON(any: ["role": "assistant", "text": "The assistant stopped responding before it finished. No edits were made.", "provider": provider, "at": now, "refs": NSNull(), "error": true] as [String: Any]))

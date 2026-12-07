@@ -17,8 +17,9 @@ import AppKit
 ///     --assistant-panel          open the Assistant panel
 ///     --assistant-apply          apply the staged preview, as the Apply button does
 ///     --assistant-forget-change  with --assistant-apply: afterwards show "Undo latest edit" on the result card
-///     --assistant-fixture <kind> seed a display-only conversation: conversation, working, setup,
-///                                checking, setupConversation, empty, failed or stopped.
+///     --assistant-fixture <kind> seed a display-only conversation: conversation, working, reading
+///                                (a run that has just started), setup, checking, setupConversation,
+///                                empty, failed or stopped.
 ///                                Sending stays off while a fixture is shown.
 ///     --assistant-long-draft     fill the draft past the character limit, to show the "Too long" chip
 ///     --page <name>              show this workflow page once the project opens

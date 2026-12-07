@@ -225,6 +225,18 @@ enum NativeAskAryaSentChips {
         return Array(chips.prefix(limit - 1)) + [NativeAskAryaSentChip(icon: "", text: "\(chips.count - (limit - 1)) more")]
     }
 
+    /// The first line of a run: what the request carries for Arya to read. Frames and the
+    /// transcript are not named here. A run names them when a tool reads them.
+    static func reading(_ refs: Any?) -> String {
+        guard let refs = refs as? [String: Any] else { return "Thinking about the edit" }
+        var parts = [(refs["clips"] as? [Any] ?? []).isEmpty ? "timeline" : "selection"]
+        let pins = (refs["pinnedTargets"] as? [Any] ?? []).count
+        if pins > 0 { parts.append(pins == 1 ? "attached item" : "attached items") }
+        if let time = refs["time"] as? NSNumber, CFGetTypeID(time) != CFBooleanGetTypeID() { parts.append("playhead") }
+        if let reference = refs["reference"] as? String, !reference.isEmpty { parts.append("look reference") }
+        return "Reading the " + (parts.count == 1 ? parts[0] : parts.dropLast().joined(separator: ", ") + " and " + parts[parts.count - 1])
+    }
+
     private static func icon(_ kind: String, subtype: String = "") -> String {
         NativeAskAryaTarget.Kind(rawValue: kind).map { NativeAskAryaTarget(kind: $0, objectID: "", label: "", subtype: subtype).icon } ?? "paperclip"
     }

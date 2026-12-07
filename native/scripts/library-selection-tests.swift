@@ -156,5 +156,9 @@ expect(NativeAskAryaSentChips.make(savedLabels, timecode: frames) == [Chip(icon:
        "A restored request shows the labels saved with it and counts layers saved by ID alone: \(NativeAskAryaSentChips.make(savedLabels, timecode: frames))")
 let many = (0..<12).map { ["kind": "editor_target", "id": "clip:c\($0)", "label": "Clip \($0)"] as [String: Any] }
 expect(NativeAskAryaSentChips.make(many, timecode: frames).map(\.text) == (0..<7).map { "Clip \($0)" } + ["5 more"], "A long row ends by counting what it leaves out.")
+expect(NativeAskAryaSentChips.reading(sentRefs) == "Reading the selection, attached item, playhead and look reference", "A run opens by naming what its request carries: \(NativeAskAryaSentChips.reading(sentRefs))")
+expect(NativeAskAryaSentChips.reading(multiContext.refs) == "Reading the selection and playhead", "A selection and the playhead are named as two.")
+expect(NativeAskAryaSentChips.reading(["clips": [String](), "time": 0, "pinnedTargets": [pin.reference, pin.reference]] as [String: Any]) == "Reading the timeline, attached items and playhead", "With nothing selected the request is about the timeline.")
+expect(NativeAskAryaSentChips.reading(["clips": [String]()] as [String: Any]) == "Reading the timeline" && NativeAskAryaSentChips.reading(nil) == "Thinking about the edit", "A request with no references claims to read none.")
 
 print("Passed \(assertions) native library and source-selection assertions.")

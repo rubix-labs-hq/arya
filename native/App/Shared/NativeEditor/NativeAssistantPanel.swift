@@ -757,11 +757,17 @@ struct NativeAssistantPanel: View {
                         else { Image(systemName: assistant.state == "done" ? "checkmark.circle" : assistant.state == "cancelled" ? "stop.circle" : "exclamationmark.circle")
                             .foregroundStyle(assistant.state == "error" ? NativeEditorStyle.error : NativeEditorStyle.muted) }
                         Text(label).fontWeight(.semibold).lineLimit(1).fixedSize()
-                        if !stage.isEmpty && !below { Text(stage).foregroundStyle(NativeEditorStyle.muted).lineLimit(quiet || stopped ? 2 : 1).truncationMode(.tail).multilineTextAlignment(.leading) }
+                        if !stage.isEmpty && !below {
+                            Text(stage).foregroundStyle(NativeEditorStyle.muted).lineLimit(quiet || stopped ? 2 : 1).truncationMode(.tail).multilineTextAlignment(.leading)
+                                .modifier(NativeAssistantShimmer(active: working && !quiet && !reduceMotion))
+                        }
                         Spacer(minLength: 4)
                         Text(meta).monospacedDigit().foregroundStyle(NativeEditorStyle.muted).lineLimit(1).fixedSize()
                     }
-                    if below { Text(stage).foregroundStyle(NativeEditorStyle.muted).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
+                    if below {
+                        Text(stage).foregroundStyle(NativeEditorStyle.muted).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                            .modifier(NativeAssistantShimmer(active: working && !quiet && !reduceMotion))
+                    }
                 }.frame(minHeight: Self.touch ? 44 : 22)
                 // Fires when the line appears and again when its text gets longer or changes.
                 .onChange(of: below ? stage : "") { _, text in if !text.isEmpty { runLineGrowth += 1 } }
@@ -1762,6 +1768,31 @@ struct NativeAssistantPulse: ViewModifier {
                 guard active else { return }
                 withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
             }
+    }
+}
+
+/// A band of light crosses the line that says what Arya is reading or doing, for as long as the
+/// run is live. Reduce Motion, a stalled run and a finished one hold the line still. The band is
+/// drawn over the words only and is not an accessibility element.
+struct NativeAssistantShimmer: ViewModifier {
+    let active: Bool
+    @State private var crossed = false
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if active {
+                GeometryReader { proxy in
+                    let band = max(36, proxy.size.width * 0.4)
+                    LinearGradient(colors: [.clear, NativeEditorStyle.text, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: band)
+                        .offset(x: crossed ? proxy.size.width : -band)
+                }
+                .mask { content }
+                .allowsHitTesting(false).accessibilityHidden(true)
+                .onAppear { withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) { crossed = true } }
+                .onDisappear { crossed = false }
+            }
+        }
     }
 }
 
