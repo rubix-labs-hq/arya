@@ -142,6 +142,14 @@ export function leafTiming(item, { t0, when, rate = 1, latency = 0, bufferFrom =
     ? bufferFrom + bufferDur - itemSource(item, item.from)
     : itemSource(item, item.from) - bufferFrom
   let dur = (item.to - item.from) * Math.abs(item.speed / item.B)
+  // A reversed clip can read past the end of the decoded sound, when a file's audio track ends
+  // before its picture. The reversed copy then starts at the last sample there is, so that sample
+  // is heard once the clip reaches it, after the silence, not at the clip's first frame.
+  if (offset < -1e-9) {
+    at -= offset / playbackRate
+    dur += offset
+    offset = 0
+  }
   if (at < now) {
     const skip = (now - at) * playbackRate
     at = now
