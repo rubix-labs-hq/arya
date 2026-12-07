@@ -749,26 +749,25 @@ struct NativeAssistantPanel: View {
                 // sentences get their own line, so the state word is never broken and the sentence
                 // is never cut.
                 let below = dynamicTypeSize.isAccessibilitySize && !stage.isEmpty
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        // The spinner grows with the text, so at those sizes it takes the room it draws in.
-                        if working && dynamicTypeSize.isAccessibilitySize { ProgressView().controlSize(.small).fixedSize() }
-                        else if working { ProgressView().controlSize(.small).frame(width: 14, height: 14) }
-                        else { Image(systemName: assistant.state == "done" ? "checkmark.circle" : assistant.state == "cancelled" ? "stop.circle" : "exclamationmark.circle")
-                            .foregroundStyle(assistant.state == "error" ? NativeEditorStyle.error : NativeEditorStyle.muted) }
-                        Text(label).fontWeight(.semibold).lineLimit(1).fixedSize()
-                        if !stage.isEmpty && !below {
-                            Text(stage).foregroundStyle(NativeEditorStyle.muted).lineLimit(quiet || stopped ? 2 : 1).truncationMode(.tail).multilineTextAlignment(.leading)
-                                .modifier(NativeAssistantShimmer(active: working && !quiet && !reduceMotion))
-                        }
-                        Spacer(minLength: 4)
-                        Text(meta).monospacedDigit().foregroundStyle(NativeEditorStyle.muted).lineLimit(1).fixedSize()
-                    }
+                let live = working && !quiet && !reduceMotion
+                let under = Text(stage).foregroundStyle(NativeEditorStyle.muted).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    .modifier(NativeAssistantShimmer(active: live))
+                Group {
                     if below {
-                        Text(stage).foregroundStyle(NativeEditorStyle.muted).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                            .modifier(NativeAssistantShimmer(active: working && !quiet && !reduceMotion))
+                        VStack(alignment: .leading, spacing: 2) { runLineRow(label, stage: "", meta: meta); under }
+                    } else if working && !quiet && !stage.isEmpty {
+                        // What Arya is doing right now is never cut short: it takes its own line
+                        // when the row has no room for it.
+                        ViewThatFits(in: .horizontal) {
+                            runLineRow(label, stage: stage, whole: true, meta: meta, live: live)
+                            VStack(alignment: .leading, spacing: 2) { runLineRow(label, stage: "", meta: meta); under }
+                        }
+                    } else {
+                        runLineRow(label, stage: stage, lines: quiet || stopped ? 2 : 1, meta: meta)
                     }
                 }.frame(minHeight: Self.touch ? 44 : 22)
+                // A stage that moves to its own line makes the row taller: keep the latest in view.
+                .onGeometryChange(for: Double.self) { Double($0.size.height).rounded() } action: { _ in runLineGrowth += 1 }
                 // Fires when the line appears and again when its text gets longer or changes.
                 .onChange(of: below ? stage : "") { _, text in if !text.isEmpty { runLineGrowth += 1 } }
                 .accessibilityElement(children: .combine)
@@ -778,6 +777,26 @@ struct NativeAssistantPanel: View {
             .font(.system(size: activityFontSize))
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .contain).accessibilityLabel("Current request status")
+        }
+    }
+
+    /// The run line's row: the spinner or the state's icon, the state word, the stage when it
+    /// goes on the row, and the time. `whole` keeps the stage on one uncut line.
+    private func runLineRow(_ label: String, stage: String, lines: Int = 1, whole: Bool = false, meta: String, live: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            // The spinner grows with the text, so at those sizes it takes the room it draws in.
+            if assistant.isWorking && dynamicTypeSize.isAccessibilitySize { ProgressView().controlSize(.small).fixedSize() }
+            else if assistant.isWorking { ProgressView().controlSize(.small).frame(width: 14, height: 14) }
+            else { Image(systemName: assistant.state == "done" ? "checkmark.circle" : assistant.state == "cancelled" ? "stop.circle" : "exclamationmark.circle")
+                .foregroundStyle(assistant.state == "error" ? NativeEditorStyle.error : NativeEditorStyle.muted) }
+            Text(label).fontWeight(.semibold).lineLimit(1).fixedSize()
+            if !stage.isEmpty {
+                Text(stage).foregroundStyle(NativeEditorStyle.muted).lineLimit(lines).truncationMode(.tail).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: whole, vertical: false)
+                    .modifier(NativeAssistantShimmer(active: live))
+            }
+            Spacer(minLength: 4)
+            Text(meta).monospacedDigit().foregroundStyle(NativeEditorStyle.muted).lineLimit(1).fixedSize()
         }
     }
 
@@ -980,6 +999,15 @@ struct NativeAssistantPanel: View {
                         .help("Inspect the current selection and request context. Send captures the current selection again.")
                         .accessibilityLabel("Inspect current request context: \(contextDescription)")
                         .accessibilityIdentifier("editor.assistant.composerContext")
+                    // Attached items come before the playhead, so a chip just added from a menu is in view.
+                    ForEach(model.pinnedAssistantTargets) { pin in
+                        Button { model.pinnedAssistantTargets.removeAll { $0.id == pin.id } } label: {
+                            chip { HStack(spacing: 4) {
+                                Label(pin.target.chipLabel, systemImage: pin.target.icon).lineLimit(1)
+                                Image(systemName: "xmark").font(.caption2)
+                            } }.overlay(Capsule().strokeBorder(NativeEditorStyle.accent.opacity(0.55)))
+                        }.buttonStyle(.plain).accessibilityLabel("Remove attached \(pin.target.chipLabel)")
+                    }
                     chip {
                         HStack(spacing: 5) {
                             // Beside the Too long chip the word gives way to an icon, so the count stays whole.
@@ -991,14 +1019,6 @@ struct NativeAssistantPanel: View {
                     }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Playhead \(nativeTimecode(model.time, fps: model.fps))")
-                    ForEach(model.pinnedAssistantTargets) { pin in
-                        Button { model.pinnedAssistantTargets.removeAll { $0.id == pin.id } } label: {
-                            chip { HStack(spacing: 4) {
-                                Label(pin.target.chipLabel, systemImage: pin.target.icon).lineLimit(1)
-                                Image(systemName: "xmark").font(.caption2)
-                            } }.overlay(Capsule().strokeBorder(NativeEditorStyle.accent.opacity(0.55)))
-                        }.buttonStyle(.plain).accessibilityLabel("Remove attached \(pin.target.chipLabel)")
-                    }
                     if model.assistantInputKind != "prompt" {
                         Button { model.assistantInputKind = "prompt" } label: {
                             chip { HStack(spacing: 4) { Text(model.assistantInputKind == "screenplay" ? "Screenplay" : "Script"); Image(systemName: "xmark").font(.caption2) } }
