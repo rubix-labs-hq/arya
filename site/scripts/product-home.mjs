@@ -274,8 +274,8 @@ ${track('Audio 1', '')}
   // and the table below already describe.
   const cards = [
     ['magnet', '<i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i>', 'Magnetic timeline', 'Gaps close as you cut. Turn it off for free track placement.'],
-    ['keys', '<svg viewBox="0 0 240 120"><path class="curve" d="M16 100 C 90 100, 110 20, 224 20"/><circle cx="16" cy="100" r="5"/><circle cx="224" cy="20" r="5"/></svg><i class="dot"></i><code>wiggle(2, 30)</code>', 'Keyframes and expressions', 'Easing presets, value and speed graphs, and expressions on any property.'],
-    ['nodes', '<svg viewBox="0 0 240 120"><path d="M20 60H70M110 60h20M130 60c10 0 10-30 26-30M130 60c10 0 10 30 26 30M194 30c14 0 14 30 26 30M194 90c14 0 14-30 26-30"/><path class="flow" d="M20 60H70M110 60h20c10 0 10-30 26-30M194 30c14 0 14 30 26 30"/></svg><b class="n1">01</b><b class="n2">Q</b><b class="n3">W</b>', 'Node color', 'Serial, parallel and layer-mixer graphs with qualifiers and windows.'],
+    ['keys', '<svg viewBox="0 0 240 120"><path class="curve" d="M16 100 C 90 100, 110 20, 224 20"/><circle cx="16" cy="100" r="5"/><circle cx="224" cy="20" r="5"/><circle class="dot" cx="224" cy="20" r="6"/></svg><code>wiggle(2, 30)</code>', 'Keyframes and expressions', 'Easing presets, value and speed graphs, and expressions on any property.'],
+    ['nodes', '<svg viewBox="0 0 240 120"><path d="M20 60H70M110 60h20M130 60c10 0 10-30 26-30M130 60c10 0 10 30 26 30M194 30c14 0 14 30 26 30M194 90c14 0 14-30 26-30"/><path class="flow" d="M20 60H70M110 60h20c10 0 10-30 26-30M194 30c14 0 14 30 26 30"/><g class="n1"><rect x="68" y="45" width="44" height="30" rx="7"/><text x="90" y="60">01</text></g><g><rect x="153" y="15" width="44" height="30" rx="7"/><text x="175" y="30">Q</text></g><g><rect x="153" y="75" width="44" height="30" rx="7"/><text x="175" y="90">W</text></g></svg>', 'Node color', 'Serial, parallel and layer-mixer graphs with qualifiers and windows.'],
     ['scope', '<i></i>'.repeat(32), 'Four live scopes', 'Waveform, RGB parade, vectorscope and histogram.'],
     ['lufs', '<div class="meter"><i></i><b></b></div><span class="readout">-14.0 <small>LUFS</small></span>', 'Loudness targets', 'Measure integrated LUFS and true peak, then normalize to -14, -16 or -23 LUFS.'],
     ['multicam', '<i></i>'.repeat(9), 'Multicam', 'Up to nine angles, synced by their audio.'],
@@ -404,7 +404,7 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
   ].join('');
 
   const releaseChip = releaseReady
-    ? `<a class="release-chip" href="/download/#mac" data-build="chip"><span class="release-dot" aria-hidden="true"></span>Arya ${version} for Mac is available<span aria-hidden="true"> →</span></a>`
+    ? `<a class="release-chip" id="hero-release-chip" href="/download/#mac" data-build="chip"><span class="release-dot" aria-hidden="true"></span>Arya ${version} for Mac is available<span aria-hidden="true"> →</span></a>`
     : '';
   return `<section class="hero">
 <div class="hero-backdrop" aria-hidden="true">${still('hero-still', false)}<canvas class="hero-dither"></canvas><div class="hero-shade"></div></div>

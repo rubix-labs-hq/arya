@@ -8,7 +8,7 @@
 /* ---------- Header: a floating pill on wide screens ---------- */
 @media(min-width:961px){
   .page-home .site-header{position:fixed;inset:0 0 auto;padding-top:max(14px,env(safe-area-inset-top,0px));background:none;border-bottom:0;backdrop-filter:none;-webkit-backdrop-filter:none;pointer-events:none;transition:opacity .5s var(--ease),transform .6s var(--out)}
-  .page-home .header-inner{width:max-content;max-width:calc(100% - 24px);min-height:0;margin-inline:auto;padding:6px 6px 6px 18px;gap:6px;border-radius:999px;background:rgba(21,22,21,.66);border:1px solid rgba(242,240,233,.12);box-shadow:0 10px 30px -12px rgba(0,0,0,.6);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);pointer-events:auto}
+  .page-home .header-inner{width:max-content;max-width:calc(100% - 24px);min-height:0;margin-inline:auto;padding:6px 6px 6px 18px;gap:6px;border-radius:999px;background:rgba(21,22,21,.84);border:1px solid rgba(242,240,233,.12);box-shadow:0 10px 30px -12px rgba(0,0,0,.6);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);pointer-events:auto}
   .page-home .header-inner .brand img{width:76px;height:auto}
   .page-home .header-inner .brand{margin-right:8px}
   .page-home .nav a:not(.button){border-radius:999px}
@@ -50,6 +50,7 @@
 .page-home .hero-meta{margin-top:16px}
 .page-home .hero-brew{width:min(100%,600px);margin-top:14px;text-align:left;border-radius:999px;background:rgba(21,22,21,.45);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
 .page-home .hero-brew-copy{border-radius:999px}
+@media(max-width:650px){.page-home .hero-brew{border-radius:16px}}
 .page-home .hero-links{justify-content:center;margin-top:10px}
 .page-home .hero-note{max-width:40em}
 .page-home .hero-trust{margin:18px 0 0}
@@ -59,7 +60,10 @@
 html.is-intro{overflow:hidden}
 .page-home [data-build]{transition:opacity .9s var(--ease),transform 1s var(--out),filter .9s var(--ease)}
 .is-intro .page-home [data-build]:not(.is-built){opacity:0;transform:translateY(22px);filter:blur(10px)}
-.is-intro .page-home [data-build=title]:not(.is-built){opacity:1;filter:none;transform:none}
+/* The title stays hidden as a whole until assets/home.mjs has split it into words. */
+.is-intro .page-home [data-build=title]:has(.word):not(.is-built){opacity:1;filter:none;transform:none}
+.page-home .hero h1 .category{transition:opacity .8s var(--ease),filter .8s var(--ease)}
+.is-intro .page-home [data-build=title]:not(.is-built) .category{opacity:0;filter:blur(8px)}
 .is-intro .page-home [data-build=title]:not(.is-built) .word{opacity:0;transform:translateY(.5em) rotate(4deg);filter:blur(8px)}
 .page-home [data-build=title].is-built .line .word:nth-child(2){transition-delay:.08s}
 .page-home [data-build=title].is-built .line+.line .word{transition-delay:.16s}
@@ -271,15 +275,15 @@ html.is-intro{overflow:hidden}
 .viz-keys path{fill:none;stroke:rgba(242,240,233,.2);stroke-width:2}
 .viz-keys .curve{stroke:var(--amber)}
 .viz-keys circle{fill:var(--paper)}
-.viz-keys .dot{position:absolute;left:0;top:0;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:var(--amber);box-shadow:0 0 18px var(--amber);offset-path:path('M28 110 C 102 110, 122 30, 236 30');offset-distance:100%}
+.viz-keys .dot{fill:var(--amber);filter:drop-shadow(0 0 6px var(--amber))}
 .viz-keys code{position:absolute;right:10px;bottom:8px;color:var(--sage);background:rgba(242,240,233,.06);font-size:.6875rem}
 .viz-nodes svg{position:absolute;inset:0;width:100%;height:100%}
 .viz-nodes path{fill:none;stroke:rgba(242,240,233,.22);stroke-width:2}
 .viz-nodes .flow{stroke:var(--amber);stroke-dasharray:8 200}
-.viz-nodes b{position:absolute;display:grid;place-items:center;width:44px;height:30px;transform:translate(-50%,-50%);border-radius:7px;background:#262724;border:1px solid rgba(242,240,233,.2);color:var(--paper);font:600 .6875rem var(--mono)}
-.viz-nodes .n1{left:29%;top:50%;border-color:var(--amber);color:var(--amber)}
-.viz-nodes .n2{left:73%;top:25%}
-.viz-nodes .n3{left:73%;top:75%}
+.viz-nodes rect{fill:#262724;stroke:rgba(242,240,233,.2);stroke-width:1}
+.viz-nodes text{fill:var(--paper);font:600 11px var(--mono);text-anchor:middle;dominant-baseline:central}
+.viz-nodes .n1 rect{stroke:var(--amber)}
+.viz-nodes .n1 text{fill:var(--amber)}
 .viz-scope{display:flex;align-items:flex-end;gap:2px;padding:14px 12px;background:#0f100f linear-gradient(rgba(242,240,233,.06) 1px,transparent 1px) 0 14px/100% 25%}
 .viz-scope i{flex:1;height:100%;border-radius:1px;background:linear-gradient(to top,rgba(155,169,141,.15),rgba(155,169,141,.95));transform-origin:bottom;transform:scaleY(var(--b,.6))}
 .viz-lufs{display:flex;flex-direction:column;justify-content:center;gap:14px;padding:0 18px}
@@ -311,7 +315,6 @@ html.is-intro{overflow:hidden}
   .viz-magnet .c4{left:75%;animation:m-snap4 4s var(--spring) infinite}
   .viz-magnet:after{animation:m-blade 4s var(--ease) infinite}
   .viz-keys .curve{stroke-dasharray:300;stroke-dashoffset:300;animation:draw 3.6s var(--ease) infinite}
-  .viz-keys .dot{animation:ride 3.6s cubic-bezier(.65,0,.35,1) infinite}
   .viz-nodes .flow{animation:flow 2.4s linear infinite}
   .viz-scope i{animation:scope 1.8s ease-in-out infinite alternate}
   .meter i{animation:lufs 3.4s var(--out) infinite}
@@ -330,7 +333,6 @@ html.is-intro{overflow:hidden}
 @keyframes m-snap4{0%,40%{left:75%}54%,85%{left:56%}100%{left:75%}}
 @keyframes m-blade{0%,10%{opacity:0}18%,30%{opacity:1}36%,100%{opacity:0}}
 @keyframes draw{0%{stroke-dashoffset:300}45%,100%{stroke-dashoffset:0}}
-@keyframes ride{0%{offset-distance:0%}60%,100%{offset-distance:100%}}
 @keyframes flow{from{stroke-dashoffset:200}to{stroke-dashoffset:0}}
 @keyframes scope{from{transform:scaleY(var(--a,.3))}to{transform:scaleY(var(--b,.7))}}
 @keyframes lufs{0%{transform:scaleX(.15)}30%{transform:scaleX(.9)}55%,90%{transform:scaleX(.74)}100%{transform:scaleX(.15)}}

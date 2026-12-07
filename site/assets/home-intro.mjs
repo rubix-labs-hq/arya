@@ -7,6 +7,8 @@
     var root = document.documentElement;
     if (location.hash || /[?&]nointro\b/.test(location.search)) return;
     if (!window.matchMedia || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // A tab opened in the background has no frames to play the intro with.
+    if (document.hidden) return;
     var entry = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
     if (entry && entry.type !== 'navigate') return;
     if (document.referrer) {

@@ -195,6 +195,7 @@ const configLoad=fetch('/config.json',{cache:'no-store',signal:configController.
     directDownloads.forEach(anchor => { anchor.textContent = 'Check Mac availability'; });
     document.querySelector('#hero-release')?.replaceChildren(document.createTextNode('Check the download page for the Mac release.'));
     document.querySelector('#hero-brew')?.setAttribute('hidden', '');
+    document.querySelector('#hero-release-chip')?.setAttribute('hidden', '');
     document.querySelector('#release-state')?.replaceChildren(document.createTextNode('Release validation in progress'));
     document.querySelector('#release-description')?.replaceChildren(document.createTextNode('The public installer is not ready.'));
     document.querySelector('.download-hero .lead')?.replaceChildren(document.createTextNode('See which editions are available.'));
@@ -207,6 +208,7 @@ const configLoad=fetch('/config.json',{cache:'no-store',signal:configController.
   directDownloads.forEach(anchor => { anchor.textContent = 'Check Mac availability'; });
   document.querySelector('#hero-release')?.replaceChildren(document.createTextNode('Check the download page for the Mac release.'));
   document.querySelector('#hero-brew')?.setAttribute('hidden', '');
+  document.querySelector('#hero-release-chip')?.setAttribute('hidden', '');
   document.querySelector('#release-state')?.replaceChildren(document.createTextNode('Release status unavailable'));
   document.querySelector('#release-description')?.replaceChildren(document.createTextNode('Reload this page to check the release status before downloading.'));
   document.querySelector('.download-hero .lead')?.replaceChildren(document.createTextNode('See which editions are available.'));

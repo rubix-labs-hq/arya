@@ -38,6 +38,14 @@ if (brandLine && !brandLine.querySelector('.line')) {
   }));
   // Keep the space between the two sentences for copy and paste and for readers that ignore layout.
   brandLine.firstChild?.append(' ');
+  // The category line before it fades in with the title, so it is wrapped too. Its text stays the same.
+  const category = brandLine.parentElement.firstChild;
+  if (category?.nodeType === Node.TEXT_NODE && category.textContent.trim()) {
+    const span = document.createElement('span');
+    span.className = 'category';
+    category.replaceWith(span);
+    span.append(category);
+  }
 }
 
 /* ---------- Ordered dither of an image, drawn as a grid of squares ---------- */
@@ -128,10 +136,13 @@ function finishIntro(immediate = false) {
   introDone = true;
   build(...Object.values(hero), header);
   const intro = $('[data-intro]');
+  const skipButton = $('[data-skip]');
+  if (skipButton && document.activeElement === skipButton) $('#main')?.focus({ preventScroll: true });
+  skipButton?.remove();
+  // The page scrolls again at once. Only the overlay fades out after it.
+  root.classList.remove('is-intro', 'is-intro-running');
   const end = () => {
     intro?.remove();
-    $('[data-skip]')?.remove();
-    root.classList.remove('is-intro', 'is-intro-running');
     afterIntro.forEach(fn => fn());
     onScroll();
   };
@@ -163,7 +174,10 @@ async function runIntro() {
   skipButton.className = 'intro-skip';
   skipButton.dataset.skip = '';
   skipButton.textContent = 'Skip intro';
-  document.body.append(intro, skipButton);
+  // The skip button comes first in the reading order, right after the page's own skip link.
+  const skipLink = $('.skip-link');
+  if (skipLink) skipLink.after(skipButton); else document.body.prepend(skipButton);
+  document.body.append(intro);
 
   const guides = $('[data-guides]', intro);
   const cursor = $('[data-icursor]', intro);
@@ -176,14 +190,20 @@ async function runIntro() {
   clips.forEach((clip, index) => { clip.style.left = `${starts[index] * 100}%`; });
 
   let skipped = false;
-  const skip = () => { if (skipped) return; skipped = true; finishIntro(); };
+  // A skip ends everything at once; the hero still eases in through its own transitions.
+  const skip = () => { if (skipped) return; skipped = true; finishIntro(true); };
+  // The intro is also over if assets/home-intro.mjs gave up on it (its 8 second failsafe).
+  const over = () => skipped || !root.classList.contains('is-intro');
   skipButton.addEventListener('click', skip);
-  // Any intent to read or move ends the intro at once.
+  // Any intent to read or move ends the intro at once, and so does leaving the tab,
+  // because frames stop while a tab is hidden.
   for (const type of ['keydown', 'wheel', 'touchstart', 'pointerdown']) addEventListener(type, skip, { once: true, passive: true });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) skip(); }, { once: true });
+  const later = (fn, ms) => setTimeout(() => { if (!over()) fn(); }, ms);
 
   await Promise.race([heroDither?.ready, sleep(700)]);
+  if (over()) { skip(); return; }
   heroDither?.draw();
-  if (skipped) return;
 
   targets.forEach(target => {
     const rect = (target.box || target.el).getBoundingClientRect();
@@ -208,12 +228,12 @@ async function runIntro() {
     cursor.style.opacity = 1;
     cursor.style.transform = `translate(${rect.left + rect.width * .62}px,${Math.min(rect.top + Math.min(rect.height, 120) * .55, innerHeight - 220)}px)`;
   };
-  targets.forEach((target, index) => setTimeout(() => target.guide.classList.add('is-in'), 60 + index * 80));
-  setTimeout(() => timeline.classList.add('is-up'), 100);
-  clips.forEach((clip, index) => setTimeout(() => clip.classList.add('is-in'), 300 + index * 80));
-  if (targets[0]) setTimeout(() => moveCursor(targets[0]), 400);
+  targets.forEach((target, index) => later(() => target.guide.classList.add('is-in'), 60 + index * 80));
+  later(() => timeline.classList.add('is-up'), 100);
+  clips.forEach((clip, index) => later(() => clip.classList.add('is-in'), 300 + index * 80));
+  if (targets[0]) later(() => moveCursor(targets[0]), 400);
   await sleep(800);
-  if (skipped) return;
+  if (over()) { skip(); return; }
 
   // The playhead sweeps once. The backdrop develops behind it and each layer builds as it is crossed.
   const DURATION = 2300, FRAMES = 4 * 30;
@@ -221,7 +241,7 @@ async function runIntro() {
   let next = 0, last = -1;
   await new Promise(resolve => {
     const frame = now => {
-      if (skipped) return resolve();
+      if (over()) return resolve();
       const p = clamp((now - t0) / DURATION);
       const lane = $('.it-lane', timeline).clientWidth;
       playhead.style.transform = `translateX(${p * lane}px)`;
@@ -245,10 +265,12 @@ async function runIntro() {
     };
     requestAnimationFrame(frame);
   });
-  if (skipped) return;
+  if (over()) { skip(); return; }
   build(header);
   await sleep(350);
+  if (over()) { skip(); return; }
   $$('.guide', guides).forEach(guide => guide.classList.add('is-gone'));
+  skipped = true;
   finishIntro();
 }
 
@@ -398,26 +420,37 @@ async function runScript() {
 }
 
 // The playhead loops over the 16 seconds on the ruler while the window is on screen.
+// The lane width is measured once and again on resize, so frames only write.
+let studioRaf = 0, studioLane = 0, studioFrames = -1;
+function measureStudio() {
+  if (!studio) return;
+  const label = parseFloat(getComputedStyle(studioParts.timeline).getPropertyValue('--label')) || 72;
+  studioLane = studioParts.timeline.clientWidth - label;
+}
 function studioTick(now) {
+  studioRaf = 0;
   if (!studioVisible) return;
   if (studioLast) studioClock = (studioClock + (now - studioLast) / 1000) % 16;
   studioLast = now;
   const s = studioParts;
   const frames = Math.floor(studioClock * 30);
-  s.tc.textContent = `00:00:${String(Math.floor(frames / 30)).padStart(2, '0')}:${String(frames % 30).padStart(2, '0')}`;
-  const label = parseFloat(getComputedStyle(s.timeline).getPropertyValue('--label')) || 72;
-  s.playhead.style.transform = `translateX(${(studioClock / 16) * (s.timeline.clientWidth - label)}px)`;
-  requestAnimationFrame(studioTick);
+  if (frames !== studioFrames) {
+    studioFrames = frames;
+    s.tc.textContent = `00:00:${String(Math.floor(frames / 30)).padStart(2, '0')}:${String(frames % 30).padStart(2, '0')}`;
+  }
+  s.playhead.style.transform = `translateX(${(studioClock / 16) * studioLane}px)`;
+  studioRaf = requestAnimationFrame(studioTick);
 }
 
 if (studio) {
   if (reduce) finalStudio();
   else {
     studioParts.replay?.addEventListener('click', () => { scriptState = 'idle'; runScript(); });
-    const studioIO = new IntersectionObserver(([entry]) => {
-      const wasVisible = studioVisible;
+    const studioIO = new IntersectionObserver(entries => {
+      const entry = entries.at(-1);
       studioVisible = entry.isIntersecting;
-      if (studioVisible && !wasVisible) { studioLast = 0; requestAnimationFrame(studioTick); }
+      if (studioVisible && !studioRaf) { studioLast = 0; measureStudio(); studioRaf = requestAnimationFrame(studioTick); }
+      if (!studioVisible && studioRaf) { cancelAnimationFrame(studioRaf); studioRaf = 0; }
       const seen = entry.intersectionRatio > .55 || entry.intersectionRect.height > innerHeight * .55;
       if (studioVisible && seen && scriptState === 'idle') runScript();
     }, { threshold: [0, .2, .4, .55, .7, .9] });
@@ -512,6 +545,12 @@ const film = $('.launch-film-figure');
 const cameras = reduce ? [] : $$('.chapter .plate-frame, .chapter .figure-link');
 cameras.forEach(frame => { frame.dataset.camera = ''; });
 let ticking = false;
+// An element's top in the viewport as laid out, before any transform on it or its ancestors.
+function layoutTop(element) {
+  let y = 0;
+  for (let node = element; node; node = node.offsetParent) y += node.offsetTop;
+  return y - scrollY;
+}
 function onScroll() {
   if (ticking) return;
   ticking = true;
@@ -519,13 +558,13 @@ function onScroll() {
     ticking = false;
     const vh = innerHeight;
     if (introDone && !reduce) {
+      // Layout positions ignore transforms, so a transform never feeds back into the next measure.
       if (studio) {
-        const rect = studio.getBoundingClientRect();
-        const q = clamp((vh - rect.top) / (vh * .65));
+        const q = clamp((vh - layoutTop(studio)) / (vh * .65));
         studio.style.transform = q >= 1 ? '' : `perspective(1600px) rotateX(${(1 - q) * 16}deg) scale(${.9 + .1 * q}) translateY(${(1 - q) * 24}px)`;
       }
       if (film) {
-        const q = clamp((vh - film.getBoundingClientRect().top) / (vh * .85));
+        const q = clamp((vh - layoutTop(film)) / (vh * .85));
         film.style.transform = q >= 1 ? '' : `scale(${.84 + .16 * ease(q)})`;
       }
       // Each capture pushes in a little as it crosses the screen, like a slow camera move.
@@ -548,11 +587,23 @@ addEventListener('resize', () => {
     if (!introDone) heroDither?.ready.then(() => { heroDither.layout(); heroDither.draw(); });
     artDither?.ready.then(() => { artDither.layout(); reveal = null; artDither.draw(); });
     bands.forEach(band => drawBand(band, true));
+    measureStudio();
     onScroll();
   }, 120);
 });
 
 /* ---------- Small things ---------- */
+// The keyframe dot rides its curve. It is drawn in the SVG, so it scales with the curve.
+if (!reduce) $$('.viz-keys .dot').forEach(dot => {
+  const curve = $('.curve', dot.ownerSVGElement);
+  if (!curve) return;
+  const motion = document.createElementNS('http://www.w3.org/2000/svg', 'animateMotion');
+  const attributes = { path: curve.getAttribute('d'), dur: '3.6s', repeatCount: 'indefinite', calcMode: 'spline', keyPoints: '0;1;1', keyTimes: '0;.6;1', keySplines: '.65 0 .35 1;0 0 1 1' };
+  for (const [name, value] of Object.entries(attributes)) motion.setAttribute(name, value);
+  dot.setAttribute('cx', '0');
+  dot.setAttribute('cy', '0');
+  dot.append(motion);
+});
 // Scope bars rise and fall between two heights of their own.
 $$('.viz-scope i').forEach((bar, index) => {
   const base = .25 + .5 * Math.abs(Math.sin(index / 5)) + Math.random() * .15;
