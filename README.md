@@ -105,6 +105,7 @@ Help with import, playback, backups, export and direct feedback is at [editwitha
 **AI assistant**
 - Select clips, a title or a range and say what should change.
 - The assistant reads the project, can look at rendered frames and edits through the same operations as the timeline. Undo reverses its edits.
+- In the local browser editor, right-click a clip and choose **Add to Ask Arya** to attach its track, clip name and playhead time to your message. The change card shows recorded parameter values and lets you undo or redo the edit while it is the next history step.
 - In the local browser editor, each request also carries your first request and the latest messages of the conversation, and the assistant can read older saved messages when it needs them.
 - Use your own AI account. Arya includes no AI credits, and your provider sets model access, limits and billing.
   - **Direct Mac download and local browser editor:** sign in with ChatGPT, or connect Claude Code, Codex or Google Antigravity (CLI 1.4.6 or newer, with a model chosen in Manual mode). Install the CLI from its provider first, then sign in through Arya's Assistant settings. The direct Mac download also accepts an Anthropic API key under Advanced (billed by Anthropic).

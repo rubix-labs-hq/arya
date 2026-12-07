@@ -8,6 +8,7 @@ globalThis.innerWidth = 1000
 globalThis.performance ??= { now: () => 0 }
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === './menu.js') return { url: 'arya-history-fixture:menu', shortCircuit: true }
     if (specifier === 'preact/hooks') return { url: 'arya-history-fixture:hooks', shortCircuit: true }
     if (specifier.startsWith('/core/')) return next(new URL(`../core/${specifier.slice(6)}`, import.meta.url).href, context)
     const url = new URL(specifier, context.parentURL ?? import.meta.url).href
@@ -15,13 +16,14 @@ registerHooks({
     return next(specifier, context)
   },
   load(url, context, next) {
+    if (url === 'arya-history-fixture:menu') return { format: 'module', shortCircuit: true, source: 'export const openMenu = () => {}' }
     if (url === 'arya-history-fixture:hooks') return { format: 'module', shortCircuit: true, source: 'export const useEffect = () => {}; export const useReducer = () => [0, () => {}]' }
     if (url === 'arya-history-fixture:host') return { format: 'module', shortCircuit: true, source: 'export const api = async () => ({}); export const host = { kind: "local", events: handlers => { globalThis.aryaHistoryHandlers = handlers; return () => {} } }' }
     return next(url, context)
   },
 })
 const { applyOps, newProject } = await import('../core/project.js')
-const { compParentsIn, connect, set, stampedReceipts, store } = await import('../web/ui/store.js')
+const { compParentsIn, connect, set, setTime, stampedReceipts, store } = await import('../web/ui/store.js')
 
 test('receipts are named for the change the server announces, once and only in its own session', () => {
   const receipts = [{ version: 3, session: 's1' }, { version: 5, session: 's1' }, { version: 5, session: 'old' }]
@@ -67,4 +69,34 @@ test('a project without the open composition returns the editor to Main and drop
   // Choosing a composition without a project change is left alone.
   set({ openComp: 'k1' })
   assert.equal(store.openComp, 'k1')
+})
+
+test('the clip menu attaches the named track and one captured playhead together', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { clipTarget, contextItems } = await import('../web/ui/assistant-context.js')
+  const base = newProject('Context', { fps: 24 })
+  const track = base.tracks.find(track => track.id === 'V1')
+  track.name = 'Picture'
+  const clip = { id: 'c1', kind: 'color', label: 'Coastal arrival', start: 0, dur: 10 }
+  track.clips.push(clip)
+  set({ root: '/fixture', openComp: null, project: base, version: 2, selection: [clip.id], refs: [], caps: { host: 'browser' } })
+  setTime(5 + 16 / 24)
+  const menu = contextItems(clipTarget(clip))
+  assert.equal(menu[0].label, 'Add to Ask Arya')
+  menu[0].run()
+  assert.deepEqual(store.refs.map(ref => ref.label), ['Picture · Coastal arrival', 'Playhead 00:00:05:16'])
+  setTime(2)
+  const { assistantPrompt } = await import('../web/ui/assistant-state.js')
+  const request = assistantPrompt('Warm the grade', store, 2)
+  assert.equal(request.playhead, 5 + 16 / 24)
+  assert.deepEqual(request.refs.map(ref => ref.label), store.refs.map(ref => ref.label))
+  menu[0].run()
+  assert.deepEqual(store.refs.map(ref => ref.label), ['Picture · Coastal arrival', 'Playhead 00:00:02:00'])
+  const full = Array.from({ length: 15 }, (_, id) => ({ kind: 'media', id: String(id), label: 'Asset' }))
+  set({ refs: full, assistantContextRequest: null })
+  menu[0].run()
+  assert.equal(store.refs, full, 'a pair that does not fit leaves existing attachments in place')
+  assert.equal(store.assistantContextRequest, null)
+  set({ caps: { host: 'browser-local' } })
+  assert.deepEqual(contextItems(clipTarget(clip)), [])
 })

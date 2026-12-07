@@ -41,12 +41,12 @@ test('a browser route event reports the requested model before execution is know
     [{ provider: 'codex', model: 'exact-id' }, 'exact-id'],
     [{ provider: 'claude-code', model: null }, 'Claude Code'],
   ]) {
-    const run = {}, updates = []
+    const run = { contextStage: 'Shared selection and playhead' }, updates = []
     receiveRoute({ routing }, run, value => updates.push(value))
     assert.equal(run.routing, routing)
     // The phase names the requested model and says the agent has not answered yet, so a long
     // wait does not read as a route still being requested.
-    assert.deepEqual(updates, [{ routing, phase: `Requested ${label}. Waiting for its first step` }])
+    assert.deepEqual(updates, [{ routing, phase: `Shared selection and playhead. Requested ${label}` }])
     assert.equal(routing.executedModel, undefined)
     // Once a tool step has run, a late route event updates the routing and leaves the phase alone.
     const later = { stepped: true }, quiet = []

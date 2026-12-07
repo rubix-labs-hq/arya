@@ -49,6 +49,8 @@ const words = text => { const plainText = text.replace(/\["?([^\]"]+)"?\]/g, '.$
 /** The label a card shows for a stored property path: "dur" is Duration, "anim.opacity" is Opacity keyframes. */
 export function propertyLabel(property) {
   const path = String(property ?? '')
+  const grade = path.match(/^(?:nodes\.list\[(\d+)\]\.)?grade\.(.+)$/)
+  if (grade) return [grade[1] === undefined ? '' : `Node ${Number(grade[1]) + 1}`, words(grade[2])].filter(Boolean).join(' · ')
   if (Object.hasOwn(LABELS, path)) return LABELS[path]
   const keyed = path.match(/^anim(?:\.([\w$.]+)|\["(.+)"\])$/)
   if (keyed) return `${propertyLabel(keyed[1] ?? keyed[2])} keyframes`
@@ -142,6 +144,23 @@ function changedItems(before, after, noun) {
   return `${plural(Math.max(1, next.filter(item => !old.includes(item)).length), noun)} changed`
 }
 
+// Lift and Gain are additive. A missing wheel contributes zero, and a scalar moves all RGB channels.
+function wheelDelta(property, before, after) {
+  if (!/^(?:nodes\.list\[\d+\]\.)?grade\.(?:gain|lift)$/.test(property)) return null
+  const channels = side => {
+    const value = side.missing ? 0 : side.value
+    if (Number.isFinite(value)) return [value, value, value]
+    return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) ? value : null
+  }
+  const old = channels(before), next = channels(after)
+  if (!old || !next) return null
+  const deltas = next.map((value, i) => value - old[i])
+  const signed = delta => `${delta > 0 ? '+' : ''}${Number(delta.toPrecision(8))}`
+  if (deltas.every(delta => delta === 0)) return null
+  if (deltas.every(delta => delta === deltas[0])) return signed(deltas[0])
+  return deltas.flatMap((delta, i) => delta ? [`${['R', 'G', 'B'][i]} ${signed(delta)}`] : []).join(' · ')
+}
+
 /**
  * One receipt change as display text. `property` is the receipt path; `fps` is the frame rate of the
  * layer's own timeline. A whole layer, track or composition added or removed reads as one word.
@@ -161,7 +180,8 @@ export function readableChange(change, { fps = 30 } = {}) {
   let old = side(before, property, rate), next = side(after, property, rate)
   if (old.text === next.text && ORDERS[property]) return { property, label: propertyLabel(property), only: reordered(before, after) ? 'Reordered' : changedItems(before, after, ORDERS[property]) }
   if (old.text === next.text) { old = side(before, property, rate, true); next = side(after, property, rate, true) }
-  return { property, label: propertyLabel(property), before: old.text, after: next.text, swatches: old.swatch || next.swatch ? [old.swatch ?? null, next.swatch ?? null] : null }
+  const delta = wheelDelta(property, before, after)
+  return { property, label: propertyLabel(property), before: old.text, after: next.text, ...(delta ? { delta } : {}), swatches: old.swatch || next.swatch ? [old.swatch ?? null, next.swatch ?? null] : null }
 }
 
 /**

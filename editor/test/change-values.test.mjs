@@ -201,3 +201,13 @@ test('a renamed marker is a change, not a reorder, and the headline counts every
   assert.equal(changeKinds([receipt]).text, '100 changes: transform')
   assert.equal(changeKinds([receipt]).count, 100)
 })
+
+test('grade deltas subtract previous channels, including an existing Color node', () => {
+  const receipt = { tracks: [{ id: 'V1', clips: [{ id: 'c1', nodes: { list: [{ id: 'n1', grade: { gain: [0.02, 0, -0.01], lift: 0.05 } }] } }] }] }
+  const next = structuredClone(receipt)
+  next.tracks[0].clips[0].nodes.list[0].grade = { gain: [0.08, 0, -0.05], lift: 0.03 }
+  const changes = changeReceipt(receipt, next, { who: 'agent', version: 2 }).clips[0].changes
+  assert.deepEqual(changes.map(change => { const row = readableChange(change); return [row.label, row.delta] }),
+    [['Node 1 · Gain', 'R +0.06 · B -0.04'], ['Node 1 · Lift', '-0.02']])
+  assert.equal(readableChange({ property: 'grade.gain', before: '[0,0,…', after: '[0.03,0,0]' }).delta, undefined)
+})

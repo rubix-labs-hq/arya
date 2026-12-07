@@ -336,7 +336,7 @@ test('describe validates clip IDs, time and composition', () => {
 test('agents can read descriptions and propose, but cannot apply, discard or undo for the user', () => {
   assert.deepEqual(validateCall('reel_api', { method: 'GET', path: '/api/describe?ids=c1&at=2' }), { method: 'GET', path: '/api/describe?ids=c1&at=2' })
   assert.equal(validateCall('reel_api', { method: 'POST', path: '/api/assistant/propose', body: { ops: [] } }).path, '/api/assistant/propose')
-  for (const route of ['/api/assistant/proposal/apply', '/api/assistant/proposal/discard', '/api/assistant/change/undo']) {
+  for (const route of ['/api/assistant/proposal/apply', '/api/assistant/proposal/discard', '/api/assistant/change/undo', '/api/assistant/change/redo']) {
     assert.throws(() => validateCall('reel_api', { method: 'POST', path: route, body: {} }), /unavailable to agents/)
   }
 })
@@ -699,7 +699,7 @@ test('apply, discard and undo refuse a call made inside an assistant request, th
     await routes['POST /api/assistant/propose']({ ops: [{ op: 'add_color', color: '#000', start: 0, dur: 1 }] })
     const { id } = review.snapshot().proposal
     const call = { runId: 'agent-run', version: 3, assertCurrent() {}, acceptIdentity() {} }
-    for (const [route, body] of [['POST /api/assistant/proposal/apply', { id }], ['POST /api/assistant/proposal/discard', { id }], ['POST /api/assistant/change/undo', { id: 'x' }]]) {
+    for (const [route, body] of [['POST /api/assistant/proposal/apply', { id }], ['POST /api/assistant/proposal/discard', { id }], ['POST /api/assistant/change/undo', { id: 'x' }], ['POST /api/assistant/change/redo', { id: 'x' }]]) {
       await assert.rejects(assistantCalls.run(call, async () => routes[route](body)), error => error.status === 403 && /Only the editor/.test(error.message), route)
     }
     assert.equal(review.snapshot().proposal.id, id, 'the refused calls changed nothing')

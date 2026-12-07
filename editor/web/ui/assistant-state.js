@@ -37,6 +37,10 @@ export function assistantState(status, provider = status?.provider ?? 'claude-co
   return { detail, ready, checking, label, refreshRequired: false, refreshing: false, reason: (selected && !ready ? status?.reason : '') || detail?.reason || (selected ? status?.reason : '') || 'Refresh status to check this provider.' }
 }
 
+export function pinnedPlayhead(state) {
+  return state.refs?.find(ref => ref.kind === 'editor_target' && ref.context?.kind === 'playhead' && ref.context.composition === (state.openComp ?? null))
+}
+
 export function assistantPrompt(text, state, playhead, inputKind) {
   if (inputKind !== undefined && !['prompt', 'script', 'screenplay'].includes(inputKind)) throw new Error('Choose Prompt, Script or Screenplay.')
   for (const ref of state.refs ?? []) {
@@ -45,7 +49,8 @@ export function assistantPrompt(text, state, playhead, inputKind) {
     if (ref.kind === 'marker' && (ref.context.projectRoot !== state.root || ref.context.projectVersion !== state.version)) throw new Error('The project changed since this marker was attached. Attach the current marker again.')
     if (ref.context.projectRoot !== state.root || ref.context.projectVersion !== state.version) throw new Error('The project changed since this motion request was attached. Select the current layers and attach the request again.')
   }
-  return { type: 'prompt', text, ...(inputKind === undefined ? {} : { inputKind }), refs: structuredClone(state.refs ?? []), ids: [...(state.selection ?? [])], comp: state.openComp ?? null, playhead: Number.isFinite(playhead) ? playhead : 0 }
+  const position = pinnedPlayhead(state)?.context.time ?? playhead
+  return { type: 'prompt', text, ...(inputKind === undefined ? {} : { inputKind }), refs: structuredClone(state.refs ?? []), ids: [...(state.selection ?? [])], comp: state.openComp ?? null, playhead: Number.isFinite(position) ? position : 0 }
 }
 
 export function safeInstallURL(value) {

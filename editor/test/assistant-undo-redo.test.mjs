@@ -69,7 +69,7 @@ test('the change can be undone again after Redo, and the preview outcome follows
   assert.equal(await outcome(), 'You applied the preview. Use Undo this change to remove it.')
   await server.api('POST', '/api/assistant/change/undo', { id: change.id })
   assert.equal(await outcome(), 'You undid the applied preview.')
-  assert.equal((await server.api('POST', '/api/redo', {})).body.moved, true)
+  assert.equal((await server.api('POST', '/api/assistant/change/redo', { id: change.id })).body.moved, true)
   assert.equal(await outcome(), 'You applied the preview. Use Undo this change to remove it.', 'the request no longer says its preview was undone')
   const second = await server.api('POST', '/api/assistant/change/undo', { id: change.id })
   assert.equal(second.status, 200, JSON.stringify(second))
@@ -98,8 +98,13 @@ test('a new edit after "Undo this change" drops the redo, as after any undo', as
   const change = await appliedPreview(server)
   await server.api('POST', '/api/assistant/change/undo', { id: change.id })
   await server.api('POST', '/api/ops', { ops: [{ op: 'marker', t: 2, label: 'After' }] })
-  const redo = (await server.api('POST', '/api/redo', {})).body
-  assert.equal(redo.moved, false); assert.deepEqual(redo.history, { undo: 1, redo: 0 })
+  await server.api('POST', '/api/undo', {}) // Redo now belongs to the user's marker.
+  const before = (await server.api('GET', '/api/project')).body
+  const stale = await server.api('POST', '/api/assistant/change/redo', { id: change.id })
+  assert.equal(stale.status, 409)
+  assert.match(stale.body.error, /no longer the next Redo step/)
+  assert.deepEqual((await server.api('GET', '/api/project')).body, before)
+  assert.equal((await server.api('POST', '/api/redo', {})).body.project.markers.at(-1).label, 'After')
   assert.equal((await server.api('GET', '/api/assistant/review')).body.change, null)
 })
 
