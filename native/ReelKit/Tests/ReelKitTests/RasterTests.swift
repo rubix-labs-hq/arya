@@ -39,8 +39,15 @@ final class RasterTests: XCTestCase {
             scale: 1
         )
         let zeroBytes = Array(try XCTUnwrap(zeroPlate.image.dataProvider?.data) as Data)
-        // Verify plate background color (#112233ff) is actually rendered in the corner pixels.
-        XCTAssertTrue(stride(from: 0, to: zeroBytes.count, by: 4).contains { zeroBytes[$0] == 0x11 && zeroBytes[$0 + 1] == 0x22 && zeroBytes[$0 + 2] == 0x33 && zeroBytes[$0 + 3] == 0xff })
+        // Verify plate background color (#112233ff) is actually rendered in the plate pixels.
+        var hasPlatePixel = false
+        for offset in stride(from: 0, to: zeroBytes.count, by: 4) {
+            if zeroBytes[offset] == 0x11, zeroBytes[offset + 1] == 0x22, zeroBytes[offset + 2] == 0x33, zeroBytes[offset + 3] == 0xff {
+                hasPlatePixel = true
+                break
+            }
+        }
+        XCTAssertTrue(hasPlatePixel)
         for radius in [-20.0, Double.nan, Double.infinity] {
             let drawn = try raster.title(
                 ["text": "Hi", "font": "Helvetica Neue", "size": 24, "plate": "#112233ff", "padding": 4, "radius": radius],
