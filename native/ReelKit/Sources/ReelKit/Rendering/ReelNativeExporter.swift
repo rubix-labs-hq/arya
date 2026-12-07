@@ -163,32 +163,39 @@ extension ReelMetalRenderer {
             writer.startSession(atSourceTime: .zero)
             do {
                 try await withThrowingTaskGroup(of: Void.self) { group in
+                    let audioFailure = NativeExportFailureLatch()
                     if let audio, let audioInput {
                         let audioProgress: (@Sendable (Double) -> Void)? = audioOnly ? progress : nil
+                        let target = NativeAudioWriterTarget(input: audioInput, writer: writer)
                         group.addTask {
-                            try await appendNativeAudio(audio, to: audioInput, writer: writer, duration: exportDurationTime, progress: audioProgress)
+                            do {
+                                try await appendNativeAudio(audio, to: target.input, writer: target.writer, duration: exportDurationTime, progress: audioProgress)
+                            } catch {
+                                audioFailure.record(error)
+                                throw error
+                            }
                         }
                     }
                     if let video, let adaptor {
-                        group.addTask {
-                            for i in 0..<frames {
+                        for i in 0..<frames {
+                            try Task.checkCancellation()
+                            if let audioError = audioFailure.error { throw audioError }
+                            let frame = try await hdr == nil ? render(project: project, at: from + Double(i) / fps, width: width, height: exportHeight) : renderHDR(project: project, at: from + Double(i) / fps, width: width, height: exportHeight)
+                            guard frame.height == (adaptor.sourcePixelBufferAttributes?[kCVPixelBufferHeightKey as String] as? Int) else { throw ReelRenderingError("custom export height must match the project aspect ratio") }
+                            while !video.isReadyForMoreMediaData {
                                 try Task.checkCancellation()
-                                let frame = try await hdr == nil ? self.render(project: project, at: from + Double(i) / fps, width: width, height: exportHeight) : self.renderHDR(project: project, at: from + Double(i) / fps, width: width, height: exportHeight)
-                                guard frame.height == (adaptor.sourcePixelBufferAttributes?[kCVPixelBufferHeightKey as String] as? Int) else { throw ReelRenderingError("custom export height must match the project aspect ratio") }
-                                while !video.isReadyForMoreMediaData { try Task.checkCancellation(); if writer.status != .writing { throw writer.error ?? ReelRenderingError("native video encoder failed") }; try await Task.sleep(nanoseconds: 1_000_000) }
-                                let buffer = try hdr.map { try NativeHDR.encode(frame.pixelBuffer, transfer: $0, maximum: hdrMaximum, context: self.hdrContext, alpha: preset == "prores-4444") } ?? frame.pixelBuffer
-                                guard adaptor.append(buffer, withPresentationTime: CMTime(seconds: Double(i) / fps, preferredTimescale: 600000)) else { throw writer.error ?? ReelRenderingError("native encoder rejected frame \(i)") }
-                                progress(Double(i + 1) / Double(frames))
+                                if let audioError = audioFailure.error { throw audioError }
+                                if writer.status != .writing { throw audioFailure.error ?? writer.error ?? ReelRenderingError("native video encoder failed") }
+                                try await Task.sleep(nanoseconds: 1_000_000)
                             }
-                            video.markAsFinished()
+                            if let audioError = audioFailure.error { throw audioError }
+                            let buffer = try hdr.map { try NativeHDR.encode(frame.pixelBuffer, transfer: $0, maximum: hdrMaximum, context: hdrContext, alpha: preset == "prores-4444") } ?? frame.pixelBuffer
+                            guard adaptor.append(buffer, withPresentationTime: CMTime(seconds: Double(i) / fps, preferredTimescale: 600000)) else { throw audioFailure.error ?? writer.error ?? ReelRenderingError("native encoder rejected frame \(i)") }
+                            progress(Double(i + 1) / Double(frames))
                         }
+                        video.markAsFinished()
                     }
-                    do {
-                        while try await group.next() != nil {}
-                    } catch {
-                        group.cancelAll()
-                        throw error
-                    }
+                    try await group.waitForAll()
                 }
                 writer.endSession(atSourceTime: exportDurationTime)
                 _ = try folder.output(part.path)
@@ -248,6 +255,28 @@ final class NativeWriterFinishGate: @unchecked Sendable {
         }
         if cancelNow { cancelWriter() }
     }
+}
+
+/// Surfaces an audio-muxing failure to the actor-isolated video loop so interleave backpressure
+/// cannot block indefinitely waiting for a failed audio input.
+private final class NativeExportFailureLatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failure: Error?
+
+    func record(_ error: Error) {
+        lock.withLock {
+            if failure == nil { failure = error }
+        }
+    }
+
+    var error: Error? { lock.withLock { failure } }
+}
+
+/// Transfers an audio writer input and status handle into the audio muxing task; AVAssetWriter
+/// coordinates concurrent feeding of separate video and audio inputs internally.
+private struct NativeAudioWriterTarget: @unchecked Sendable {
+    let input: AVAssetWriterInput
+    let writer: AVAssetWriter
 }
 
 private func appendNativeAudio(_ url: URL, to input: AVAssetWriterInput, writer: AVAssetWriter, duration: CMTime, progress: (@Sendable (Double) -> Void)? = nil) async throws {
