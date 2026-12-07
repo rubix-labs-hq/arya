@@ -42,6 +42,7 @@ function fixture(fetch) {
   elements['#release-checksum'] = new Element();
   elements['.download-hero .lead'] = new Element({ textContent: chooser });
   elements['#hero-release'] = new Element({ textContent: heroReady });
+  elements['#hero-brew'] = new Element();
   const submit = new Element();
   const input = elements['#custom-amount']; input.value = '15';
   const amounts = [5, 15, 30].map(amount => new Element({ dataset: { amount: String(amount) } }));
@@ -65,6 +66,7 @@ function assertUnavailable(f) {
   assert.match(f.elements['#release-description'].textContent, /Reload/);
   assert.equal(f.elements['.download-hero .lead'].textContent, editions);
   assert.equal(f.elements['#hero-release'].textContent, heroWithdrawn);
+  assert.equal(f.elements['#hero-brew'].getAttribute('hidden'), '', 'the Homebrew row leaves with the Mac link');
   assert.match(f.elements['#contribution-state'].textContent, /could not be loaded/);
 }
 
@@ -132,6 +134,7 @@ test('valid unavailable configuration remains distinct from a load failure', asy
   assert.equal(f.elements['.download-hero .lead'].textContent, editions);
   assert.equal(f.elements['#hero-release'].textContent, heroWithdrawn);
   assert.equal(f.elements['[data-direct-download]'].textContent, 'Check Mac availability');
+  assert.equal(f.elements['#hero-brew'].getAttribute('hidden'), '');
   await f.submitAmount();
   assert.match(f.elements['#contribution-state'].textContent, /Contributions are not open yet/);
   assert.doesNotMatch(f.elements['#contribution-state'].textContent, /could not be loaded/);
@@ -148,6 +151,7 @@ test('valid approved configuration still offers its exact release and checkout d
   assert.equal(f.elements['#release-details'].hidden, false);
   assert.equal(f.elements['.download-hero .lead'].textContent, chooser);
   assert.equal(f.elements['#hero-release'].textContent, heroReady);
+  assert.equal(f.elements['#hero-brew'].getAttribute('hidden'), null);
   await f.submitAmount();
   assert.equal(f.elements['#contribution-state'].children[1].href, config.contributions.checkoutURLs['15']);
   assert.match(f.elements['#contribution-state'].textContent, /one-time contribution/);

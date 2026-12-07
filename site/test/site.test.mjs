@@ -235,7 +235,10 @@ test('the assistant leads navigation, the phone hero can lead with the App Store
   const home=await readFile(join(root,'index.html'),'utf8'),install=await readFile(join(root,'install/index.html'),'utf8'),css=await readFile(join(root,'assets/site.css'),'utf8');
   assert.ok(home.includes('aria-label="Main navigation"><a href="/#ai">Assistant</a><a href="/#suite">Workspaces</a>'));
   if(config.mobileRelease?.ready===true){
-    assert.match(home,/<div class="actions hero-actions"><a class="button[^>]*>[^<]+<\/a><a class="button secondary hero-ios" href="https:\/\/apps\.apple\.com\/[^"]+">App Store for iPhone and iPad<\/a><\/div>/);
+    // The shared App Store listing names the Mac only while the Mac App Store edition has a recorded version.
+    const macStore=config.mobileRelease.pro===true&&/^\d+\.\d+(?:\.\d+)?$/.test(config.macAppStoreRelease?.version||'');
+    const storeLabel=macStore?'App Store for iPhone, iPad and Mac':'App Store for iPhone and iPad';
+    assert.match(home,new RegExp(`<div class="actions hero-actions"><a class="button[^>]*>[^<]+<\\/a><a class="button secondary hero-ios" href="https:\\/\\/apps\\.apple\\.com\\/[^"]+">${storeLabel}<\\/a><\\/div>`));
     assert.ok(css.includes('.hero-actions .hero-ios,.closing-actions .closing-ios{order:-1;'));
   }
   assert.ok(install.includes('choose <strong>Continue with ChatGPT</strong> and sign in on OpenAI’s page. If Arya does not switch to ChatGPT by itself, choose <strong>Use ChatGPT</strong>.'));
@@ -246,7 +249,7 @@ test('layout rules keep the closing copy, the hero buttons, the page names and e
   // Closing copy and buttons stack until there is room for both.
   assert.match(css,/@media\(max-width:1279px\)\{\s*\.closing\{grid-template-columns:minmax\(0,1fr\)\}\s*\.closing-actions\{justify-content:flex-start\}/);
   // The desktop introduction fits both download buttons beside the capture.
-  assert.ok(css.includes('.hero-grid{display:grid;grid-template-columns:minmax(480px,2fr) minmax(0,3fr);'));
+  assert.ok(css.includes('.hero-grid{display:grid;grid-template-columns:minmax(520px,5fr) minmax(0,6fr);'));
   assert.match(css,/@media\(max-width:359px\)\{\s*\.page-rail a\{font-size:\.8125rem\}/);
   // Edition cards share four rows and a block for the rest, so a disclosure moves only its own card.
   assert.ok(css.includes('.edition-grid{grid-template-rows:repeat(5,auto)}.edition{grid-row:span 5;grid-template-rows:subgrid}'));

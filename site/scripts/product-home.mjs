@@ -93,6 +93,9 @@ export const launchFilmCopy = {
 // The six pages of the app, in the order of its tab bar.
 export const pageNames = ['Media', 'Edit', 'Motion', 'Color', 'Audio', 'Deliver'];
 
+// The official Homebrew tap installs the same signed, notarized DMG as the direct download.
+export const brewCommand = 'brew install --cask rubix-labs-hq/tap/arya';
+
 export function primaryAction(releaseReady, accessURL) {
   if (releaseReady) return { href: '/download/#mac', label: 'Download for Mac', short: 'Download for Mac' };
   return { href: '/download/#access', label: accessURL ? 'Request beta access' : 'Beta access', short: accessURL ? 'Request access' : 'Beta access' };
@@ -194,12 +197,23 @@ export function productHome({ esc = value => String(value).replace(/[&<>"']/g, c
     : `Private beta for Mac, by invitation. The public Mac download is not available yet.${accessURL ? '' : ` ${betaRequestsClosed}`}`;
   const captureNote = nativeCaptureNote({ native, shown: shownIds, releaseReady, version, mobileURL, mobileVersion });
 
+  // The App Store listing is shared with the Mac App Store edition, so the label names the Mac only
+  // while that edition has a recorded live version (storeScope). Its version and Arya Pro terms stay
+  // on the download page; the hero version line belongs to the direct download.
+  const storeLabel = scope.macVersion ? 'App Store for iPhone, iPad and Mac' : 'App Store for iPhone and iPad';
   const heroActions = [
     releaseReady && releaseURL
       ? `<a class="button" href="${releaseURL}" data-direct-download>Download Arya for Mac</a>`
       : button(action.href, action.label),
-    mobileURL ? button(esc(appStoreCampaignURL(mobileURL, 'site-home-hero', mobileProviderToken)), 'App Store for iPhone and iPad', 'secondary hero-ios') : '',
+    mobileURL ? button(esc(appStoreCampaignURL(mobileURL, 'site-home-hero', mobileProviderToken)), storeLabel, 'secondary hero-ios') : '',
   ].join('');
+  // The Homebrew one-liner installs the same notarized DMG from the official tap, so it shows only
+  // beside a ready release. The command stays alone in its <code> element: assets/insights.mjs counts
+  // a copy of text that starts with "brew install". Each word is a span so a narrow screen wraps only
+  // between words, never inside --cask. The Copy button holds its space before scripts run.
+  const brewRow = releaseReady && publicSource
+    ? `<div class="hero-brew" id="hero-brew"><span class="hero-brew-label">Homebrew</span><code class="hero-brew-command" id="brew-command">${brewCommand.split(' ').map(token => `<span>${token}</span>`).join(' ')}</code><button type="button" class="hero-brew-copy" id="copy-brew"><span data-copy-label>Copy</span><span class="sr-only"> Homebrew command</span></button><span class="sr-only" id="copy-brew-status" role="status" aria-live="polite"></span></div>`
+    : '';
 
   // The app on each device. iPad and iPhone screens appear only while the App Store release is live.
   const layer = (id, kind, options) => `<div class="family-layer family-${kind}"><a class="family-tag" href="${shot(id).src}" aria-label="${shot(id).label}. Open the capture at full size.">${shot(id).label}</a>${picture(shot(id), options)}</div>`;
@@ -320,7 +334,7 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
     releaseReady && releaseURL
       ? `<a class="button" href="${releaseURL}" data-direct-download>Download Arya for Mac</a>`
       : '',
-    mobileURL ? button(esc(appStoreCampaignURL(mobileURL, 'site-home-assistant', mobileProviderToken)), 'App Store for iPhone and iPad', 'secondary hero-ios') : '',
+    mobileURL ? button(esc(appStoreCampaignURL(mobileURL, 'site-home-assistant', mobileProviderToken)), storeLabel, 'secondary hero-ios') : '',
   ].join('');
 
   return `<section class="hero">
@@ -331,8 +345,10 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
 <p class="hero-trust">${heroTrust}</p>
 <div class="actions hero-actions">${heroActions}</div>
 <p class="download-next" id="home-download-next" role="status" aria-live="polite" hidden></p>
-<p class="hero-meta">${releaseReady ? `<span id="hero-release">Free Mac download · ${minimumOS} or later · Apple silicon and Intel.</span>` : releaseLine}${browserEditor ? ` ${assistantCopy.hostedLimit}` : ''}</p>
+<p class="hero-meta">${releaseReady ? `<span id="hero-release">Free Mac download · Version ${version} · ${minimumOS} or later · Apple silicon and Intel.</span>` : releaseLine}</p>
+${brewRow}
 <div class="actions hero-links">${browserEditor ? `<a class="text-link" href="${browserEditor}" data-browser-cta>Open browser editor (no install)<span aria-hidden="true"> →</span></a>` : ''}${link('/download/', releaseReady ? 'All downloads' : 'Release status')}</div>
+${browserEditor ? `<p class="hero-note">${assistantCopy.hostedLimit}</p>` : ''}
 <ul class="craft-pills" aria-label="Editing workflow highlights">${heroCraft}</ul>
 </div>
 </div>
