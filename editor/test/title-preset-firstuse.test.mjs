@@ -71,7 +71,9 @@ for (const comp of [null, 'nested']) for (const activation of ['click', 'Enter',
   test(`actual preset ${JSON.stringify(activation)} selects only its committed title in ${comp ?? 'main'}`, async t => {
     const f = fixture(t, comp, { serverExtraTitle: true }), p = f.control.props
     assert.equal(p.role, 'button'); assert.equal(Number(p.tabIndex), 0)
-    assert.equal(p['aria-label'], 'Add Basic Title at the playhead')
+    assert.equal(p.title, 'Add Basic Title at the playhead')
+    assert.equal(p['aria-describedby'], 'titles-preset-hint')
+    assert.equal(p['aria-label'], undefined, 'visible preset text provides the accessible name without failing WCAG 2.5.3 Label in Name')
     let prevented = 0, stopped = 0
     const work = activation === 'click' ? p.onClick() : p.onKeyDown({ key: activation, repeat: false, preventDefault() { prevented++ }, stopPropagation() { stopped++ } })
     assert.equal(f.calls.length, 1); assert.equal(f.calls[0].ops[0].comp ?? null, comp)

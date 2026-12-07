@@ -393,11 +393,11 @@ async function addTitlePreset(preset) {
 function TitlesTab() {
   return html`
     <div class="tab-body">
-      <div class="hint">Drag onto the timeline, or click to add at the playhead.</div>
+      <div class="hint" id="titles-preset-hint">Drag onto the timeline, or click to add at the playhead.</div>
       <${BrowserSections} tab="titles" />
       <div class="preset-grid">
         ${TITLE_PRESETS.map(t => html`
-          <div class="preset title-preset" draggable="true" role="button" tabIndex="0" aria-label=${`Add ${t.name} at the playhead`}
+          <div class="preset title-preset" draggable="true" role="button" tabIndex="0" title=${`Add ${t.name} at the playhead`} aria-describedby="titles-preset-hint"
             onDragStart=${e => e.dataTransfer.setData('application/x-reel', JSON.stringify({ type: 'title', preset: true, text: t.text, title: t.title, set: t.set }))}
             onClick=${() => addTitlePreset(t)}
             onKeyDown=${e => {
@@ -406,7 +406,7 @@ function TitlesTab() {
                 if (!e.repeat) return addTitlePreset(t)
               }
             }}>
-            <div class="preset-art" style=${{ fontFamily: t.title.font, fontWeight: t.title.weight, color: t.title.gradient ? t.title.gradient[0] : t.title.color, background: t.title.plate ? '#222' : undefined }}>${t.text.split('\n')[0].slice(0, 14)}</div>
+            <div class="preset-art" aria-hidden="true" style=${{ fontFamily: t.title.font, fontWeight: t.title.weight, color: t.title.gradient ? t.title.gradient[0] : t.title.color, background: t.title.plate ? '#222' : undefined }}>${t.text.split('\n')[0].slice(0, 14)}</div>
             <div class="preset-name">${t.name} <span class="muted">${t.title.anim}</span></div>
           </div>`)}
       </div>
