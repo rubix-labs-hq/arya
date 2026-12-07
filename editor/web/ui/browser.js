@@ -222,7 +222,7 @@ function MediaCard({ p, src, asset }) {
       <div class=${`media-card ${sel ? 'sel' : ''}`} draggable="true" title=${display.tooltip}
         onDragStart=${e => dragMedia(e, src, asset)}
         onContextMenu=${e => showContext(e, mediaTarget(src, p.assets[src]), analyzeMenu(p, src))}>
-        <div role="button" tabIndex="0" aria-pressed=${sel} aria-label=${display.name}
+        <div role="button" tabIndex="0" aria-pressed=${sel}
           onKeyDown=${e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); set({ source: { src }, viewerMode: store.viewerMode }) } }}
           onDblClick=${() => openSource(src)}
           onClick=${selectCard}>
@@ -235,7 +235,7 @@ function MediaCard({ p, src, asset }) {
 
   return html`
     <div class=${`media-card ${sel ? 'sel' : ''}`} draggable="true" title=${display.tooltip}
-      tabIndex="0" role="button" aria-pressed=${sel} aria-label=${display.name}
+      tabIndex="0" role="button" aria-pressed=${sel}
       onKeyDown=${e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); set({ source: { src }, viewerMode: store.viewerMode }) } }}
       onDragStart=${e => dragMedia(e, src, asset)}
       onDblClick=${() => openSource(src)}

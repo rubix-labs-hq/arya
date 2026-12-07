@@ -20,6 +20,27 @@ test('Title presets preserve WCAG 2.5.3 Label in Name and mark decorative previe
   assert.match(browser, /<div class="preset-art" aria-hidden="true"/)
 })
 
+test('Media cards and Color clip strip buttons preserve WCAG 2.5.3 Label in Name', () => {
+  const browser = read('ui/browser.js')
+  assert.doesNotMatch(browser, /class=\$\{`media-card[\s\S]*?aria-label=\$\{display\.name\}/)
+  assert.doesNotMatch(browser, /<div role="button" tabIndex="0" aria-pressed=\$\{sel\} aria-label=\$\{display\.name\}/)
+  const color = read('ui/color.js')
+  assert.match(color, /const indexLabel = String\(i \+ 1\)\.padStart\(2, '0'\)/)
+  assert.match(color, /aria-label=\$\{`Clip \$\{indexLabel\} \$\{name\}/)
+  assert.match(color, /<span class="strip-meta"><b>\$\{indexLabel\}<\/b> <span class="strip-name">\$\{name\}<\/span>/)
+})
+
+test('Hosted browser editor hides dead Ask Arya actions in Media details and context menus', () => {
+  const mediaPage = read('ui/media-page.js')
+  assert.match(mediaPage, /s\.caps\.host === 'browser-local' \? null : html`<button class="ghost" onClick=/)
+  const assistantContext = read('ui/assistant-context.js')
+  assert.match(assistantContext, /export function contextItems\(target\) \{\s*if \(store\.caps\?\.host === 'browser-local'\) return \[\]/)
+  assert.match(assistantContext, /const items = \[\.\.\.ask, \.\.\.\(actions\.length \? \[\.\.\.\(ask\.length \? \[\{ sep: true \}\] : \[\]\), \.\.\.actions\] : \[\]\)\]\s*if \(!items\.length\) return/)
+  const nodeEditor = read('ui/color/node-editor.js')
+  assert.match(nodeEditor, /const ask = contextItems\(clipTarget\(clip, 'grade'/)
+  assert.match(nodeEditor, /\[\.\.\.ask, \.\.\.\(ask\.length \? \[\{ sep: true \}\] : \[\]\), \.\.\.nodeMenu/)
+})
+
 test('Browser project dialog keeps Saved projects list from shrinking to zero height inside flex modal', () => {
   const workspaceCSS = read('browser-local/workspace.css')
   assert.match(workspaceCSS, /\.browser-project-dialog > \* \{ flex-shrink: 0; \}/)

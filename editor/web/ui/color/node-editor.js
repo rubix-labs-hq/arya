@@ -291,7 +291,8 @@ export function NodeEditor({ clip }) {
     focus()
     if (n) selectNode(clip, n.id)
     const node = n ?? byId.get(sel)
-    openMenu(e.clientX, e.clientY, [...contextItems(clipTarget(clip, 'grade', { node: node?.id, scope: store.scopes.kind })), { sep: true }, ...nodeMenu(clip, node, nodeActions(clip, n?.id ?? sel))])
+    const ask = contextItems(clipTarget(clip, 'grade', { node: node?.id, scope: store.scopes.kind }))
+    openMenu(e.clientX, e.clientY, [...ask, ...(ask.length ? [{ sep: true }] : []), ...nodeMenu(clip, node, nodeActions(clip, n?.id ?? sel))])
   }
 
   const curve = (x1, y1, x2, y2) => {

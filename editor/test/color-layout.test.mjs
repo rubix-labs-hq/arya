@@ -59,7 +59,7 @@ test('clip strip cards are named buttons that show the clip name', () => {
   const tree = ClipStrip()
   assert.equal(tree.props.role, 'group')
   const cards = walk(tree).filter(n => n.type === 'button')
-  assert.deepEqual(cards.map(c => c.props['aria-label']), ['Clip 1, interview.mp4, graded', 'Clip 2, Adjustment, 2 corrector nodes'])
+  assert.deepEqual(cards.map(c => c.props['aria-label']), ['Clip 01 interview.mp4, graded', 'Clip 02 Adjustment, 2 corrector nodes'])
   assert.deepEqual(cards.map(c => c.props['aria-pressed']), [true, false])
   assert.deepEqual(cards.map(c => c.props.class), ['strip-clip on', 'strip-clip '])
   cards[1].props.onClick()
