@@ -62,6 +62,8 @@ export async function preparePublicOutput({ repoRoot = defaultRoot, outputRoot =
       : [...source.matchAll(/url\(\s*["']?([^"')\s]+)["']?\s*\)/gi)].map(match => match[1])
     for (const asset of assets) {
       if (/^(?:data:|https?:|blob:|#)/.test(asset)) continue
+      // Vercel serves the Web Analytics collector itself once Web Analytics is enabled for the project.
+      if (asset === '/_vercel/insights/script.js' && !target.startsWith('editor/')) continue
       const dependency = new URL(asset, `https://arya.invalid/${target}`).pathname.slice(1)
       if (!files.has(dependency)) throw Error(`Unmapped asset ${asset} in ${target}`)
     }
