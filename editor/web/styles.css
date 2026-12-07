@@ -618,7 +618,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, summary:focus-v
 @media (max-width: 1279px) { .topbar { gap: 8px; } }
 @media (max-width: 720px) {
   .app { --topbar-height: 88px; }
-  .topbar { grid-template-columns: minmax(100px, 1fr) auto; grid-template-rows: 44px 38px; height: var(--topbar-height); padding-bottom: 5px; column-gap: 8px; row-gap: 0; }
+  .topbar { grid-template-columns: minmax(100px, 1fr) auto; grid-template-rows: 44px 40px; height: var(--topbar-height); padding-bottom: 2px; column-gap: 8px; row-gap: 2px; }
   .workflow-pages { grid-column: 1 / -1; grid-row: 2; }
   .topbar-actions { grid-column: 2; grid-row: 1; }
 }
@@ -660,7 +660,8 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, summary:focus-v
   .audio-monitor { grid-column: 1; grid-row: 1; }
   .audio-monitor :is(.viewer-info, .viewer-bar, .viewer-stage, .src-scrub) { display: none; }
   .mixer-panel { grid-column: 1; grid-row: 2; }
-  .mixer { flex: none; height: clamp(300px, 49dvh, 410px); overflow-x: auto; scrollbar-width: thin; }
+  .mixer { flex: none; min-height: clamp(300px, 49dvh, 410px); height: auto; overflow-x: auto; scrollbar-width: thin; }
+  .mixer .fader-row { min-height: 120px; }
   .mixer .fader { height: auto; }
   .audio-tools { grid-column: 1; grid-row: 3; }
 }

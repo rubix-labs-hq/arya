@@ -83,6 +83,12 @@
 .phone-wide-card p { margin: 0; line-height: 1.5; }
 .phone-wide-card button { justify-self: start; min-height: 44px; margin-top: 6px; }
 
+@media (max-width: 720px) and (pointer: coarse) {
+  /* Touch targets raise the workflow tabs to 52px; grow row 2 so row 1 buttons never overlap them. */
+  .app:not(:has(> .main > .welcome)) { --topbar-height: 104px; }
+  .app:not(:has(> .main > .welcome)) .topbar { grid-template-rows: 44px 52px; row-gap: 4px; padding-bottom: 4px; }
+}
+
 @media (max-width: 480px) {
   /* <picture> in the top bar switches to the cut-A mark here. */
   .topbar .brand img { width: 24px; height: 24px; }

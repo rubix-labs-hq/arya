@@ -50,7 +50,7 @@ export function Num({ label, ariaLabel, value, step = 1, min, max, unit = '', di
 
   return html`
     <div class="field num">
-      <label onPointerDown=${startScrub} title=${`Drag to scrub (⇧ ×10, ⌥ fine).${refId ? ' ⌥-click: attach a reference to your assistant' : ''}`}>${label}</label>
+      <label onPointerDown=${startScrub} title=${`Drag to scrub (⇧ ×10, ⌥ fine).${refId && store.caps?.host !== 'browser-local' ? ' ⌥-click: attach a reference to your assistant' : ''}`}>${label}</label>
       <input aria-label=${ariaLabel ?? label} value=${text ?? shown} onFocus=${e => (setText(shown), e.target.select())} onInput=${e => setText(e.target.value)}
         onKeyDown=${e => {
           e.stopPropagation()
@@ -287,7 +287,7 @@ function CurveEditor({ clip }) {
   return html`
     <div class="curve" ref=${wrap}>
       <div class="row gap">
-        <select value=${active} onChange=${e => setProp(e.target.value)}>${props.map(pp => html`<option value=${pp}>${pp}</option>`)}</select>
+        <select aria-label="Animated property" value=${active} onChange=${e => setProp(e.target.value)}>${props.map(pp => html`<option value=${pp}>${pp}</option>`)}</select>
         ${selKey !== null && keys[selKey] ? html`<span class="muted">key ${selKey + 1}: ${keys[selKey][0].toFixed(2)}s = ${keys[selKey][1]} · ${Array.isArray(keys[selKey][2]) ? 'custom' : keys[selKey][2] ?? 'linear'}</span>` : html`<span class="muted">drag keys · right-click for easing</span>`}
       </div>
       <canvas ref=${cv} style=${{ width: '100%', height: `${H}px` }} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up} onContextMenu=${menu}></canvas>
@@ -373,7 +373,7 @@ function EffectsTab({ clip }) {
   const fx = clip.effects ?? []
 
   return html`
-    <div class="row gap"><select onChange=${e => e.target.value && (edit({ op: 'effect', id: clip.id, type: e.target.value }), (e.target.value = ''))}><option value="">+ Add effect…</option>${Object.keys(EFFECTS).map(k => html`<option value=${k}>${k}</option>`)}</select></div>
+    <div class="row gap"><select aria-label="Add effect" onChange=${e => e.target.value && (edit({ op: 'effect', id: clip.id, type: e.target.value }), (e.target.value = ''))}><option value="">+ Add effect…</option>${Object.keys(EFFECTS).map(k => html`<option value=${k}>${k}</option>`)}</select></div>
     <${Prop} clip=${clip} prop="blur" label="Blur (animatable)" step=${0.5} min=${0} digits=${1} />
     ${fx.map((e, i) => html`
       <${Section} title=${e.type} extra=${html`<span class="row gap"><input type="checkbox" aria-label=${`Enable ${e.type}`} checked=${e.enabled !== false} onClick=${ev => ev.stopPropagation()} onChange=${ev => edit({ op: 'effect', id: clip.id, index: i, enabled: ev.target.checked })} /><button class="ghost tiny" onClick=${ev => (ev.stopPropagation(), edit({ op: 'effect', id: clip.id, remove: i }))}>✕</button></span>`}>
@@ -525,7 +525,7 @@ function ProjectInspector() {
       </select></div>
       <div class="field"><label>Frame rate</label><select value=${p.fps} onChange=${e => edit({ op: 'project', set: { fps: Number(e.target.value) } })}>${[23.976, 24, 25, 29.97, 30, 50, 59.94, 60].map(f => html`<option value=${f}>${f}</option>`)}</select></div>
       <div class="field"><label>Background</label><input type="color" value=${p.background ?? '#000000'} onChange=${e => edit({ op: 'project', set: { background: e.target.value } })} /></div>
-      <div class="hint">Select a clip to edit it. ⌥-click anything to send it to your assistant.</div>
+      <div class="hint">${store.caps?.host === 'browser-local' ? 'Select a clip to edit it.' : 'Select a clip to edit it. ⌥-click anything to send it to your assistant.'}</div>
     </div>
   `
 }

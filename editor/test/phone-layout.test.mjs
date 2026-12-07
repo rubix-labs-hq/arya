@@ -80,7 +80,8 @@ test('phone Audio gives the mixer content height and keeps its channels scrollab
   assert.match(phone, /\.page\.audio \.audio-top \{ flex: none; min-height: 0;.*grid-template-rows: auto auto minmax\(220px, auto\);/)
   assert.match(phone, /\.audio-monitor :is\(\.viewer-info, \.viewer-bar, \.viewer-stage, \.src-scrub\) \{ display: none; \}/)
   assert.doesNotMatch(phone, /\.transport.*display: none/, 'timecode and playback stay available')
-  assert.match(phone, /\.mixer \{ flex: none; height: clamp\(300px, 49dvh, 410px\); overflow-x: auto; scrollbar-width: thin; \}/)
+  assert.match(phone, /\.mixer \{ flex: none; min-height: clamp\(300px, 49dvh, 410px\); height: auto; overflow-x: auto; scrollbar-width: thin; \}/)
+  assert.match(phone, /\.mixer \.fader-row \{ min-height: 120px; \}/)
   assert.match(phone, /\.mixer \.fader \{ height: auto; \}/, 'vertical sliders stretch inside their row without inflating intrinsic height')
 })
 

@@ -466,6 +466,7 @@
   /* The button fills the first row of the phone top bar, so it draws no frame against the page tabs under it.
      Open or working, it shows a fill set 4px inside the 44px target instead. */
   .topbar .assistant-entry, .topbar .assistant-entry.on, .topbar .assistant-entry[data-state="working"], .topbar .assistant-entry:hover:not(:disabled) { border-color: transparent; background: transparent; isolation: isolate; }
+  .topbar .assistant-entry.hosted { border-color: transparent; background: transparent; }
   .topbar .assistant-entry:is(.on, [data-state="working"])::before { content: ''; position: absolute; z-index: -1; inset: 4px; border-radius: 8px; background: var(--selection-fill); }
 }
 @media (max-width: 720px) and (max-height: 580px) and (orientation: portrait) {
