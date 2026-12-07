@@ -779,17 +779,22 @@ struct NativeAssistantPanel: View {
             NativeAssistantApplyingCard(applying: applying, dismiss: { assistant.dismissApplyFailure() })
                 .transition(.opacity)
         }
-        if assistant.lastChange != nil && !assistant.isWorking && (assistant.applyingProposal.map { $0.finished } ?? true) && !assistant.canUndoLastChange(version: model.version) {
+        // A run the card has undone and the project then moved past needs no note: its Redo is gone, as in the editor.
+        if let change = assistant.lastChange, change.undoneVersion == nil, !assistant.isWorking, assistant.applyingProposal.map({ $0.finished }) ?? true,
+           assistant.cardChange(version: model.version) == nil {
             Text("Can't undo this run: the project changed after it. Use Undo in the editor.")
                 .font(.caption).foregroundStyle(NativeEditorStyle.muted).fixedSize(horizontal: false, vertical: true)
         }
-        if assistant.canUndoLastChange(version: model.version) || !model.changeReceipts.isEmpty {
+        if assistant.cardChange(version: model.version) != nil || !model.changeReceipts.isEmpty {
             resultCard.id("receipts").transition(NativeMotion.rise(reduceMotion: reduceMotion))
         }
     }
 
     private var resultCard: some View {
-        let undoable = assistant.lastChange.flatMap { assistant.canUndoLastChange(version: model.version) ? $0 : nil }
+        // The run the card holds: Undo reverses it and, once undone, Redo brings it back.
+        let undoable = assistant.cardChange(version: model.version)
+        // Undone on the card and not yet redone. The card keeps the run and says where it stands.
+        let undone = undoable?.undoneVersion != nil
         // The card describes what its Undo reverses. "Undo this change" restores the project from
         // before the whole run, so the headline, the count and the rows come from the run's two
         // snapshots, however many commits it made. Without that Undo the card is about the latest
@@ -804,11 +809,14 @@ struct NativeAssistantPanel: View {
         let rows = latest.map(NativeAssistantChangeText.rows) ?? []
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(NativeEditorStyle.success).accessibilityHidden(true)
+                Image(systemName: undone ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
+                    .foregroundStyle(undone ? NativeEditorStyle.muted : NativeEditorStyle.success).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(sentence).font(.callout.weight(.semibold)).foregroundStyle(NativeEditorStyle.text)
+                    Text(sentence).font(.callout.weight(.semibold)).foregroundStyle(undone ? NativeEditorStyle.muted : NativeEditorStyle.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    if sentence != kind {
+                    if undone {
+                        Text("Undone. Redo brings it back.").font(.caption).foregroundStyle(NativeEditorStyle.muted)
+                    } else if sentence != kind {
                         Text(kind).font(.caption).foregroundStyle(NativeEditorStyle.muted)
                     }
                 }
@@ -832,8 +840,8 @@ struct NativeAssistantPanel: View {
             }
             // Side by side where both fit. A narrow pane stacks them, so no title is cut short.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { resultActions(canUndo: undoable != nil, changed: changed) }
-                VStack(alignment: .leading, spacing: 8) { resultActions(canUndo: undoable != nil, changed: changed) }
+                HStack(spacing: 8) { resultActions(run: undoable, changed: undone ? [] : changed) }
+                VStack(alignment: .leading, spacing: 8) { resultActions(run: undoable, changed: undone ? [] : changed) }
             }
             .buttonStyle(NativeSecondaryButtonStyle())
             if !model.changeReceipts.isEmpty {
@@ -852,10 +860,19 @@ struct NativeAssistantPanel: View {
         .accessibilityElement(children: .contain).accessibilityLabel("Assistant changes")
     }
 
-    @ViewBuilder private func resultActions(canUndo: Bool, changed: [NativeChangeReceipt.Clip]) -> some View {
-        if canUndo {
+    /// Undo for the run the card holds, Redo once that Undo has run, and the layers to select.
+    /// Both buttons are off for the moment their own move is being saved.
+    @ViewBuilder private func resultActions(run: NativeAssistantChange?, changed: [NativeChangeReceipt.Clip]) -> some View {
+        if let run, run.undoneVersion != nil {
+            Button { Task { await assistant.redoLastChange() } } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
+                .help("Bring this assistant change back. Undo on this card reverses it again.")
+                .disabled(!assistant.canRedoLastChange(version: model.version) || assistant.movingLastChange)
+                .accessibilityLabel("Redo this change")
+                .accessibilityIdentifier("editor.assistant.redoChange")
+        } else if run != nil {
             Button { Task { await assistant.undoLastChange() } } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
-                .help("Restore the project from before this assistant change. Undo restores it again.")
+                .help("Restore the project from before this assistant change. Redo on this card brings it back.")
+                .disabled(!assistant.canUndoLastChange(version: model.version) || assistant.movingLastChange)
                 .accessibilityLabel("Undo this change")
                 .accessibilityIdentifier("editor.assistant.undoChange")
         } else if !model.changeReceipts.isEmpty {

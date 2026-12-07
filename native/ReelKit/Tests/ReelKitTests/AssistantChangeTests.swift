@@ -162,6 +162,83 @@ final class AssistantChangeTests: XCTestCase {
         XCTAssertEqual(redone, second, "and so is Redo")
     }
 
+    /// Undo on the result card becomes Redo. Redo brings the change back as a history move, and
+    /// Undo after it goes back the same way, so pressing the two any number of times adds nothing
+    /// to Undo history and the editor's own Undo and Redo still walk every project.
+    func testRedoAfterRestoringAnAssistantChangeAddsNoHistory() async throws {
+        func current() async throws -> String { let project = await backend.currentProject(); return try XCTUnwrap(project) }
+        func edit(_ opacity: Double) async throws -> String {
+            _ = try await call("POST", "/api/ops", JSON.object([("ops", .array([.object([("op", "update"), ("id", "c1"), ("set", .object([("opacity", .number(opacity))]))])])), ("who", "agent")]).text)
+            return try await current()
+        }
+        let before = try await current()
+        let middle = try await edit(0.5)
+        let after = try await edit(0.25)
+        // Undo on the card: the run's two edits go back as one new edit.
+        _ = try await backend.restoreAssistantChange(before, expected: after, line: "Undo assistant change")
+        let undone = try await current()
+        XCTAssertEqual(undone, before)
+        // Redo on the card.
+        let undoneVersion = await backend.currentVersion()
+        let redoneVersion = try await backend.restoreAssistantChange(after, expected: before, line: "Redo assistant change", historyMove: true)
+        XCTAssertEqual(redoneVersion, undoneVersion + 1, "Redo is one saved move")
+        let redone = try await current()
+        XCTAssertEqual(redone, after)
+        let owners = await backend.commitOwners(after: undoneVersion)
+        XCTAssertEqual(owners, ["you"])
+        // Undo and Redo on the card again, as often as the user likes.
+        for _ in 0..<3 {
+            _ = try await backend.restoreAssistantChange(before, expected: after, line: "Undo assistant change")
+            let again = try await current()
+            XCTAssertEqual(again, before)
+            _ = try await backend.restoreAssistantChange(after, expected: before, line: "Redo assistant change", historyMove: true)
+            let back = try await current()
+            XCTAssertEqual(back, after)
+        }
+        // The editor's Undo still walks the run's own edits, with no extra copies between them.
+        _ = try await call("POST", "/api/undo", "{}")
+        let first = try await current()
+        XCTAssertEqual(first, middle)
+        _ = try await call("POST", "/api/undo", "{}")
+        let second = try await current()
+        XCTAssertEqual(second, before)
+        _ = try await call("POST", "/api/redo", "{}"); _ = try await call("POST", "/api/redo", "{}")
+        let top = try await current()
+        XCTAssertEqual(top, after)
+        // Redo is refused once the project has moved on from the card's Undo.
+        _ = try await backend.restoreAssistantChange(before, expected: after, line: "Undo assistant change")
+        _ = try await edit(0.75)
+        do { _ = try await backend.restoreAssistantChange(after, expected: before, line: "Redo assistant change", historyMove: true); XCTFail("should refuse a changed project") } catch {}
+    }
+
+    /// The same for a request where the assistant only pressed Undo: the card's Undo is a Redo
+    /// move, and the card's Redo is the Undo move that puts history back as the request left it.
+    func testRedoAfterRestoringAnAssistantHistoryMove() async throws {
+        func current() async throws -> String { let project = await backend.currentProject(); return try XCTUnwrap(project) }
+        let first = try await current()
+        for opacity in [0.5, 0.25] {
+            _ = try await call("POST", "/api/ops", JSON.object([("ops", .array([.object([("op", "update"), ("id", "c1"), ("set", .object([("opacity", .number(opacity))]))])])), ("who", "agent")]).text)
+        }
+        let third = try await current()
+        _ = try await backend.handleAssistant(method: "POST", path: "/api/undo", body: #"{"who":"agent"}"#)
+        let second = try await current()
+        // The card's Undo, then its Redo, then both again.
+        for _ in 0..<2 {
+            _ = try await backend.restoreAssistantChange(third, expected: second, line: "Undo assistant change", historyMove: true)
+            let undone = try await current()
+            XCTAssertEqual(undone, third)
+            _ = try await backend.restoreAssistantChange(second, expected: third, line: "Redo assistant change", historyMove: true)
+            let redone = try await current()
+            XCTAssertEqual(redone, second)
+        }
+        _ = try await call("POST", "/api/redo", "{}")
+        let ahead = try await current()
+        XCTAssertEqual(ahead, third, "the Redo step the assistant's Undo left is still there")
+        _ = try await call("POST", "/api/undo", "{}"); _ = try await call("POST", "/api/undo", "{}")
+        let bottom = try await current()
+        XCTAssertEqual(bottom, first, "and Undo still reaches the first project")
+    }
+
     func testHistoryChangeTitlesCountTheNetMove() {
         XCTAssertEqual(ReelBackend.historyChangeTitle(moves: ["undo"]), "Undid 1 edit")
         XCTAssertEqual(ReelBackend.historyChangeTitle(moves: ["undo", "undo", "undo", "redo"]), "Undid 2 edits")

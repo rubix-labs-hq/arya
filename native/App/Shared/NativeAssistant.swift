@@ -167,6 +167,8 @@ final class NativeAssistant: ObservableObject {
     @Published private(set) var proposal: NativeAssistantProposal?
     @Published private(set) var applyingProposal: NativeAssistantApplying?
     @Published private(set) var lastChange: NativeAssistantChange?
+    /// True while Undo or Redo on the result card is being saved.
+    @Published private(set) var movingLastChange = false
     /// Whether the latest finished request changed the project; nil when that is not known.
     @Published private(set) var lastRunEdited: Bool?
     @Published private(set) var suggestions: [NativeAssistantSuggestion] = []
@@ -3296,11 +3298,15 @@ struct NativeAssistantChange: Identifiable {
     let kind: String
     let before: String
     let after: String
-    let afterVersion: Int
+    /// The version the change left the project at. Redo on the card moves it to the new version.
+    var afterVersion: Int
     let edits: Int
     let safe: Bool
     /// For kind "history", the assistant's Undo and Redo presses in order.
     var moves: [String] = []
+    /// Set by Undo on the card: the version that Undo left the project at. Redo is offered while
+    /// the project is still at that version.
+    var undoneVersion: Int?
 }
 
 struct NativeAssistantSuggestion: Identifiable, Hashable {
@@ -3472,21 +3478,65 @@ extension NativeAssistant {
 
     /// Whether "Undo this change" can restore the project from before the latest assistant change.
     func canUndoLastChange(version: Int) -> Bool {
-        guard let change = lastChange, change.safe, !isWorking, applyingProposal.map({ $0.finished }) ?? true,
+        guard let change = lastChange, change.safe, change.undoneVersion == nil, !isWorking, applyingProposal.map({ $0.finished }) ?? true,
               session?.backend.map(ObjectIdentifier.init) == change.backend else { return false }
         return version == change.afterVersion
     }
 
+    /// Whether Redo on the card can bring back the assistant change its Undo just reversed.
+    func canRedoLastChange(version: Int) -> Bool {
+        guard let change = lastChange, change.safe, let undone = change.undoneVersion, !isWorking, applyingProposal.map({ $0.finished }) ?? true,
+              session?.backend.map(ObjectIdentifier.init) == change.backend else { return false }
+        return version == undone
+    }
+
+    /// True between Undo or Redo on the card being pressed and the editor showing the project it
+    /// saved. The card keeps the change and turns its button off for that moment, so it never
+    /// flashes "the project changed" about its own move.
+    func lastChangeSettling(version: Int) -> Bool {
+        guard let change = lastChange, change.safe, session?.backend.map(ObjectIdentifier.init) == change.backend else { return false }
+        return movingLastChange || version < (change.undoneVersion ?? change.afterVersion)
+    }
+
+    /// The run the result card is about: one its Undo can reverse, one its Redo can bring back,
+    /// or one moving between the two.
+    func cardChange(version: Int) -> NativeAssistantChange? {
+        canUndoLastChange(version: version) || canRedoLastChange(version: version) || lastChangeSettling(version: version) ? lastChange : nil
+    }
+
     func undoLastChange() async {
-        guard let change = lastChange, let session, let backend = session.backend else { return }
+        guard !movingLastChange, let change = lastChange, let session, let backend = session.backend else { return }
         guard canUndoLastChange(version: await backend.currentVersion()) else {
             session.nativeEditor.status = "Can't undo this run: the project changed after it. Use Undo in the editor."
             return
         }
+        movingLastChange = true
+        defer { movingLastChange = false }
         do {
-            _ = try await backend.restoreAssistantChange(change.before, expected: change.after, line: "Undo assistant change", historyMove: change.kind == "history")
-            lastChange = nil
+            let version = try await backend.restoreAssistantChange(change.before, expected: change.after, line: "Undo assistant change", historyMove: change.kind == "history")
+            // The change stays on the card with the same identity, so its Undo can become Redo.
+            guard lastChange?.id == change.id, self.session?.backend === backend else { return }
+            lastChange?.undoneVersion = version
             if applyingProposal?.finished == true { applyingProposal = nil }
+        } catch { session.nativeEditor.status = error.localizedDescription }
+    }
+
+    /// Brings back the change that Undo on the card reversed. Nothing else has happened since
+    /// that Undo, so the change is one step away in history and comes back as a history move:
+    /// pressing Undo and Redo on the card any number of times adds no edits to Undo history.
+    func redoLastChange() async {
+        guard !movingLastChange, let change = lastChange, let session, let backend = session.backend else { return }
+        guard canRedoLastChange(version: await backend.currentVersion()) else {
+            session.nativeEditor.status = "Can't redo this run: the project changed after its Undo."
+            return
+        }
+        movingLastChange = true
+        defer { movingLastChange = false }
+        do {
+            let version = try await backend.restoreAssistantChange(change.after, expected: change.before, line: "Redo assistant change", historyMove: true)
+            guard lastChange?.id == change.id, self.session?.backend === backend else { return }
+            lastChange?.afterVersion = version
+            lastChange?.undoneVersion = nil
         } catch { session.nativeEditor.status = error.localizedDescription }
     }
 
