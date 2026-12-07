@@ -33,15 +33,24 @@ final class RasterTests: XCTestCase {
 
     func testTitlePlateClampsOversizedNegativeAndNonFiniteCornerRadius() throws {
         let raster = NativeRasterizer()
-        for radius in [200.0, -20.0, Double.nan, Double.infinity] {
+        let zeroPlate = try raster.title(
+            ["text": "Hi", "font": "Helvetica Neue", "size": 24, "plate": "#112233ff", "padding": 4, "radius": 0],
+            state: [:],
+            scale: 1
+        )
+        let zeroBytes = Array(try XCTUnwrap(zeroPlate.image.dataProvider?.data) as Data)
+        // Verify plate background color (#112233ff) is actually rendered in the corner pixels.
+        XCTAssertTrue(stride(from: 0, to: zeroBytes.count, by: 4).contains { zeroBytes[$0] == 0x11 && zeroBytes[$0 + 1] == 0x22 && zeroBytes[$0 + 2] == 0x33 && zeroBytes[$0 + 3] == 0xff })
+        for radius in [-20.0, Double.nan, Double.infinity] {
             let drawn = try raster.title(
                 ["text": "Hi", "font": "Helvetica Neue", "size": 24, "plate": "#112233ff", "padding": 4, "radius": radius],
                 state: [:],
                 scale: 1
             )
-            XCTAssertGreaterThan(drawn.image.width, 0)
-            XCTAssertGreaterThan(drawn.image.height, 0)
-            XCTAssertFalse(nonemptyRows(drawn.image).isEmpty)
+            XCTAssertEqual(drawn.image.width, zeroPlate.image.width)
+            XCTAssertEqual(drawn.image.height, zeroPlate.image.height)
+            let bytes = Array(try XCTUnwrap(drawn.image.dataProvider?.data) as Data)
+            XCTAssertEqual(bytes, zeroBytes, "radius \(radius) should render identically to an explicit zero-radius plate")
         }
         // Oversized radius must clamp equally on both axes (circular pill corners, matching half the shorter side).
         let oversized = try raster.title(

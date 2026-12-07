@@ -111,10 +111,6 @@ public enum NativeAudioMixer {
         var ranges:[String:(Double,Double)]=[:]
         collect(buses,into:&ranges)
         for (src,range) in ranges {
-            if range.1 <= range.0 {
-                sources[src] = NativeAudioProcessing.PCM(channels: [[], []], rate: rate)
-                continue
-            }
             let audio = try await NativeAudioProcessing.decode(folder.resolve(src), rate: rate, from: range.0, duration: range.1-range.0, emptyPastEnd: true)
             sources[src] = audio
         }
@@ -214,11 +210,13 @@ private struct MixContext {
                     let start = item["from"] as? Double ?? from, end = item["to"] as? Double ?? from
                     // A reversed leaf starts at its latest source second and reads backwards.
                     let sourceIn = item["sourceIn"] as? Double ?? 0, speed = (item["speed"] as? Double ?? 1) * (item["reverse"] as? Bool == true ? -1 : 1)
+                    guard source.count > 0 else { continue }
                     let a = max(0, Int(ceil((start-from)*Double(rate)))), b = min(count, Int(ceil((end-from)*Double(rate))))
                     if b > a { for i in a..<b {
                         if i % 8192 == 0 { try Task.checkCancellation() }
-                        let p = (sourceIn - (sourceOffsets[src] ?? 0) + (time(i)-start)*speed)*Double(rate), k = Int(floor(p)), f = Float(p-Double(k))
-                        guard k >= 0, k < source.count else { continue }
+                        let p = (sourceIn - (sourceOffsets[src] ?? 0) + (time(i)-start)*speed)*Double(rate)
+                        guard p.isFinite, p >= 0, p < Double(source.count) else { continue }
+                        let k = Int(floor(p)), f = Float(p-Double(k))
                         for ch in 0..<2 { let data = source.channels[min(ch,source.channels.count-1)]; signal[ch][i] = data[k] + (data[min(k+1,data.count-1)]-data[k])*f }
                     } }
                 }

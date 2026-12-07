@@ -151,7 +151,14 @@ extension ReelMetalRenderer {
                 let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings); input.expectsMediaDataInRealTime = false
                 guard writer.canAdd(input) else { throw ReelRenderingError("could not add native audio encoder") }; writer.add(input); audioInput = input
             }
-            let exportDuration = audioOnly ? (to - from) : Double(frames) / fps
+            let exportDurationTime: CMTime
+            if audioOnly {
+                let rawSamples = ceil((to - from) * 48000)
+                guard rawSamples.isFinite, rawSamples >= 1, rawSamples <= Double(Int64.max / 4) else { throw ReelRenderingError("invalid export range") }
+                exportDurationTime = CMTime(value: Int64(rawSamples), timescale: 48000)
+            } else {
+                exportDurationTime = CMTime(seconds: Double(frames) / fps, preferredTimescale: 600000)
+            }
             guard writer.startWriting() else { throw writer.error ?? ReelRenderingError("could not start native export") }
             writer.startSession(atSourceTime: .zero)
             do {
@@ -159,7 +166,7 @@ extension ReelMetalRenderer {
                     if let audio, let audioInput {
                         let audioProgress: (@Sendable (Double) -> Void)? = audioOnly ? progress : nil
                         group.addTask {
-                            try await appendNativeAudio(audio, to: audioInput, writer: writer, duration: exportDuration, progress: audioProgress)
+                            try await appendNativeAudio(audio, to: audioInput, writer: writer, duration: exportDurationTime, progress: audioProgress)
                         }
                     }
                     if let video, let adaptor {
@@ -183,7 +190,7 @@ extension ReelMetalRenderer {
                         throw error
                     }
                 }
-                writer.endSession(atSourceTime: CMTime(seconds: exportDuration, preferredTimescale: 600000))
+                writer.endSession(atSourceTime: exportDurationTime)
                 _ = try folder.output(part.path)
                 // A task cancelled before this point runs onCancel first, and finishWriting on a
                 // cancelled writer raises an Objective-C exception that ends the app.
@@ -243,21 +250,24 @@ final class NativeWriterFinishGate: @unchecked Sendable {
     }
 }
 
-private func appendNativeAudio(_ url: URL, to input: AVAssetWriterInput, writer: AVAssetWriter, duration: Double, progress: (@Sendable (Double) -> Void)? = nil) async throws {
+private func appendNativeAudio(_ url: URL, to input: AVAssetWriterInput, writer: AVAssetWriter, duration: CMTime, progress: (@Sendable (Double) -> Void)? = nil) async throws {
     let asset = AVURLAsset(url: url)
     guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw ReelRenderingError("mixed audio file has no audio track") }
     let reader = try AVAssetReader(asset: asset), output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false])
-    reader.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 48000)); reader.add(output)
+    reader.timeRange = CMTimeRange(start: .zero, duration: duration); reader.add(output)
     guard reader.startReading() else { throw reader.error ?? ReelRenderingError("could not read mixed audio") }
     defer { reader.cancelReading() }
+    let durationSeconds = duration.seconds
     while let sample = output.copyNextSampleBuffer() {
         try Task.checkCancellation()
         while !input.isReadyForMoreMediaData { try Task.checkCancellation(); if writer.status != .writing { throw writer.error ?? ReelRenderingError("native audio encoder failed") }; try await Task.sleep(nanoseconds: 1_000_000) }
         guard input.append(sample) else { throw writer.error ?? ReelRenderingError("native encoder rejected mixed audio") }
-        if let progress, duration > 0 {
+        if let progress, durationSeconds.isFinite, durationSeconds > 0 {
             let pts = CMSampleBufferGetPresentationTimeStamp(sample)
             if pts.isNumeric, pts.seconds.isFinite {
-                progress(min(0.99, max(0, pts.seconds / duration)))
+                let sampleEnd = pts.seconds + CMSampleBufferGetDuration(sample).seconds
+                let position = sampleEnd.isFinite ? sampleEnd : pts.seconds
+                progress(min(0.99, max(0, position / durationSeconds)))
             }
         }
     }

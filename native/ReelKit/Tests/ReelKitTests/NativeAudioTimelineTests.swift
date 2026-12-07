@@ -333,5 +333,38 @@ final class NativeAudioTimelineTests: XCTestCase {
             _ = try await NativeAudioMixer.render(plan: missingPlan, folder: folder)
             XCTFail("missing audio source must fail")
         } catch {}
+
+        // Malformed negative reverse plans must throw rather than trapping or bypassing missing-file checks.
+        for (src, sourceIn) in [("media/short.wav", -1e20), ("media/missing.wav", -1.0)] {
+            let invalidReverse = JSON(any: [
+                "from": 0.0,
+                "to": 0.2,
+                "rate": 48000,
+                "buses": [[
+                    "id": "A1",
+                    "gain": 1.0,
+                    "pan": 0.0,
+                    "chain": [],
+                    "items": [[
+                        "id": "c4",
+                        "kind": "leaf",
+                        "src": src,
+                        "from": 0.0,
+                        "to": 0.2,
+                        "sourceIn": sourceIn,
+                        "speed": 1.0,
+                        "reverse": true,
+                        "chain": [],
+                        "gain": ["from": 0.0, "step": 0.02, "values": [1.0]],
+                        "pan": ["from": 0.0, "step": 0.02, "values": [0.0]],
+                    ]],
+                ]],
+                "master": ["gain": 1.0, "chain": []],
+            ])
+            do {
+                _ = try await NativeAudioMixer.render(plan: invalidReverse, folder: folder)
+                XCTFail("malformed negative reverse plan for \(src) must fail")
+            } catch {}
+        }
     }
 }
