@@ -467,7 +467,7 @@ struct NativeProView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Arya Pro").font(.largeTitle.weight(.bold)).foregroundStyle(NativeEditorStyle.text)
-            Text(reason ?? "Editing and 1080p export stay free, with no watermark, no ads and no account. Pro adds professional delivery across iPhone, iPad and Mac.")
+            Text(reason ?? "Editing and 1080p export stay free, with no watermark, no ads and no account. Arya Pro adds 4K to 8K, Apple ProRes and HDR10/HLG export across iPhone, iPad and Mac.")
                 .font(.body).foregroundStyle(NativeEditorStyle.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -661,7 +661,7 @@ struct NativeProView: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("pro.trialSummary")
                     } else if product.plan == .lifetime {
-                        Text("One-time payment · yours to keep · never renews").font(.subheadline).foregroundStyle(NativeEditorStyle.muted)
+                        Text("One-time purchase · does not renew").font(.subheadline).foregroundStyle(NativeEditorStyle.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let monthlyEq {

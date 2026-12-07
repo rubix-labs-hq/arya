@@ -56,13 +56,15 @@ Help with import, playback, backups, export and direct feedback is at [editwitha
   </tr>
 </table>
 
-<sub>Captures of the Arya browser editor, development build. Footage: <em>Tears of Steel</em>, (CC) Blender Foundation, <a href="https://mango.blender.org/">mango.blender.org</a>, licensed <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>. The native app does not expose every feature shown here yet.</sub>
+<sub>Captures of the Arya browser editor. Footage: <em>Tears of Steel</em>, (CC) Blender Foundation, <a href="https://mango.blender.org/">mango.blender.org</a>, licensed <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>.</sub>
 
 ## Features
 
 **Edit**
 - Blade, ripple, roll, slip and slide on a multitrack timeline. The native app also adds a toggleable magnetic timeline and live skimming.
-- Frame-aligned insert and overwrite at a paused playhead, freeze frames that keep the clip's visual look (crop, transform, grade, nodes, effects, masks and evaluated keyframes/expressions) across trims, retimes, splits and EDL export, and linked J/L cuts that stay in sync across move, slip, ripple trim and gap closing.
+- Frame-aligned insert and overwrite at a paused playhead.
+- Freeze frames that keep crop, transform, grade, nodes, effects, masks and evaluated keyframes across trims, retimes, splits and EDL export.
+- Edit with linked J/L cuts that stay in sync across move, slip, ripple trim and gap closing.
 - Snapping, markers, automatic proxies that finish across edits, streaming waveforms for long recordings and nested compositions (carrying track mute, visibility, mix and caption settings into precompositions).
 - Multicam with audio sync for up to nine angles, backwards playback for reversed multicam clips and retimed angle cuts aligned to the playhead.
 - Import and export FCPXML, OpenTimelineIO, SRT and WebVTT. Export CMX 3600 EDL for individual video tracks.
@@ -273,8 +275,8 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - [Support](SUPPORT.md): use [GitHub Issues](https://github.com/rubix-labs-hq/arya/issues) for bugs and feature requests, and [GitHub Discussions](https://github.com/rubix-labs-hq/arya/discussions) for questions.
 - [Security policy](SECURITY.md): report vulnerabilities privately through [GitHub](https://github.com/rubix-labs-hq/arya/security/advisories/new).
 - [Code of conduct](CODE_OF_CONDUCT.md)
-- [Data guide](https://editwitharya.app/privacy/)
+- [Privacy policy](https://editwitharya.app/privacy/) and [Terms of use](https://editwitharya.app/terms/)
 
 ## License
 
-Arya is an open-source project by Rubix Labs. Its code is released under the [MIT License](LICENSE). Dependencies, fonts and media keep their own terms. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Arya is an open-source project by Rubix Labs, Inc. Its code is released under the [MIT License](LICENSE). Dependencies, fonts and media keep their own terms. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

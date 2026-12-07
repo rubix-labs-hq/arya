@@ -34,6 +34,7 @@ The Mac download and the browser editor are free and never need Arya Pro. There 
 - [Help](https://editwitharya.app/help/): Import, playback, backups, export and issue reporting.
 - [Support and tips](https://editwitharya.app/support/): Optional one-time website tips. Arya Pro is bought in the App Store edition, not on this page.
 - [Privacy](https://editwitharya.app/privacy/): Local storage, optional services and payment processing.
+- [Terms of use](https://editwitharya.app/terms/): Software license, third-party AI provider responsibility and liability limits.
 
 ## Guides and comparisons
 

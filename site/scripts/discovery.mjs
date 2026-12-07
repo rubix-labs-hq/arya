@@ -4,7 +4,7 @@ import { safeDestination, releaseDestination, mobileReleaseDestination } from '.
 import { launchFilmCopy, proCopy, storeScope } from './product-home.mjs';
 
 const breadcrumbNames = { download: 'Downloads', install: 'Install', help: 'Help', support: 'Support',
-  privacy: 'Privacy policy', project: 'Project status',
+  privacy: 'Privacy policy', terms: 'Terms of use', project: 'Project status',
   mac: 'Arya for Mac', ios: 'iPhone and iPad', 'ai-editor': 'AI video editor',
   compare: 'Compare editors', shorts: 'Shorts and captions', figma: 'Figma to video' };
 const plainText = html => String(html)
@@ -22,14 +22,14 @@ export function structuredMetadata(config, { canonical, title, description, imag
   const publisher = { '@id': `${root}#publisher` };
   const offer = { '@type': 'Offer', price: '0', priceCurrency: 'USD', availability: 'https://schema.org/InStock' };
   const graph = [
-    { '@type': 'Organization', '@id': publisher['@id'], name: 'Rubix Labs', url: root,
+    { '@type': 'Organization', '@id': publisher['@id'], name: 'Rubix Labs, Inc.', url: root,
       logo: { '@type': 'ImageObject', url: iconURL, contentUrl: iconURL, width: 1024, height: 1024 },
       contactPoint: { '@type': 'ContactPoint', contactType: 'technical support', url: new URL('/help/', root).href },
       ...(source ? { sameAs: [source] } : {}) },
     { '@type': 'WebSite', '@id': `${root}#website`, name: 'Arya', url: root, inLanguage: 'en', publisher },
     { '@type': 'WebPage', '@id': canonical, url: canonical, name: title, description,
       isPartOf: { '@id': `${root}#website` }, inLanguage: 'en',
-      ...(route === 'privacy' ? { dateModified: '2026-12-04' } : {}),
+      ...(route === 'privacy' || route === 'terms' ? { dateModified: '2026-12-07' } : {}),
       ...(image ? { primaryImageOfPage: { '@type': 'ImageObject', url: image.url, contentUrl: image.url, width: image.width, height: image.height } } : {}) },
   ];
   // Breadcrumb names match the labels visitors see in the header and footer navigation.
@@ -159,6 +159,7 @@ export async function writeDiscoveryFiles(root, config) {
     ['Help', '/help/', 'Import, playback, backups, export and issue reporting.'],
     ['Support and tips', '/support/', pro ? `Optional one-time website tips. Arya Pro is bought ${scope.macPro ? 'in the App Store edition' : 'in the iPhone and iPad apps'}, not on this page.` : 'Optional one-time support.'],
     ['Privacy', '/privacy/', 'Local storage, optional services and payment processing.'],
+    ['Terms of use', '/terms/', 'Software license, third-party AI provider responsibility and liability limits.'],
   ].map(([name, path, detail]) => `- [${name}](${url(path)}): ${detail}`).join('\n');
   const guideLinks = [
     ['Arya for Mac', '/mac/', 'Free open-source Mac video editor features, formats and requirements.'],

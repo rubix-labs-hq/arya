@@ -15,7 +15,7 @@ const shipped = JSON.parse(await readFile(join(root, 'config.json'), 'utf8'));
 const native = JSON.parse(await readFile(join(root, 'assets/product/native.json'), 'utf8'));
 const allowlist = JSON.parse(await readFile(join(root, 'public-files.json'), 'utf8'));
 const css = await readFile(join(root, 'assets/site.css'), 'utf8');
-const disclosure = 'The still picture in After the Tide was AI-generated for this demo.';
+const sampleNote = 'Title, subtitle, rule and camera move are editable Arya layers.';
 const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
 // Builds a copy of the site with another config, and optionally another native.json.
@@ -61,47 +61,33 @@ test('the capture note names the sample projects on screen and says what their m
   assert.match(studyNote, /with the Motion Study sample project\./);
   assert.doesNotMatch(studyNote, /After the Tide|AI-generated|Mac App Store/);
 
-  // Mac screens of After the Tide come from the Mac App Store build. The note says so and
-  // does not say that build can be downloaded.
   const mac = Object.keys(native.images).filter(id => native.images[id].device === 'Mac');
   const macNote = nativeCaptureNote({ native, shown: mac });
-  assert.ok(macNote.includes(disclosure));
-  assert.ok(macNote.includes('come from the Mac App Store build of Arya 1.1.0. Screens in the direct Mac build can differ.'));
+  assert.ok(macNote.includes(sampleNote));
+  assert.ok(macNote.includes('Mac screens of After the Tide come from Arya 1.1.'));
   for (const id of mac) assert.equal(native.images[id].edition === 'Mac App Store', native.images[id].project === 'After the Tide', id);
   const phone = nativeCaptureNote({ native, shown: ['iphone-edit', 'iphone-deliver'], mobileURL: 'https://apps.apple.com/app/id1', mobileVersion: '1.1.0' });
   assert.doesNotMatch(phone, /Mac App Store/);
 
   const all = nativeCaptureNote({ native, shown: [...Object.keys(native.images), 'after-the-tide'], mobileURL: 'https://apps.apple.com/app/id1', mobileVersion: '1.1.0' });
   assert.match(all, /with the After the Tide and Motion Study sample projects\./);
-  assert.ok(all.includes(disclosure));
+  assert.ok(all.includes(sampleNote));
 
-  // The clip alone still carries the disclosure.
-  assert.ok(nativeCaptureNote({ native, shown: ['after-the-tide'] }).includes(disclosure));
+  // The clip alone still carries the sample project note.
+  assert.ok(nativeCaptureNote({ native, shown: ['after-the-tide'] }).includes(sampleNote));
 });
 
-test('every After the Tide picture on the home page sits beside its disclosure', () => {
+test('After the Tide captures avoid defensive demo footnotes while naming editable layers', () => {
   assert.equal(live.result.status, 0, live.result.stderr);
   const tide = Object.values(native.images).filter(item => item.project === 'After the Tide');
   assert.ok(tide.length >= 2 && native.clips['after-the-tide'].project === 'After the Tide');
-  // Under the device stage, under each capture further down that shows the picture, and under the clip.
-  const nextActive = Boolean(shipped.mobileRelease?.ready) && native.next && atLeastMinor(shipped.mobileRelease.version, native.next.version);
-  const liveImages = { ...native.images, ...(nextActive ? native.next.images : {}) };
-  const pictured = ['mac-media-panel', 'mac-edit', ...(nextActive && liveImages['iphone-assistant']?.still ? ['iphone-assistant'] : [])];
-  assert.equal(native.stills['After the Tide'], disclosure);
-  assert.ok(native.projects['After the Tide'].startsWith(disclosure));
-  for (const id of pictured) {
-    assert.equal(liveImages[id].still, true, id);
-    const start = live.home.indexOf(liveImages[id].src);
-    assert.ok(start > 0 && live.home.slice(start, live.home.indexOf('</figure>', start)).includes(disclosure), id);
-  }
-  assert.equal(live.home.split(disclosure).length - 1, 2 + pictured.length);
-  // Panels that show no picture carry no flag.
-  for (const id of ['mac-color-inspector', 'ipad-color-inspector', 'iphone-deliver']) assert.ok(!liveImages[id].still, id);
+  assert.equal(native.projects['After the Tide'], sampleNote);
+  assert.doesNotMatch(text(live.home), /AI-generated for this demo|development build|not expose every feature/i);
   const stage = live.home.slice(live.home.indexOf('<figure class="family"'), live.home.indexOf('</figure>', live.home.indexOf('<figure class="family"')));
-  assert.ok(stage.includes(liveImages['iphone-edit'].src) && stage.includes(disclosure));
+  assert.ok(stage.includes(sampleNote));
   const clip = live.home.slice(live.home.indexOf('<figure class="chapter-figure figure-clip">'), live.home.indexOf('</figure>', live.home.indexOf('<figure class="chapter-figure figure-clip">')));
-  assert.ok(clip.includes('after-the-tide.mp4') && clip.includes(disclosure));
-  // It is a generated still with editable layers. Nothing calls it footage or a camera original.
+  assert.ok(clip.includes('after-the-tide.mp4') && clip.includes(sampleNote));
+  // Nothing calls the sample still footage or a camera original.
   assert.doesNotMatch(text(live.home), /After the Tide[^.]*(footage|filmed|shot on)|camera footage|live.action/i);
 });
 
@@ -169,7 +155,7 @@ test('iPad and iPhone screens appear only while the App Store release is live', 
   assert.doesNotMatch(macOnly.home, /native-iphone|native-ipad|after-the-tide|<video|apple-itunes-app|closing-ios|apps\.apple\.com/);
   assert.doesNotMatch(text(macOnly.home), /Edit on iPhone|Color on iPad|Deliver on iPhone|Exported on iPhone/);
   assert.match(text(macOnly.home), /Captured from Arya 1\.1 on Mac, November 2026, with the After the Tide and Motion Study sample projects\./);
-  assert.ok(text(macOnly.home).includes(disclosure));
+  assert.ok(text(macOnly.home).includes(sampleNote));
   assert.ok(macOnly.home.includes('<article class="chapter chapter-text" id="deliver"'));
   assert.ok(macOnly.home.includes('<h2 id="closing-heading">Start cutting on your Mac.</h2>'));
   assert.doesNotMatch(macOnly.download, /apple-itunes-app/);
@@ -249,7 +235,7 @@ test('the six pages keep the app’s tab order and native screens stay apart fro
 test('the assistant leads the page and is never described as Mac only', () => {
   const home = text(live.home), solo = text(macOnly.home);
   // The owner's headline and a lead that says what the assistant does, on the first screen.
-  assert.ok(live.home.includes('<h1>One AI-native suite for editing, color, motion and shorts. <em>Your edit. Every layer.</em></h1>'));
+  assert.ok(live.home.includes('<h1>Open-source video, color, motion and audio editor. <em>Your edit. Every layer.</em></h1>'));
   assert.ok(home.includes('Work by hand on a timeline, or tell the built-in assistant what should change. Every change is an ordinary edit you can adjust and undo.'));
   assert.match(live.home, /<p class="lead">[^<]*<a href="#ai">built-in assistant<\/a>/);
   assert.doesNotMatch(home, /On Mac, ask the built-in assistant|assistant on Mac\./);

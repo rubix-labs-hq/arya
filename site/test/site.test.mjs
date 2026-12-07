@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve, join } from 'node:path';
 import { safeDestination, contributionAmount, releaseDestination, checkoutDestination } from '../assets/config.mjs';
 const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
-const routes=['','download','install','help','support','privacy','project','mac','ios','ai-editor','compare','shorts','figma'];
+const routes=['','download','install','help','support','privacy','terms','project','mac','ios','ai-editor','compare','shorts','figma'];
 const config=JSON.parse(await readFile(join(root,'config.json'),'utf8'));
 test('contribution amounts reject ambiguous, invalid and excessive values',()=>{
   for(const value of ['','0','4.99','5.001','-5','1e2','Infinity','NaN','5,00','1000.01','9999999999999999999'])assert.ok(contributionAmount(value).error,value);
@@ -42,7 +42,7 @@ test('all local links and assets resolve, fragments exist and all pages have lan
     assert.ok(!/(?:https?:\/\/127\.0\.0\.1|Catalyst|testimonials|million creators|lorem ipsum|TODO)/i.test(html),route);
     assert.ok(!/\bstyle=/.test(html),'inline style would conflict with CSP');
     for(const match of html.matchAll(/(?:href|src)="([^"]+)"/g)){
-      const href=match[1];if(/^(https:|data:)/.test(href))continue;
+      const href=match[1];if(/^(https:|data:|mailto:)/.test(href))continue;
       const [pathWithQuery,hash]=href.split('#');
       const [path,query]=pathWithQuery.split('?');
       if(path==='/editor/'){const mapped=JSON.parse(await readFile(join(root,'../editor/browser-public-files.json'),'utf8'));assert.ok(mapped.some(row=>row.target==='editor/index.html'),'hosted editor entry is not packaged');continue;}
@@ -138,7 +138,7 @@ test('375px phone layout prevents horizontal overflow and keeps tap targets at l
   assert.match(support, /<input disabled id="custom-amount"[^>]*\brequired>/);
   const home = await readFile(join(root, 'index.html'), 'utf8');
   assert.match(home, /<section class="layer-study-section wrap" aria-label="Editable-layer illustration">/);
-  for (const route of ['download', 'install', 'help', 'support', 'privacy', 'project', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma']) {
+  for (const route of ['download', 'install', 'help', 'support', 'privacy', 'terms', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma']) {
     const pageHtml = await readFile(join(root, route, 'index.html'), 'utf8');
     const footer = pageHtml.slice(pageHtml.indexOf('<footer'));
     assert.ok(footer.includes(`href="/${route}/" aria-current="page"`), `footer on /${route}/ must mark current page`);

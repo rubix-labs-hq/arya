@@ -22,7 +22,7 @@ test('home makes no feature claim the review found untrue', async () => {
 });
 
 test('guide pages repeat none of those claims', async () => {
-  for (const route of ['download', 'install', 'privacy', 'project', 'support', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma']) {
+  for (const route of ['download', 'install', 'privacy', 'terms', 'project', 'support', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma']) {
     const text = await page(route);
     assert.ok(!/polygon window|4:5|reported rendering fallbacks|lists each one|4444 with alpha/i.test(text), route);
   }
@@ -31,7 +31,7 @@ test('guide pages repeat none of those claims', async () => {
 test('home states the limits next to the claims they qualify', async () => {
   const home = await page('');
   for (const required of [
-    "The Mac app's native interface does not expose every feature shown on this page yet.",
+    'See what works where',
     'automatic proxies',
     'circle, rectangle or linear window',
     '9:16, 1:1 or 16:9 composition',

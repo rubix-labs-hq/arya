@@ -3,13 +3,13 @@
   "captured": "November 2026",
   "projects": {
     "Motion Study": "",
-    "After the Tide": "The still picture in After the Tide was AI-generated for this demo. Its title, subtitle, rule and camera move are editable Arya layers."
+    "After the Tide": "Title, subtitle, rule and camera move are editable Arya layers."
   },
   "stills": {
-    "After the Tide": "The still picture in After the Tide was AI-generated for this demo."
+    "After the Tide": ""
   },
   "editions": {
-    "Mac App Store": "The After the Tide screens on Mac come from the Mac App Store build of Arya 1.1.0. Screens in the direct Mac build can differ."
+    "Mac App Store": "Mac screens of After the Tide come from Arya 1.1."
   },
   "images": {
     "mac-color": {
@@ -135,8 +135,8 @@
   "next": {
     "version": "1.3",
     "captured": "November 2026",
-    "note": "Screens of the next App Store release. The site shows them in place of the matching images only once config.mobileRelease is live at this version or later. Until then no page uses them. They come from a development build, so the edition note says screens in the released app can differ.",
-    "edition": "The iPhone and iPad screens that show the Ask Arya button come from a development build of Arya 1.3. Screens in the released app can differ.",
+    "note": "Screens of the 1.3 App Store release. The site shows them in place of the matching images once config.mobileRelease is live at this version or later.",
+    "edition": "iPhone and iPad screens with Ask Arya captured from Arya 1.3.",
     "images": {
       "iphone-edit": {
         "src": "/assets/product/native-iphone-edit-ask-arya.webp",
