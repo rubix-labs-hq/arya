@@ -377,12 +377,13 @@ function ClipStrip() {
       ${clips.map((c, i) => {
         const name = c.label ?? (c.kind === 'adjustment' ? 'Adjustment' : (p.assets?.[c.src]?.name?.trim() || String(c.src ?? c.id).split('/').pop()))
         const nodes = c.nodes ? c.nodes.list.length - 2 : 0
+        const indexLabel = String(i + 1).padStart(2, '0')
         return html`
         <button type="button" class=${`strip-clip ${active?.id === c.id ? 'on' : ''}`} aria-pressed=${active?.id === c.id} title=${`${name} (${c.id})`}
-          aria-label=${`Clip ${i + 1}, ${name}${c.grade ? ', graded' : ''}${nodes ? `, ${nodes} corrector nodes` : ''}`}
+          aria-label=${`Clip ${indexLabel} ${name}${c.grade ? ', graded' : ''}${nodes ? `, ${nodes} corrector nodes` : ''}`}
           onClick=${() => (set({ selection: [c.id] }), player.seek(c.start + Math.min(c.dur / 2, 1)))}>
           <${StripThumb} clip=${c} />
-          <span class="strip-meta"><b>${String(i + 1).padStart(2, '0')}</b><span class="strip-name">${name}</span>${c.grade ? html`<span class="strip-flag" aria-hidden="true">◐</span>` : null}${nodes ? html`<span class="strip-flag" aria-hidden="true">⬡${nodes}</span>` : null}</span>
+          <span class="strip-meta"><b>${indexLabel}</b> <span class="strip-name">${name}</span>${c.grade ? html`<span class="strip-flag" aria-hidden="true">◐</span>` : null}${nodes ? html`<span class="strip-flag" aria-hidden="true">⬡${nodes}</span>` : null}</span>
         </button>`
       })}
     </div>

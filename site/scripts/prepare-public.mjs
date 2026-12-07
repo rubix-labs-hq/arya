@@ -68,15 +68,56 @@ export async function preparePublicOutput({ repoRoot = defaultRoot, outputRoot =
   }
   let entry = files.get('editor/index.html')?.toString('utf8')
   if (!entry?.includes('./browser-local/bootstrap.js')) throw Error('The browser-local entry is missing')
-  // The hosted editor's support link. It is added only here, so the editor files that the
-  // native apps bundle never carry a website or checkout URL.
+  // The hosted editor's support link and share metadata. Added only here, so the editor files that
+  // the native apps bundle never carry a website or checkout URL.
   const siteURL = JSON.parse(files.get('config.json')?.toString('utf8') ?? '{}').siteURL
   if (siteURL) {
     const site = new URL(siteURL)
     if (site.protocol !== 'https:' || site.pathname !== '/' || site.search || site.hash || site.username || site.password) throw Error('siteURL must be an https origin')
-    if (entry.includes('arya-support-url') || entry.split('<head>\n').length !== 2) throw Error('Unexpected browser-local head')
+    if (entry.includes('arya-support-url') || entry.split('<head>\n').length !== 2 || entry.split('</head>').length !== 2) throw Error('Unexpected browser-local head')
+    const esc = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]))
     const supportURL = new URL('/support/?channel=web-beta', site).href
-    entry = entry.replace('<head>\n', `<head>\n  <meta name="arya-support-url" content="${supportURL}">\n`)
+    const editorURL = new URL('/editor/', site).href
+    const editorTitle = 'Arya Browser Editor | Edit video in Chrome or Edge'
+    const editorDescription = 'Edit video, color, motion and audio in Chrome or Edge with local browser storage. No install or upload. No assistant, Figma import or transcription.'
+    const shareAlt = 'Arya. Your edit. Every layer. The Color inspector of the Mac app, with a waveform scope and four color wheels.'
+    const headTags = [
+      '<meta name="theme-color" content="#151615">',
+      `<meta name="description" content="${esc(editorDescription)}">`,
+      `<link rel="canonical" href="${esc(editorURL)}">`,
+      `<meta property="og:title" content="${esc(editorTitle)}">`,
+      `<meta property="og:description" content="${esc(editorDescription)}">`,
+      '<meta property="og:type" content="website">',
+      '<meta property="og:site_name" content="Arya">',
+      '<meta property="og:locale" content="en_US">',
+      `<meta property="og:url" content="${esc(editorURL)}">`,
+    ]
+    const previewBytes = files.get('assets/brand/link-preview.png')
+    if (previewBytes) {
+      if (previewBytes.length < 33 || previewBytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' || previewBytes.toString('ascii', 12, 16) !== 'IHDR') {
+        throw Error('Hosted editor preview image must be a valid PNG')
+      }
+      const imageURL = new URL('/assets/brand/link-preview.png', site).href
+      headTags.push(
+        `<meta property="og:image" content="${esc(imageURL)}">`,
+        `<meta property="og:image:width" content="${previewBytes.readUInt32BE(16)}">`,
+        `<meta property="og:image:height" content="${previewBytes.readUInt32BE(20)}">`,
+        '<meta property="og:image:type" content="image/png">',
+        `<meta property="og:image:alt" content="${esc(shareAlt)}">`,
+        '<meta name="twitter:card" content="summary_large_image">',
+        `<meta name="twitter:title" content="${esc(editorTitle)}">`,
+        `<meta name="twitter:description" content="${esc(editorDescription)}">`,
+        `<meta name="twitter:image" content="${esc(imageURL)}">`,
+        `<meta name="twitter:image:alt" content="${esc(shareAlt)}">`,
+      )
+    }
+    if (files.has('favicon.ico')) headTags.push('<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">')
+    if (files.has('assets/brand/apple-touch-icon.png')) headTags.push('<link rel="apple-touch-icon" href="/assets/brand/apple-touch-icon.png">')
+    if (files.has('site.webmanifest')) headTags.push('<link rel="manifest" href="/site.webmanifest">')
+    entry = entry
+      .replace('<head>\n', `<head>\n  <meta name="arya-support-url" content="${supportURL}">\n`)
+      .replace('<title>Arya browser beta</title>', `<title>${esc(editorTitle)}</title>`)
+      .replace('</head>', `  ${headTags.join('\n  ')}\n</head>`)
     const entryBytes = Buffer.from(entry)
     files.set('editor/index.html', entryBytes)
     Object.assign(inventory.find(row => row.target === 'editor/index.html'), { bytes: entryBytes.length, sha256: sha(entryBytes), transform: 'support-link-meta' })

@@ -54,6 +54,7 @@ export function trackTarget(track) {
 }
 
 export function contextItems(target) {
+  if (store.caps?.host === 'browser-local') return []
   const { root, version, project, openComp } = store
   const details = target.details ?? {}
   const ref = { kind: 'editor_target', id: JSON.stringify([target.kind, openComp ?? null, target.object, details]), label: target.label.slice(0, 160),
@@ -73,7 +74,10 @@ export function contextItems(target) {
 
 export function showContext(event, target, actions = []) {
   if (event.defaultPrevented || event.target.closest?.('textarea, input:not([type=range]), [contenteditable=true]')) return
+  const ask = contextItems(target)
+  const items = [...ask, ...(actions.length ? [...(ask.length ? [{ sep: true }] : []), ...actions] : [])]
+  if (!items.length) return
   event.preventDefault()
   event.stopPropagation()
-  openMenu(event.clientX, event.clientY, [...contextItems(target), ...(actions.length ? [{ sep: true }, ...actions] : [])])
+  openMenu(event.clientX, event.clientY, items)
 }
