@@ -767,7 +767,8 @@ struct NativeAssistantPanel: View {
                     }
                 }.frame(minHeight: Self.touch ? 44 : 22)
                 // A stage that moves to its own line makes the row taller: keep the latest in view.
-                .onGeometryChange(for: Double.self) { Double($0.size.height).rounded() } action: { _ in runLineGrowth += 1 }
+                // Only during a run, so resizing the panel later never pulls a reader to the end.
+                .onGeometryChange(for: Double.self) { Double($0.size.height).rounded() } action: { _ in if assistant.isWorking { runLineGrowth += 1 } }
                 // Fires when the line appears and again when its text gets longer or changes.
                 .onChange(of: below ? stage : "") { _, text in if !text.isEmpty { runLineGrowth += 1 } }
                 .accessibilityElement(children: .combine)
