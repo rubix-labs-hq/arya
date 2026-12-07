@@ -64,6 +64,27 @@ final class NativeAssistantChatHistoryTests: XCTestCase {
         XCTAssertFalse(projected.text.contains("working")); XCTAssertFalse(projected.text.contains("Alpha"))
         XCTAssertEqual(Set(fields.keys), ["role", "text", "at", "provider", "refs"])
     }
+    func testAttachedItemsAndThePlayheadAreSavedAsTheChipsTheRequestShowed() throws {
+        let pins: [[String: Any]] = [["kind": "clip", "id": "c1", "label": "Coastal arrival", "track": "Picture", "subtype": "video", "details": ["private": "never-retain"], "sourceProjectVersion": 4],
+                                     ["kind": "grade", "id": "c1", "label": "Grade · Coastal arrival"], ["kind": "clip", "id": String(repeating: "x", count: 1025), "label": "Too long"], ["kind": "clip", "id": "c2"]]
+        let row: [String: Any] = ["role": "you", "text": "Warm the grade a little.", "at": 1791082561003,
+                                  "refs": ["inputKind": "prompt", "clips": ["c1"], "composition": "main", "time": 5.5334, "timecode": "00:00:05:16", "pinnedTargets": pins]]
+        let labels = try fields(NativeAssistantChatHistory.displayMessage(JSON(any: row)))["refs"] as? [[String: String]] ?? []
+        XCTAssertEqual(labels, [["kind": "input_kind", "id": "prompt", "label": "Prompt"], ["kind": "clip", "id": "c1", "label": "c1"], ["kind": "composition", "id": "main", "label": "main"],
+                                ["kind": "time", "id": "5.5334", "label": "Playhead 00:00:05:16"], ["kind": "editor_target", "id": "clip:c1", "label": "Picture · Coastal arrival"],
+                                ["kind": "editor_target", "id": "grade:c1", "label": "Grade · Coastal arrival"]])
+        // The saved file takes the row, and what it restores is the same labels.
+        let folder = try folder("assistant-history-chips")
+        let history = NativeAssistantChatHistory(folder: folder)
+        try history.append(JSON(any: row))
+        let restored = NativeAssistantChatHistory(folder: folder)
+        XCTAssertEqual(try fields(XCTUnwrap(restored.messages.first))["refs"] as? [[String: String]], labels)
+        // A request that already fills the saved labels keeps them as they were and adds none.
+        var full = row; full["refs"] = ["inputKind": "script", "clips": (0..<61).map { "c\($0)" }, "composition": "main", "reference": "media/look.png", "timecode": "00:00:05:16", "pinnedTargets": pins]
+        let capped = try fields(NativeAssistantChatHistory.displayMessage(JSON(any: full)))["refs"] as? [[String: String]] ?? []
+        XCTAssertEqual(capped.count, 64); XCTAssertEqual(capped.last?["kind"], "image")
+        XCTAssertFalse(capped.contains { ["time", "editor_target"].contains($0["kind"] ?? "") })
+    }
     func testMalformedEnvelopeAndUnknownSavedFieldsRemainUntouched() throws {
         let invalid = ["{", #"{"version":2,"messages":[]}"#, #"{"version":1,"messages":[],"state":"working"}"#,
                        #"{"version":1,"messages":[{"role":"user","text":"Keep","at":1,"sharing":{"approved":true}}]}"#,

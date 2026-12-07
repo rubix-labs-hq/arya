@@ -3634,7 +3634,9 @@ extension NativeAssistant {
         configured = kind != "setupConversation"
         if !configured { reason = "Your ChatGPT sign-in has expired. Sign in again in Assistant settings." }
         chat = [
-            row("you", "Tighten the opening and add a title over the first clip.", ["clip": "c1", "clips": ["c1"], "inputKind": "prompt"]),
+            row("you", "Tighten the opening and add a title over the first clip.",
+                ["clip": "c1", "clips": ["c1"], "time": 5.5334, "timecode": "00:00:05:16", "inputKind": "prompt",
+                 "pinnedTargets": [["kind": "clip", "id": "c1", "label": "clip.mp4", "track": "Video 1", "subtype": "video"]]] as [String: Any]),
             row("assistant", "I trimmed the first 0.8 seconds of clip.mp4 so it starts on movement, and added a Launch day title from 1 s to 5 s on Video 2. Undo removes both changes together."),
             row("you", "Make the title rise in more slowly."),
         ]

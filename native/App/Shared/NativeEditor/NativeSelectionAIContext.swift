@@ -131,6 +131,12 @@ struct NativeAskAryaTarget {
     let label: String
     var subtype = ""
     var details: [String: String] = [:]
+    /// Where the item sits when its name alone does not say: the track a clip is on. It is set
+    /// when the item is attached and is not part of the pin's identity.
+    var place = ""
+
+    /// The chip's words: "Picture · Coastal arrival".
+    var chipLabel: String { place.isEmpty ? label : "\(place) · \(label)" }
 
     var icon: String {
         switch kind {
@@ -186,14 +192,85 @@ struct AskAryaPinnedContext: Identifiable {
         let composition: String?
         let details: [String: String]
     }
-    let target: NativeAskAryaTarget
+    var target: NativeAskAryaTarget
     let composition: String?
     let version: Int
     let generation: UUID
     var id: ID { ID(kind: target.kind, object: target.objectID, composition: composition, details: target.details) }
     var reference: [String: Any] {
-        ["kind": target.kind.rawValue, "id": target.objectID, "label": String(target.label.prefix(160)),
+        var fields: [String: Any] = ["kind": target.kind.rawValue, "id": target.objectID, "label": String(target.label.prefix(160)),
          "subtype": target.subtype, "composition": composition as Any? ?? NSNull(),
          "details": target.details, "sourceProjectVersion": version]
+        if !target.place.isEmpty { fields["track"] = String(target.place.prefix(160)) }
+        return fields
+    }
+}
+
+/// One chip above a sent request: something the request attached, in the composer's words.
+struct NativeAskAryaSentChip: Equatable {
+    /// An SF Symbol name, or empty for a chip that is words alone.
+    let icon: String
+    let text: String
+}
+
+enum NativeAskAryaSentChips {
+    /// The chips for a request's references. A request sent in this session carries its
+    /// references whole. One restored from saved history carries only their labels.
+    /// `timecode` turns a playhead time into the project's timecode.
+    static func make(_ refs: Any?, limit: Int = 8, timecode: (Double) -> String) -> [NativeAskAryaSentChip] {
+        var chips: [NativeAskAryaSentChip] = []
+        if let refs = refs as? [String: Any] { chips = sent(refs, timecode: timecode) }
+        else if let labels = refs as? [[String: Any]] { chips = restored(labels) }
+        guard chips.count > limit, limit > 1 else { return chips }
+        return Array(chips.prefix(limit - 1)) + [NativeAskAryaSentChip(icon: "", text: "\(chips.count - (limit - 1)) more")]
+    }
+
+    private static func icon(_ kind: String, subtype: String = "") -> String {
+        NativeAskAryaTarget.Kind(rawValue: kind).map { NativeAskAryaTarget(kind: $0, objectID: "", label: "", subtype: subtype).icon } ?? "paperclip"
+    }
+
+    private static func sent(_ refs: [String: Any], timecode: (Double) -> String) -> [NativeAskAryaSentChip] {
+        var chips: [NativeAskAryaSentChip] = []
+        let pins = refs["pinnedTargets"] as? [[String: Any]] ?? []
+        let selected = refs["clips"] as? [String] ?? []
+        // A selected clip that is also attached from its menu is one chip, not two.
+        let attached = Set(pins.filter { $0["kind"] as? String == "clip" }.compactMap { $0["id"] as? String })
+        if selected.count > 1 { chips.append(.init(icon: "scope", text: "\(selected.count) selected clips")) }
+        else if let id = selected.first, !attached.contains(id) {
+            let layers = (refs["sourceSelection"] as? [String: Any])?["layers"] as? [[String: Any]] ?? []
+            let name = layers.first { $0["id"] as? String == id }?["name"] as? String ?? ""
+            chips.append(.init(icon: "scope", text: name.isEmpty ? "1 selected clip" : name))
+        }
+        for pin in pins {
+            let label = pin["label"] as? String ?? "", track = pin["track"] as? String ?? ""
+            guard !label.isEmpty else { continue }
+            chips.append(.init(icon: icon(pin["kind"] as? String ?? "", subtype: pin["subtype"] as? String ?? ""), text: track.isEmpty ? label : "\(track) · \(label)"))
+        }
+        if let shown = refs["timecode"] as? String, !shown.isEmpty { chips.append(.init(icon: "", text: "Playhead \(shown)")) }
+        else if let time = refs["time"] as? NSNumber, CFGetTypeID(time) != CFBooleanGetTypeID(), time.doubleValue.isFinite {
+            chips.append(.init(icon: "", text: "Playhead \(timecode(time.doubleValue))"))
+        }
+        if let kind = refs["inputKind"] as? String, ["script", "screenplay"].contains(kind) { chips.append(.init(icon: "doc.text", text: kind.capitalized)) }
+        if let reference = refs["reference"] as? String, !reference.isEmpty { chips.append(.init(icon: "photo", text: (reference as NSString).lastPathComponent)) }
+        return chips
+    }
+
+    private static func restored(_ labels: [[String: Any]]) -> [NativeAskAryaSentChip] {
+        var chips: [NativeAskAryaSentChip] = [], unnamed = 0
+        for item in labels {
+            let kind = item["kind"] as? String ?? "", id = item["id"] as? String ?? "", label = item["label"] as? String ?? ""
+            switch kind {
+            case "composition", "notice": continue
+            case "input_kind": if id != "prompt", !label.isEmpty { chips.append(.init(icon: "doc.text", text: label)) }
+            // Saved history keeps a selected layer's ID, not its name, so those are counted.
+            case "clip": if label.isEmpty || label == id { unnamed += 1 } else { chips.append(.init(icon: "film", text: label)) }
+            case "time": if !label.isEmpty { chips.append(.init(icon: "", text: label)) }
+            case "image": if !label.isEmpty { chips.append(.init(icon: "photo", text: label)) }
+            // An item attached from its menu is saved as "kind:id" with the chip's words.
+            default: if !label.isEmpty { chips.append(.init(icon: icon(String(id.prefix { $0 != ":" })), text: label)) }
+            }
+        }
+        if unnamed > 0 { chips.insert(.init(icon: "scope", text: unnamed == 1 ? "1 selected clip" : "\(unnamed) selected clips"), at: 0) }
+        return chips
     }
 }

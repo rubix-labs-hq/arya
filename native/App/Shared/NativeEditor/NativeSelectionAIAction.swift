@@ -150,6 +150,12 @@ extension NativeEditorModel {
         guard context.generation == processingContextID, context.version == version else {
             status = "The project changed. Open the item’s menu again."; return
         }
+        var context = context
+        // A clip's chip says which track it is on: "Picture · Coastal arrival".
+        if context.target.kind == .clip, context.target.place.isEmpty,
+           let track = tracks.first(where: { $0.clips.contains { $0.id == context.target.objectID } }) {
+            context.target.place = track.name
+        }
         var pins = pinnedAssistantTargets.filter { $0.id != context.id }
         pins.append(context)
         guard pins.count <= 16, JSON(any: pins.map(\.reference)).text.utf8.count <= 48_000 else {

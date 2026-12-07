@@ -85,6 +85,18 @@ public final class NativeAssistantChatHistory {
             if ids.count > 60 { labels.append(["kind": "notice", "id": "shortened", "label": "Some historical reference labels were shortened."]) }
             if let comp = source["composition"] as? String, !comp.isEmpty { labels.append(["kind": "composition", "id": comp, "label": comp]) }
             if let reference = source["reference"] as? String { labels.append(["kind": "image", "id": reference, "label": (reference as NSString).lastPathComponent]) }
+            // The playhead as the request showed it and the items attached from their menus, in the
+            // chip's words. They come last and only while there is room, so the labels above never change.
+            if let timecode = source["timecode"] as? String, !timecode.isEmpty, timecode.utf16.count <= 32, labels.count < 64 {
+                let time = (source["time"] as? NSNumber).flatMap { CFGetTypeID($0) != CFBooleanGetTypeID() && $0.doubleValue.isFinite ? String($0.doubleValue) : nil }
+                labels.append(["kind": "time", "id": time ?? timecode, "label": "Playhead \(timecode)"])
+            }
+            for pin in (source["pinnedTargets"] as? [[String: Any]] ?? []).prefix(16) where labels.count < 64 {
+                guard let kind = pin["kind"] as? String, let id = pin["id"] as? String, let name = pin["label"] as? String,
+                      !name.isEmpty, kind.utf16.count <= 32, id.utf16.count <= 1024 else { continue }
+                let track = pin["track"] as? String ?? ""
+                labels.append(["kind": "editor_target", "id": "\(kind):\(id)", "label": String((track.isEmpty ? name : "\(track) · \(name)").prefix(400))])
+            }
             fields["refs"] = labels
         }
         return try normalize(fields, strict: false)

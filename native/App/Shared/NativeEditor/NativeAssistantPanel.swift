@@ -564,7 +564,17 @@ struct NativeAssistantPanel: View {
         let fromUser = ["you", "user"].contains(fields.string("role"))
         let text = fields.string("text")
         if fromUser {
+            // What the request attached, above its words, as the composer showed it when it was sent.
+            let chips = NativeAskAryaSentChips.make(fields["refs"]) { nativeTimecode($0, fps: model.fps) }
             VStack(alignment: .trailing, spacing: 4) {
+                if !chips.isEmpty {
+                    NativeAssistantChipFlow(spacing: 4) {
+                        ForEach(Array(chips.enumerated()), id: \.offset) { _, chip in NativeAssistantSentChip(chip: chip) }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Attached: \(chips.map(\.text).joined(separator: ", "))")
+                    .accessibilityIdentifier("editor.assistant.sentContext")
+                }
                 Text(text).font(.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(NativeEditorStyle.panelRaised, in: RoundedRectangle(cornerRadius: 12))
@@ -978,10 +988,10 @@ struct NativeAssistantPanel: View {
                     ForEach(model.pinnedAssistantTargets) { pin in
                         Button { model.pinnedAssistantTargets.removeAll { $0.id == pin.id } } label: {
                             chip { HStack(spacing: 4) {
-                                Label(pin.target.label, systemImage: pin.target.icon).lineLimit(1)
+                                Label(pin.target.chipLabel, systemImage: pin.target.icon).lineLimit(1)
                                 Image(systemName: "xmark").font(.caption2)
                             } }.overlay(Capsule().strokeBorder(NativeEditorStyle.accent.opacity(0.55)))
-                        }.buttonStyle(.plain).accessibilityLabel("Remove attached \(pin.target.label)")
+                        }.buttonStyle(.plain).accessibilityLabel("Remove attached \(pin.target.chipLabel)")
                     }
                     if model.assistantInputKind != "prompt" {
                         Button { model.assistantInputKind = "prompt" } label: {
@@ -1206,6 +1216,8 @@ struct NativeAssistantPanel: View {
             var refs = selection?.refs ?? ["clip": "", "clips": [], "time": model.time, "composition": model.composition ?? "main", "editableNativeObjects": true, "sourceProjectVersion": model.version]
             if !model.pinnedAssistantTargets.isEmpty { refs["pinnedTargets"] = model.pinnedAssistantTargets.map(\.reference) }
             refs["inputKind"] = model.assistantInputKind
+            // The playhead as the composer's chip shows it, so the request and its saved copy say the same.
+            refs["timecode"] = nativeTimecode(model.time, fps: model.fps)
             if let reference = model.lookReference { refs["reference"] = reference }
             try assistant.send(model.assistantDraft, refs: refs); model.assistantDraft = ""
             model.pinnedAssistantTargets.removeAll()
@@ -1641,6 +1653,57 @@ struct NativeAssistantParameterRow: View {
             + Text(row.detail.isEmpty ? "" : row.described ? ", \(row.detail)" : " \(row.detail)").foregroundStyle(NativeEditorStyle.muted))
             .font(.caption).monospacedDigit().fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// One thing a sent request attached, above its bubble: "Picture · Coastal arrival", "Playhead 00:00:05:16".
+struct NativeAssistantSentChip: View {
+    let chip: NativeAskAryaSentChip
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if !chip.icon.isEmpty { Image(systemName: chip.icon).foregroundStyle(NativeEditorStyle.muted) }
+            Text(chip.text).lineLimit(1).truncationMode(.middle).monospacedDigit()
+        }
+        .font(.caption.weight(.medium)).foregroundStyle(NativeEditorStyle.text)
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .background(NativeEditorStyle.background, in: Capsule())
+        .overlay { Capsule().stroke(NativeEditorStyle.line) }
+    }
+}
+
+/// Chips in rows that end at the trailing edge, as a sent request does. A chip wider than the
+/// row gets the row's width and shortens its text.
+struct NativeAssistantChipFlow: Layout {
+    var spacing: CGFloat = 4
+
+    private func rows(_ subviews: Subviews, width: CGFloat) -> [(items: [(index: Int, size: CGSize)], width: CGFloat, height: CGFloat)] {
+        var rows: [(items: [(index: Int, size: CGSize)], width: CGFloat, height: CGFloat)] = []
+        for index in subviews.indices {
+            let ideal = subviews[index].sizeThatFits(.unspecified)
+            let size = CGSize(width: min(ideal.width, width), height: ideal.height)
+            if let last = rows.indices.last, rows[last].width + spacing + size.width <= width {
+                rows[last].items.append((index, size)); rows[last].width += spacing + size.width; rows[last].height = max(rows[last].height, size.height)
+            } else { rows.append(([(index, size)], size.width, size.height)) }
+        }
+        return rows
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: rows.map(\.width).max() ?? 0, height: rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(subviews, width: bounds.width) {
+            var x = bounds.maxX - row.width
+            for item in row.items {
+                subviews[item.index].place(at: CGPoint(x: x, y: y + (row.height - item.size.height) / 2), proposal: ProposedViewSize(item.size))
+                x += item.size.width + spacing
+            }
+            y += row.height + spacing
+        }
     }
 }
 
