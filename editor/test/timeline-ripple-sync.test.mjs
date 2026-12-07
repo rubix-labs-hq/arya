@@ -209,3 +209,24 @@ test('close gaps never stacks two pictures linked to each other on one track', (
   assert.deepEqual(videoOverlaps(project), [])
   assert.equal(offset(project, 'b', 'm'), offset(p, 'b', 'm'))
 })
+
+// Close gaps carries each clip's linked partners on other tracks. A linked picture must stop where
+// the clip before it on its own video track ends: closing the gap in front of a sound used to slide
+// its picture onto a still or title on V1 and stack the two, hiding one of them.
+function blockedPartner(stillEnd) {
+  const p = newProject('blocked partner')
+  p.tracks.find(t => t.id === 'V1').clips = [{ id: 'img', kind: 'image', src: 'card.png', start: 0, dur: stillEnd }, { id: 'v', kind: 'color', color: '#111', start: 5, dur: 3, link: 'L1' }]
+  p.tracks.find(t => t.id === 'A1').clips = [{ id: 'a', kind: 'audio', start: 5, dur: 3, link: 'L1' }]
+  return p
+}
+test('close gaps on a sound track never slides the linked picture onto the clip before it', () => {
+  const before = blockedPartner(5), { project } = applyOps(before, [{ op: 'close_gaps', track: 'A1' }])
+  assert.deepEqual(videoOverlaps(project), [])
+  assert.equal(start(project, 'v'), 5); assert.equal(start(project, 'a'), 5)
+})
+test('close gaps on a sound track closes only as far as the linked picture has room', () => {
+  const before = blockedPartner(3), { project } = applyOps(before, [{ op: 'close_gaps', track: 'A1' }])
+  assert.deepEqual(videoOverlaps(project), [])
+  assert.equal(start(project, 'v'), 3); assert.equal(start(project, 'a'), 3)
+  assert.equal(offset(project, 'v', 'a'), 0)
+})

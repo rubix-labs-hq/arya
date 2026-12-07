@@ -223,3 +223,26 @@ test('reversedBuffer copies only the span a reversed clip reads', async () => {
   assert.ok(Math.abs(span.buffer.getChannelData(0)[Math.round(tm.offset * 10)] - 4.5) < 0.11)
   assert.equal(reversedBuffer(ctx, buffer, 5, 5), null)
 })
+
+test('a reversed clip that reads past the end of the decoded sound starts silent, then plays in sync', async () => {
+  const { reversedBuffer, leafTiming } = await import('../web/engine/audio.js')
+  // The audio track ends at 8 s (sample i holds source time i / 10), but the picture runs on and the
+  // clip reads source 6 to 10 backwards. Source 10 to 8 has no sound, so the first 2 s are silent.
+  const data = Float32Array.from({ length: 80 }, (_, i) => i / 10)
+  const buffer = { numberOfChannels: 1, length: 80, sampleRate: 10, getChannelData: () => data }
+  const ctx = { createBuffer: (n, length) => { const d = new Float32Array(length); return { length, getChannelData: () => d } } }
+  const span = reversedBuffer(ctx, buffer, 6, 10)
+  assert.deepEqual([span.from, span.dur], [6, 2], 'only the two seconds the sound has')
+  const item = { clip: { reverse: true, start: 0, dur: 4 }, reverse: true, srcIn: 6, speed: 1, A: 0, B: 1, from: 0, to: 4 }
+  const tm = leafTiming(item, { t0: 0, when: 10, bufferFrom: span.from, bufferDur: span.dur })
+  // The sound of source 8 s is heard at clip time 2 s, context time 12, and plays to the clip's end.
+  near(tm.at, 12); near(tm.offset, 0); near(tm.dur, 2)
+  assert.ok(Math.abs(span.buffer.getChannelData(0)[Math.round(tm.offset * 10)] - 7.9) < 0.11)
+  // At half speed the missing 2 source seconds last 4 timeline seconds.
+  const slow = { ...item, clip: { ...item.clip, dur: 8 }, speed: 0.5, to: 8 }
+  const half = leafTiming(slow, { t0: 0, when: 0, bufferFrom: span.from, bufferDur: span.dur })
+  near(half.at, 4); near(half.offset, 0); near(half.dur, 2)
+  // Starting playback inside the silent part still waits for the sound.
+  const mid = leafTiming({ ...item, from: 1 }, { t0: 1, when: 0, bufferFrom: span.from, bufferDur: span.dur })
+  near(mid.at, 1); near(mid.offset, 0); near(mid.dur, 2)
+})

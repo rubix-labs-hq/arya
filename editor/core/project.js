@@ -1683,7 +1683,12 @@ export function applyOps(source, ops) {
           const partners = linkedOf(p, clip).filter(l => !l.track.locked && l.track !== track)
           // A linked partner that starts first (the sound of a J cut) stops at 0, and the clip stops
           // with it, so the pair stays in sync and a small gap stays before the clip instead.
-          const delta = Math.max(cursor - clip.start, -Math.min(clip.start, ...partners.map(l => l.clip.start)))
+          // A partner picture also stops where the clip before it on its own video track ends, so
+          // closing the gap in front of a sound never stacks its picture on a still or title there.
+          // Sounds may overlap on a track (an L cut runs into the next sound), so they do not stop.
+          const moving = new Set([clip, ...partners.map(l => l.clip)])
+          const room = partners.filter(l => l.track.kind === 'video').map(l => moveBounds(l.track, l.clip, moving)[0])
+          const delta = Math.max(cursor - clip.start, -Math.min(clip.start, ...partners.map(l => l.clip.start)), ...room)
           if (delta < 0) {
             for (const l of partners) {
               setClipStart(l.clip, l.clip.start + delta, p.fps)
