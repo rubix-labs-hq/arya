@@ -121,7 +121,9 @@ test('the launch film is hidden while its narration would not be true', async ()
 
 test('every image, poster and clip the home page loads is reviewed, versioned and packaged', async () => {
   const targets = [
-    ...[...live.home.matchAll(/\b(?:src|srcset|poster)="(\/assets\/[^"]+)"/g)].map(match => match[1]),
+    ...[...live.home.matchAll(/\b(?:src|poster)="(\/assets\/[^"]+)"/g)].map(match => match[1]),
+    // A srcset is a comma-separated list of "url" or "url 640w" candidates; check each file.
+    ...[...live.home.matchAll(/\bsrcset="([^"]+)"/g)].flatMap(match => match[1].split(',').map(candidate => candidate.trim().split(/\s+/)[0])),
     ...[...live.home.matchAll(/<a class="(?:figure-link|workspace-tab)[^"]*" href="(\/assets\/[^"]+)"/g)].map(match => match[1]),
   ];
   assert.ok(targets.length > 20);

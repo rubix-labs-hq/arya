@@ -168,6 +168,7 @@ test('runtime navigation, gallery and withdrawal use their real event handlers',
   const fixture = await browserFixture(ready);
   await fixture.configLoaded;
   assert.ok(fixture.document.documentElement.classes.has('has-navigation'));
+  assert.equal(fixture.document.documentElement.dataset.nav, 'ready', 'the head bootstrap keeps the collapsed menu only once site.mjs marks it working');
   fixture.selectors['.menu-button'].listeners.click();
   assert.equal(fixture.selectors['.menu-button'].getAttribute('aria-expanded'), 'true');
   fixture.document.activeElement = fixture.selectors['.menu-button'];

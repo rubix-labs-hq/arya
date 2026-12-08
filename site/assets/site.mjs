@@ -35,6 +35,7 @@ menu?.querySelectorAll('a').forEach(anchor => anchor.addEventListener('click', e
 }));
 if (menu && menuButton) {
   document.documentElement.classList.add('has-navigation');
+  document.documentElement.dataset.nav = 'ready';
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     const mobileNav = window.matchMedia('(max-width: 960px)');
     mobileNav.addEventListener?.('change', event => { if (!event.matches) closeNavigation(); });
