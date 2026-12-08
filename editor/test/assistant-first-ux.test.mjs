@@ -276,6 +276,15 @@ test('during a sharing review the composer locks, keeps the draft and cannot sen
   assert.deepEqual(f.calls.map(call => call.route), ['/api/assistant/sharing'], 'declining sends nothing')
 })
 
+test('thinking shimmers only when motion is enabled and system colors are not forced', t => {
+  const stage = run => byClass(panel(t, { claude: run }).draw(), 'assistant-run-heading')
+  assert.equal(stage({ state: 'thinking', phase: 'Shared selection and playhead' }).props['data-thinking'], true)
+  assert.equal(stage({ state: 'thinking', phase: 'Generating a response', text: 'Done.' }).props['data-thinking'], undefined)
+  const animated = media(assistantCSS, '(prefers-reduced-motion: no-preference) and (forced-colors: none)')
+  assert.match(animated, /animation: assistant-thinking/)
+  assert.doesNotMatch(assistantCSS.replace(animated, ''), /animation: assistant-thinking/)
+})
+
 test('inside a run the reply comes first, then one run line with the tool updates, then one result card', t => {
   const receipt = { version: 7, total: 0, clips: [], projectChanges: ['Saved asset media/cue.wav'], at: 4 }
   const f = panel(t, { claude: { state: 'working', startedAt: Date.now() - 2000, text: 'Partial **reply**' },
@@ -724,7 +733,7 @@ test('the phone sheet minimizes to a one-line bar that keeps the draft, and ever
   assert.match(storeSource, /export function addRef\(ref\) \{[^]*?chatOpen: true, chatCollapsed: false \}\)\)/, 'attaching a reference expands it')
   assert.match(timelineSource, /const target = hit.clip \? clipTarget\(hit.clip\)/)
   assert.match(timelineSource, /showContext\(e, target, clipMenu/)
-  assert.match(read('ui/assistant-context.js'), /addRef\(ref\)\s+set\(\{ assistantContextRequest:/)
+  assert.match(read('ui/assistant-context.js'), /refs: next, chatOpen: true, chatCollapsed: false, assistantContextRequest:/)
   assert.match(storeSource, /\n  chatCollapsed: false,/, 'expanded by default, and not a stored preference')
   assert.doesNotMatch(storeSource + app + read('ui/chat.js'), /(?:localStorage|sessionStorage)[^\n]*chatCollapsed|chatCollapsed[^\n]*(?:localStorage|sessionStorage)/)
   assert.match(app, /class=\$\{`app \$\{s\.chatOpen \? 'chat-open' : ''\}\$\{s\.chatOpen && s\.chatCollapsed \? ' chat-collapsed' : ''\}`\}/)

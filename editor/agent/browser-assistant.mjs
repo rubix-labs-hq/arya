@@ -654,7 +654,7 @@ export function createBrowserAssistant(options) {
           } else if (event.type === 'route') {
             run.routing = event.routing
             // The route arrives once the run is admitted. The agent has not answered yet, and the phase says so.
-            publish({ routing: run.executedModel ? { ...event.routing, executedModel: run.executedModel, executedModelSource: 'cli' } : event.routing, ...(run.stepped ? {} : { phase: `Requested ${event.routing.modelName ?? event.routing.model ?? names[event.routing.provider]}. Waiting for its first step` }) })
+            publish({ routing: run.executedModel ? { ...event.routing, executedModel: run.executedModel, executedModelSource: 'cli' } : event.routing, ...(run.stepped ? {} : { phase: `${run.contextStage}. Requested ${event.routing.modelName ?? event.routing.model ?? names[event.routing.provider]}` }) })
           } else if (event.type === 'text') {
             text += String(event.text ?? '')
             if (Buffer.byteLength(text) > 512 * 1024) throw failure('The assistant reply exceeded 512 KiB.')
@@ -765,7 +765,8 @@ export function createBrowserAssistant(options) {
       run.submission = request(owner, 'POST', '/v1/runs', requestBody, () => !closed && !run.cancelled)
       await run.submission
       assertRun(run)
-      publish({ state: 'thinking', phase: 'Thinking about your request' })
+      run.contextStage = selection.length ? 'Shared selection and playhead' : 'Shared timeline and playhead'
+      publish({ state: 'thinking', phase: run.contextStage })
       run.work = drive(owner, run)
       return { queued: run.id, runId: run.id, state: 'thinking', provider: settings.provider }
     } catch (error) {

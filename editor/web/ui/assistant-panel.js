@@ -7,6 +7,7 @@ import { applyOps, clipEnd, timecode } from '../../core/project.js'
 import { clipName } from '../../core/describe.js'
 import { editNotes } from '../../core/edit-notes.js'
 import { changeReceipt } from './change-receipt.js'
+import { pinnedPlayhead } from './assistant-state.js'
 import { assistantSuggestions } from './assistant-suggestions.js'
 import { messageHTML } from './message-text.js'
 import { changeKinds, clock, readableChange, settingsSummary, splitChanges } from './change-values.js'
@@ -80,10 +81,11 @@ function Value({ text, swatch }) {
 }
 
 /** Receipt changes as words: seconds with timecode, one line per keyframe, colours with a swatch. */
-function ChangeList({ changes = [], fps = 30, keyLimit = Infinity }) {
-  return html`<dl class="change-list">${splitChanges(changes).map(change => {
+function ChangeList({ changes = [], rows = splitChanges(changes), fps = 30, keyLimit = Infinity, compact = false }) {
+  return html`<dl class="change-list">${rows.map(change => {
     const row = readableChange(change, { fps })
     const arrow = html`<span class="receipt-arrow" aria-label="changed to">→</span>`
+    if (compact && row.delta) return html`<dt>${row.label}</dt><dd title=${`${row.before} → ${row.after}`}>${row.delta}</dd>`
     if (row.only) return html`<dt>${row.label}</dt><dd><span>${row.only}</span></dd>`
     if (row.keys) {
       const shown = row.keys.slice(0, keyLimit)
@@ -93,6 +95,28 @@ function ChangeList({ changes = [], fps = 30, keyLimit = Infinity }) {
     }
     return html`<dt>${row.label}</dt><dd class="change-pair">${Value({ text: row.before, swatch: row.swatches?.[0] })}<span class="change-to">${arrow}${Value({ text: row.after, swatch: row.swatches?.[1] })}</span></dd>`
   })}</dl>`
+}
+
+/** A bounded set of visible parameter rows. Details retains every recorded value. */
+function resultParameters(receipts, project) {
+  const groups = []
+  let remaining = MAX_PROPERTIES
+  let count = 0
+  for (const receipt of receipts) {
+    const changed = [...receipt.clips, ...(receipt.scopes ?? [])].filter(item => item.status === 'changed')
+    for (const item of changed) {
+      const changes = splitChanges(item.changes.filter(change => change.property !== 'Object order'))
+      count += changes.length
+      if (!remaining || !changes.length) continue
+      const color = changes.every(change => /^(?:grade|nodes)\b/.test(change.property))
+      const name = item.id ? layerPlace(project, item).name : item.name
+      const scope = color ? `Color · ${name}` : name
+      groups.push({ scope, color, rows: changes.slice(0, remaining), fps: fpsOf(project, item.comp) })
+      remaining -= Math.min(remaining, changes.length)
+    }
+  }
+  const exact = receipts.every(receipt => !receipt.truncated && [...receipt.clips, ...(receipt.scopes ?? [])].every(item => item.status === 'changed'))
+  return { groups, count, exact, more: Math.max(0, count - MAX_PROPERTIES) }
 }
 
 function PreviewCard({ proposal, project, version, running, newRequest, busy, shown = false, onShow, onApply, onDiscard }) {
@@ -161,4 +185,4 @@ function ChangeBar({ change, busy, onUndo }) {
   </div>`
 }
 
-export const assistantPanel = { layerPlace, layerName, changeKinds, STATUS, focus, suggestions: assistantSuggestions, previewChanges, PreviewCard, ApplyingCard, ChangeBar, messageHTML, ChangeList, fpsOf }
+export const assistantPanel = { pinnedPlayhead, resultParameters, layerPlace, layerName, changeKinds, STATUS, focus, suggestions: assistantSuggestions, previewChanges, PreviewCard, ApplyingCard, ChangeBar, messageHTML, ChangeList, fpsOf }

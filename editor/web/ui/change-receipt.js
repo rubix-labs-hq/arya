@@ -51,6 +51,12 @@ function propertyPath(path, key) {
 function differences(before, after, path = '', depth = 0, result = { changes: [], truncated: false }) {
   if (same(before, after)) return result
   if (result.changes.length >= MAX_CHANGES) { result.truncated = true; return result }
+  // Node parameters keep their own receipt rows when the graph's identities and order stay put.
+  if (path === 'nodes.list' && Array.isArray(before) && Array.isArray(after) && before.length === after.length
+      && before.every((node, i) => validIdentifier(node?.id) && node.id === after[i]?.id)) {
+    before.forEach((node, i) => differences(node, after[i], `${path}[${i}]`, depth + 1, result))
+    return result
+  }
   if (depth < 8 && record(before) && record(after)) {
     const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
     if (keys.every(key => bytes(propertyPath(path, key)) <= 512)) {

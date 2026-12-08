@@ -3,7 +3,7 @@ import { timecode } from '/core/project.js'
 import { shownClipName } from './clip-name.js'
 import { mediaDisplayName } from './media-label.js'
 import { openMenu } from './menu.js'
-import { addRef, set, store, time, toast, viewProject } from './store.js'
+import { set, store, time, toast, viewProject } from './store.js'
 
 const audio = ['Normalize this clip to -14 LUFS.', 'Add a 0.8-second fade in and a 1.2-second fade out.', 'Reduce low-end rumble and lift vocal presence with EQ.']
 const prompts = {
@@ -32,7 +32,9 @@ const prompts = {
 export function clipTarget(clip, kind = 'clip', details = {}) {
   if (!clip) return frameTarget()
   const name = shownClipName(store.project, clip)
-  return { kind, object: clip.id, label: kind === 'clip' ? name : `${kind} · ${name}`, type: kind === 'clip' ? clip.kind : kind, details }
+  const track = kind === 'clip' && viewProject()?.tracks.find(track => track.clips.some(item => item.id === clip.id))
+  const label = kind === 'clip' ? [track?.name || track?.id, name].filter(Boolean).join(' · ') : `${kind} · ${name}`
+  return { kind, object: clip.id, label, type: kind === 'clip' ? clip.kind : kind, details }
 }
 
 export function selectedTarget(kind, details) {
@@ -40,8 +42,8 @@ export function selectedTarget(kind, details) {
   return clipTarget(clip, kind, details)
 }
 
-export function frameTarget(at = time.t) {
-  return { kind: 'frame', object: String(at), label: `Frame ${timecode(at, viewProject()?.fps ?? 30)}`, type: 'frame', details: { time: at, selectedClip: store.selection[0] ?? null } }
+export function frameTarget(at = time.t, kind = 'frame') {
+  return { kind, object: String(at), label: `${kind === 'playhead' ? 'Playhead' : 'Frame'} ${timecode(at, viewProject()?.fps ?? 30)}`, type: 'frame', details: { time: at, selectedClip: store.selection[0] ?? null } }
 }
 
 export function mediaTarget(src, asset) {
@@ -56,20 +58,31 @@ export function trackTarget(track) {
 export function contextItems(target) {
   if (store.caps?.host === 'browser-local') return []
   const { root, version, project, openComp } = store
-  const details = target.details ?? {}
-  const ref = { kind: 'editor_target', id: JSON.stringify([target.kind, openComp ?? null, target.object, details]), label: target.label.slice(0, 160),
-    context: { kind: target.kind, object: target.object, composition: openComp ?? null, type: target.type, ...details, sourceProjectVersion: version } }
+  const ref = reference(target, openComp, version)
   const attach = suggestion => {
     if (root !== store.root || version !== store.version || project !== store.project || openComp !== store.openComp) return toast('The project changed. Open the item’s menu again.', 'error')
-    const next = [...store.refs.filter(r => r.kind !== ref.kind || r.id !== ref.id), ref]
-    if (next.length > 16 || ref.id.length > 2048 || new TextEncoder().encode(JSON.stringify(next)).length > 64000) return toast('Remove an attachment to make room for this reference.', 'error')
-    addRef(ref)
-    set({ assistantContextRequest: { root, suggestion } })
+    const attachments = [ref]
+    if (target.kind === 'clip') attachments.push(reference(frameTarget(time.t, 'playhead'), openComp, version))
+    const kept = store.refs.filter(item => {
+      if (item.kind !== 'editor_target') return true
+      if (target.kind === 'clip' && item.context?.kind === 'playhead') return false
+      return item.id !== ref.id
+    })
+    const next = [...kept, ...attachments]
+    if (next.length > 16 || attachments.some(item => item.id.length > 2048) || new TextEncoder().encode(JSON.stringify(next)).length > 64000) return toast('Remove an attachment to make room for this reference.', 'error')
+    set({ refs: next, chatOpen: true, chatCollapsed: false, assistantContextRequest: { root, suggestion } })
+    toast(`${attachments.map(item => item.label).join(' and ')} added to the Assistant context`)
   }
   return [
     { label: 'Add to Ask Arya', run: () => attach(null) },
     { label: 'Ask Arya', sub: (prompts[target.type] ?? prompts.video).map(label => ({ label, run: () => attach(label) })) },
   ]
+}
+
+function reference(target, openComp, version) {
+  const details = target.details ?? {}
+  return { kind: 'editor_target', id: JSON.stringify([target.kind, openComp ?? null, target.object, details]), label: target.label.slice(0, 160),
+    context: { kind: target.kind, object: target.object, composition: openComp ?? null, type: target.type, ...details, sourceProjectVersion: version } }
 }
 
 export function showContext(event, target, actions = []) {

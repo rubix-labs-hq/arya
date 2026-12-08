@@ -184,7 +184,10 @@
 .assistant-session-divider { display: flex; align-items: center; gap: 8px; margin: 4px 0; color: var(--muted); font-size: 11px; }
 .assistant-session-divider::before, .assistant-session-divider::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 .assistant-result-card { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 11px; border-left: 2px solid var(--sage); }
-.assistant-result-card > :is(.receipt-heading, .assistant-result-caption, .assistant-note, .change-receipt) { flex-basis: 100%; }
+.assistant-result-card > :is(.receipt-heading, .assistant-result-caption, .receipt-parameters, .assistant-note, .change-receipt) { flex-basis: 100%; }
+.receipt-parameters .change-list { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 4px 8px; margin: 5px 0; }
+.receipt-parameters :is(dt, dd) { margin: 0; overflow-wrap: anywhere; }
+.receipt-parameters dd { font-variant-numeric: tabular-nums; }
 .assistant-result-card.undone { border-left-color: var(--line-2); color: var(--muted); }
 .assistant-result-card.undone .receipt-heading b { font-weight: 500; text-decoration: line-through; text-decoration-color: var(--line-2); }
 .assistant-undone-tag { padding: 0 7px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 11px; }
@@ -215,6 +218,15 @@
 .chat-list .assistant-run-symbol { flex: none; width: 14px; font-size: 13px; text-align: center; }
 .chat-list .assistant-run-heading b { flex: none; font-weight: 500; color: var(--text); }
 .chat-list .assistant-run-stage { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .assistant-run-heading[data-thinking] .assistant-run-stage {
+    background: linear-gradient(100deg, var(--text) 30%, var(--sage) 50%, var(--text) 70%) 100% 0 / 250% 100%;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: assistant-thinking 2s ease-in-out infinite;
+  }
+  @keyframes assistant-thinking { to { background-position: -65% 0; } }
+}
 /* An opened run line shows its whole stage sentence. */
 .chat-list .assistant-run[open] .assistant-run-stage { white-space: normal; overflow: visible; }
 /* While a run works the line shows one label: the step it is on. The state word stays for screen readers. */

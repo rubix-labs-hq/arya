@@ -108,20 +108,25 @@ function addedCompositions(receipts, project, open) {
  */
 function ResultCard({ receipts = [], change = null, busy = '', onUndo, onRedo = null, updates = [] }) {
   const undoable = Boolean(change?.undoable)
-  const undone = !undoable && receipts.length > 0 && receipts.every(receipt => receipt.undone)
-  const edits = change ? change.edits : receipts.length
+  const undone = !undoable && (change?.undone || receipts.length > 0 && receipts.every(receipt => receipt.undone))
+  const edits = change ? change.edits ?? change.afterVersion - change.beforeVersion : receipts.length
   // Older cards keep their name: each receipt carries the kind of change the server put it in.
   const kinds = new Set(receipts.map(receipt => receipt.changeKind))
   const kind = change ? change.kind : kinds.size === 1 ? receipts[0]?.changeKind : null
-  const title = resultTitle(kind, change ? change.label : receipts[0]?.changeLabel, edits, receipts)
+  const label = change ? change.label : receipts[0]?.changeLabel
+  const parameters = assistantPanel.resultParameters(receipts, store.project)
+  const ordinary = kind !== 'preview' && kind !== 'history' && (!label || label === 'Assistant request')
+  const parameterCount = parameters.exact && parameters.count > 1 ? plural(parameters.count, 'change') : ''
+  const title = ordinary && parameterCount ? parameterCount : resultTitle(kind, label, edits, receipts)
   // An applied preview keeps its title, so what it changed goes on the line under it.
-  const changed = kind === 'preview' ? assistantPanel.changeKinds(receipts).text : ''
+  const changed = kind === 'preview' ? parameterCount || assistantPanel.changeKinds(receipts).text : ''
   // The assistant undid or redid edits, and the card cannot simply reverse that: the reason says what can.
   const moved = kind === 'history' || Boolean(change?.moves?.undo || change?.moves?.redo)
   const pointer = moved && change && !undoable && !undone ? change.reason : ''
   const added = undone ? [] : addedCompositions(receipts, store.project, store.openComp)
   const openComposition = id => set({ openComp: id, compParents: { ...(store.compParents ?? {}), [id]: null }, selection: [], page: 'edit', viewerMode: 'timeline', scroll: 0 })
-  const caption = [changed, receipts.length ? receiptCaption(receipts, store.project) : ''].filter(Boolean).join(' · ')
+  const colorScope = parameters.exact && parameters.groups.length === 1 && parameters.groups[0].color && !parameters.more
+  const caption = [changed, receipts.length && !colorScope ? receiptCaption(receipts, store.project) : ''].filter(Boolean).join(' · ')
   const notes = [...new Set(receipts.flatMap(receipt => receipt.notes ?? []))]
   // Select works on the layers of every edit in the run, one button per timeline they are on.
   const merged = { clips: receipts.flatMap(receipt => receipt.clips) }
@@ -134,13 +139,19 @@ function ResultCard({ receipts = [], change = null, busy = '', onUndo, onRedo = 
   }
   // The card that was just undone offers the way back while Redo in the toolbar would still restore it.
   const redoable = undone && Boolean(onRedo)
+  const redoLabel = redoable || kind === 'history'
+  const actionLabel = busy === 'undo' || busy === 'redo' ? (redoLabel ? 'Redoing…' : 'Undoing…') : (redoLabel ? 'Redo this change' : 'Undo this change')
+  const actionHint = redoable ? 'Bring this change back. Undo in the toolbar removes it again.'
+    : kind === 'history' ? 'Redo the edits the assistant undid. Undo in the toolbar undoes them again.'
+    : 'Restore the project from before this assistant change. Redo brings it back.'
   return html`<section class=${`assistant-result-card${undone ? ' undone' : ''}${receipts.length ? '' : ' compact'}`} aria-label=${undone ? 'Undone edit result' : 'Committed edit result'}>
     <div class="receipt-heading"><b>${title}</b>${undone ? html`<small class="assistant-undone-tag">Undone</small>` : null}</div>
     ${caption ? html`<p class="assistant-result-caption">${caption}</p>` : null}
+    ${parameters.groups.map(group => html`<div class="receipt-parameters"><p class="assistant-result-caption">${group.scope}</p>${assistantPanel.ChangeList({ ...group, keyLimit: 4, compact: true })}</div>`)}
+    ${parameters.more ? html`<small class="receipt-meta">${plural(parameters.more, 'more parameter')} in Details</small>` : null}
     ${undoable || redoable || groups.length || added.length ? html`<div class="receipt-actions">
       ${added.map(([id, name]) => html`<button class="ghost tiny" key=${id} onClick=${() => openComposition(id)}>Open ${name}</button>`)}
-      ${undoable ? html`<span class="assistant-change"><button class="ghost tiny" disabled=${Boolean(busy)} title=${kind === 'history' ? 'Redo the edits the assistant undid. Undo in the toolbar undoes them again.' : 'Restore the project from before this assistant change. Redo brings it back.'} onClick=${onUndo}>${kind === 'history' ? (busy === 'undo' ? 'Redoing…' : 'Redo this change') : busy === 'undo' ? 'Undoing…' : 'Undo this change'}</button></span>` : null}
-      ${redoable ? html`<span class="assistant-change"><button class="ghost tiny" disabled=${Boolean(busy)} title="Bring this change back. Undo in the toolbar removes it again." onClick=${onRedo}>${busy === 'redo' ? 'Redoing…' : 'Redo this change'}</button></span>` : null}
+      ${undoable || redoable ? html`<span class="assistant-change"><button class="ghost tiny" disabled=${Boolean(busy)} title=${actionHint} onClick=${redoable ? onRedo : onUndo}>${actionLabel}</button></span>` : null}
       ${groups.map(comp => {
         const selectable = receiptSelection(merged, store.project, comp)
         const name = comp == null ? 'main timeline' : store.project?.comps?.[comp]?.name ?? comp
@@ -164,15 +175,15 @@ const RUN_SYMBOL = {
 }
 
 /** A run as one quiet line: label, stage and elapsed time. It opens to the tool updates. */
-function RunLine({ label, stage, elapsed, state, symbol, detail = '', updates = [], open = false, children = null, live = false }) {
+function RunLine({ label, stage, elapsed, state, symbol, detail = '', updates = [], open = false, children = null, live = false, thinking = false }) {
   // The detail opens under the line only when it says more than the stage already does.
   const bare = value => String(value ?? '').replace(/\.$/, '')
   const extra = detail && !(stage && bare(detail).endsWith(bare(stage))) ? detail : ''
   const expandable = Boolean(extra || updates.length || [children].flat(Infinity).some(Boolean))
-  const heading = html`<span class="assistant-run-symbol" aria-hidden="true">${RUN_SYMBOL[symbol] ? RUN_SYMBOL[symbol]() : symbol}</span><b role=${live ? 'status' : undefined}>${label}</b>${stage ? html`<span class="assistant-run-stage" title=${stage}>${stage}</span>` : null}${elapsed ? html`<span class="assistant-run-time">${elapsed}</span>` : null}`
-  if (!expandable) return html`<div class=${`assistant-run ${state}`}><div class="assistant-run-heading">${heading}</div></div>`
+  const heading = html`<span class="assistant-run-symbol" aria-hidden="true">${RUN_SYMBOL[symbol] ? RUN_SYMBOL[symbol]() : symbol}</span><b role=${live ? 'status' : undefined}>${label}</b>${stage ? html`<span class="assistant-run-stage" aria-live=${thinking ? 'polite' : undefined} title=${stage}>${stage}</span>` : null}${elapsed ? html`<span class="assistant-run-time">${elapsed}</span>` : null}`
+  if (!expandable) return html`<div class=${`assistant-run ${state}`}><div class="assistant-run-heading" data-thinking=${thinking || undefined}>${heading}</div></div>`
   return html`<details class=${`assistant-run ${state}`} open=${open}>
-    <summary class="assistant-run-heading">${heading}</summary>
+    <summary class="assistant-run-heading" data-thinking=${thinking || undefined}>${heading}</summary>
     ${extra ? html`<p>${extra}</p>` : null}
     ${updates.length ? html`<ul class="assistant-run-updates" aria-label="Tool updates">${updates.map(update => html`<li>${update.text}</li>`)}</ul>` : null}
     ${children}
@@ -421,7 +432,8 @@ export function ChatPanel() {
     if (list.current && (checking || !status.ready || welcome || follow.current)) scrollToEnd(list.current)
   }, [checking, status.ready, status.refreshRequired, providerFailure, chatgptWaiting, signInState, welcome, showSuggestions])
   const lastRequest = [...s.chat].reverse().find(m => ['user', 'you'].includes(m.role) && m.text)?.text ?? ''
-  const view = assistantPanel.focus(s.project, { comp: s.openComp, playhead })
+  const attachedPlayhead = assistantPanel.pinnedPlayhead(s)
+  const view = assistantPanel.focus(s.project, { comp: s.openComp, playhead: attachedPlayhead?.context.time ?? playhead })
   // A composition that Undo or Redo removed reads as the main timeline, where the store returns.
   const openTimeline = s.openComp && Object.hasOwn(s.project?.comps ?? {}, s.openComp) ? s.project.comps[s.openComp] : null
   const scopeName = openTimeline ? openTimeline.name ? `${openTimeline.name} (${s.openComp})` : s.openComp : 'Main timeline'
@@ -431,7 +443,6 @@ export function ChatPanel() {
   const mode = native ? '' : preview ? 'Preview first' : 'Applies directly'
   const review = native ? null : s.assistantReview
   const [reviewBusy, setReviewBusy] = useState('')
-  const [undoneChange, setUndoneChange] = useState(null)
   // Whether a change is undone comes from the server, which hears every Undo and Redo.
   const decide = async (kind, route, body) => {
     if (reviewBusy) return
@@ -442,18 +453,16 @@ export function ChatPanel() {
   }
   const focusComposer = () => composer.current?.focus()
   // Undoing an earlier change is an edit, so it waits until the viewer stops showing a preview.
-  const undoChange = () => {
+  const undoChange = id => {
     if (store.previewShown) { toast('Undo is off while the viewer shows the assistant preview. Apply or discard it, or choose Back to project.', 'error'); return }
-    const id = store.assistantReview?.change?.id
-    return Promise.resolve(decide('undo', '/api/assistant/change/undo', { id })).then(result => { if (Number.isSafeInteger(result?.version) && result.redoable === true) setUndoneChange({ id, version: result.version }) })
+    return decide('undo', '/api/assistant/change/undo', { id })
   }
-  // The change just undone from its card is one Redo away until anything else moves the project. The server says
-  // so: a redo step alone can be an unrelated edit, as it is after the card reverses the assistant's own Undo.
-  const redoChange = () => {
+  const redoChange = id => {
     if (store.previewShown) { toast('Redo is off while the viewer shows the assistant preview. Apply or discard it, or choose Back to project.', 'error'); return }
-    return Promise.resolve(decide('redo', '/api/redo', {})).then(() => setUndoneChange(null))
+    return decide('redo', '/api/assistant/change/redo', { id })
   }
-  const redoFor = receipts => undoneChange && s.version === undoneChange.version && s.history?.redo !== 0 && receipts.some(receipt => receipt.changeId === undoneChange.id) ? redoChange : null
+  const redoable = !working && !review?.running && review?.changes?.findLast(item => item.redoable)
+  const redoFor = (receipts, change) => redoable && (change?.id === redoable.id || receipts.some(receipt => receipt.changeId === redoable.id)) ? () => redoChange(redoable.id) : null
   // "Show in viewer": on a phone the sheet covers the viewer, so it drops to its bar; the banner over the viewer has Apply and Discard.
   // The store stamps the project it was shown over and forgets it once it no longer applies.
   const showInViewer = on => {
@@ -464,7 +473,7 @@ export function ChatPanel() {
   // The current run's line, and what a failed run saved and how to try again.
   const liveSymbol = !s.connected ? 'reconnecting' : working ? 'working' : activity.state === 'done' ? 'done' : activity.state === 'error' ? 'error' : 'stopped'
   // `quiet` leaves out the outcome sentence, for a finished run whose result card already says it.
-  const liveRunLine = (updates, quiet = false) => RunLine({ live: true, state: working ? 'active' : activity.state, symbol: liveSymbol, label: activity.label, stage: quiet ? '' : activity.stage, elapsed: activity.elapsed, detail: quiet ? '' : activity.detail, updates,
+  const liveRunLine = (updates, quiet = false) => RunLine({ live: true, state: working ? 'active' : activity.state, thinking: s.connected && activity.state === 'thinking' && !activity.writing && !activity.quiet, symbol: liveSymbol, label: activity.label, stage: quiet ? '' : activity.stage, elapsed: activity.elapsed, detail: quiet ? '' : activity.detail, updates,
     children: [activity.connectionNotice ? html`<p>${activity.connectionNotice}</p>` : null,
       (!working || runActive) && s.claude.routing?.ok ? html`<div class="assistant-route" role="group" aria-label=${runActive ? 'Current request route' : 'Last request route'}><${RoutingReceipt} value=${s.claude.routing} /></div>` : null] })
   // Once the latest run has finished and its result card is there, the card says what happened. The line
@@ -518,9 +527,11 @@ export function ChatPanel() {
   }
   const conversation = turns
   // The latest assistant change belongs to the turn whose edits it covers, or else to the latest turn.
-  const changeShown = review?.change && !runActive && !(review?.applying && !review.applying.finished) ? review.change : null
+  const currentChange = review?.change?.undoable ? review.change : redoable || review?.change
+  const changeShown = !runActive && !(review?.applying && !review.applying.finished) ? currentChange : null
   const covers = (change, turn) => turn.receipts.some(receipt => receipt.version > change.beforeVersion && receipt.version <= change.afterVersion)
   let changeTurn = changeShown ? turns.findLastIndex(turn => covers(changeShown, turn)) : -1
+  if (changeShown && changeTurn < 0) changeTurn = turns.findLastIndex(turn => turn.at <= (changeShown.at ?? Infinity))
   if (changeShown && changeTurn < 0) changeTurn = turns.length - 1
   // Where this server session began, so earlier turns read as history.
   const sessionStart = Number.isFinite(s.session?.startedAt) ? s.session.startedAt : null
@@ -628,13 +639,13 @@ export function ChatPanel() {
             ${latest && review?.proposal ? html`<${assistantPanel.PreviewCard} proposal=${review.proposal} project=${s.project} version=${s.version} running=${runActive} newRequest=${Boolean(runActive && review.runId && review.runId !== review.proposal.runId)} busy=${reviewBusy} shown=${shownPreview} onShow=${showInViewer}
               onApply=${() => decide('apply', '/api/assistant/proposal/apply', { id: review.proposal.id })} onDiscard=${() => decide('discard', '/api/assistant/proposal/discard', { id: review.proposal.id })} />` : null}
             ${latest && review?.applying ? html`<${assistantPanel.ApplyingCard} applying=${review.applying} onDismiss=${() => decide('discard', '/api/assistant/proposal/discard', { id: review.applying.id })} />` : null}
-            ${turn.receipts.length || index === changeTurn ? html`<${ResultCard} receipts=${turn.receipts} change=${index === changeTurn ? changeShown : null} busy=${reviewBusy} onUndo=${undoChange} onRedo=${redoFor(turn.receipts)} updates=${line ? [] : turn.updates} />` : null}
+            ${turn.receipts.length || index === changeTurn ? html`<${ResultCard} receipts=${turn.receipts} change=${index === changeTurn ? changeShown : null} busy=${reviewBusy} onUndo=${() => undoChange(changeShown?.id)} onRedo=${redoFor(turn.receipts, index === changeTurn ? changeShown : null)} updates=${line ? [] : turn.updates} />` : null}
           </div>`
         })}
         ${!turns.length && review?.proposal ? html`<${assistantPanel.PreviewCard} proposal=${review.proposal} project=${s.project} version=${s.version} running=${runActive} newRequest=${false} busy=${reviewBusy} shown=${shownPreview} onShow=${showInViewer}
           onApply=${() => decide('apply', '/api/assistant/proposal/apply', { id: review.proposal.id })} onDiscard=${() => decide('discard', '/api/assistant/proposal/discard', { id: review.proposal.id })} />` : null}
         ${!turns.length && review?.applying ? html`<${assistantPanel.ApplyingCard} applying=${review.applying} onDismiss=${() => decide('discard', '/api/assistant/proposal/discard', { id: review.applying.id })} />` : null}
-        ${!turns.length && changeShown ? html`<${ResultCard} change=${changeShown} busy=${reviewBusy} onUndo=${undoChange} />` : null}
+        ${!turns.length && changeShown ? html`<${ResultCard} change=${changeShown} busy=${reviewBusy} onUndo=${() => undoChange(changeShown?.id)} onRedo=${redoFor([], changeShown)} />` : null}
         ${!turns.length && liveRun ? html`${liveRunLine([])}${failureBlock(null)}` : null}
         ${chatgpt?.welcome ? html`<section class="assistant-setup chatgpt-welcome" aria-labelledby="chatgpt-welcome-heading"><b id="chatgpt-welcome-heading">You’re using your ChatGPT plan</b><p>Eligible AI requests in Arya use your ChatGPT plan or credits balance. Check and manage usage in your ChatGPT settings.</p><button class="primary" onClick=${chatgptTask(() => chatgptAccountAction('welcome'))}>Got it</button><a class="button" href=${chatgptUsage} target="_blank" rel="noopener noreferrer">Manage usage ↗</a></section>` : null}
         ${checking ? html`<p class="assistant-checking" role="status"><span class="assistant-run-symbol" aria-hidden="true"><${Icon} name="spinner" size=${14} /></span>Checking your assistant…</p>` : !status.ready ? html`<section class="assistant-setup" aria-label="Assistant setup">
@@ -666,7 +677,7 @@ export function ChatPanel() {
             <div class="assistant-composer-content" role="group" tabIndex="0" onMouseDown=${releasePointerFocus} aria-label=${working ? 'Next request context' : 'Editing context'}>
               <div class="assistant-context-chips">
                 <span class="chip small" title=${scopeName}>${openTimeline ? openTimeline.name ?? s.openComp : 'Main timeline'}</span>
-                <span class="chip small" title=${view.under.join(', ') || undefined}>${!view.time || view.time === 'unavailable' ? 'Playhead unavailable' : `Playhead ${view.time}`}</span>
+                ${attachedPlayhead ? null : html`<span class="chip small" title=${view.under.join(', ') || undefined}>${!view.time || view.time === 'unavailable' ? 'Playhead unavailable' : `Playhead ${view.time}`}</span>`}
               </div>
               ${selection.length ? html`<div class="assistant-selection-chips" role="group" aria-label="Current selection included when sending"><span class="chip small" title=${selection.map(item => `${item.label}${item.track ? `, ${item.track}` : ''} (${item.id})`).join('\n')}><b>${selectedText}</b>${selection.length === 1 && selection[0].track ? html`<small>${selection[0].track}</small>` : null}<button aria-label="Clear selection" onClick=${() => set({ selection: [] })}><${Icon} name="close" size=${14} /></button></span></div>` : null}
               ${s.refs.length ? html`<div class="refs" role="group" aria-label="Attached references">${s.refs.map(r => html`<span class="chip"><${Icon} name="attach" size=${14} /> ${r.label}<button aria-label=${`Remove reference ${r.label}`} onClick=${() => set({ refs: s.refs.filter(x => x !== r) })}><${Icon} name="close" size=${14} /></button></span>`)}</div>` : null}

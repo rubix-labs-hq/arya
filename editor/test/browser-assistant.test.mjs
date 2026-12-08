@@ -143,7 +143,7 @@ test('an actual stdio CLI builds native editable layers, selection context, fram
   // Each tool step is named from its call, and the wait after it names the step it follows.
   const phases = states.map(value => value.phase).filter((phase, index, all) => phase && phase !== all[index - 1])
   assert.deepEqual(phases, [
-    'Connecting to your agent', 'Thinking about your request', 'Requested Claude Code. Waiting for its first step',
+    'Connecting to your agent', 'Shared timeline and playhead', 'Shared timeline and playhead. Requested Claude Code',
     'Checking what this editor can do', 'Waiting for the agent’s next step after it checked what this editor can do',
     'Reading the project outline', 'Waiting for the agent’s next step after it read the project outline',
     'Applying 9 edits', 'Waiting for the agent’s next step after it applied 9 edits',

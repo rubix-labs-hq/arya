@@ -62,9 +62,12 @@ export function createAssistantReview({ getVersion, getEpoch, getProject, redoDe
       : change.before === change.after ? 'This change left the project as it was before.' : ''
     return { id: change.id, kind: change.kind, runId: change.runId, label: change.label, ...(change.moves ? { moves: { ...change.moves } } : {}), beforeVersion: change.beforeVersion, afterVersion: change.afterVersion, edits: change.afterVersion - change.beforeVersion, at: change.at, undoable: !reason, reason }
   }
+  const redoable = item => item?.undone === true && item.safe && item.kind !== 'history'
+    && epoch() === item.epoch && getProject() === item.before && redoDepth(item.after) === 1
+  const canRedo = id => redoable(changes.find(entry => entry.id === id))
   const publicProposal = () => proposal && { id: proposal.id, runId: proposal.runId, replaced: proposal.replaced ?? '', baseVersion: proposal.baseVersion, ops: proposal.ops, steps: proposal.steps.map(({ path, body, preview }) => ({ path, body, preview })), assets: proposal.assets ?? {}, summary: proposal.summaries.join('; '), at: proposal.at, stale: version() !== proposal.baseVersion || epoch() !== proposal.epoch }
   const publicApplying = () => applying && { id: applying.id, summary: applying.summary, total: applying.total, index: applying.index, title: applying.title, finished: applying.finished, error: applying.error ?? '' }
-  const publicChanges = () => changes.map(item => ({ id: item.id, kind: item.kind, runId: item.runId, label: item.label, beforeVersion: item.beforeVersion, afterVersion: item.afterVersion, undone: item.undone === true }))
+  const publicChanges = () => changes.map(item => ({ id: item.id, kind: item.kind, runId: item.runId, label: item.label, beforeVersion: item.beforeVersion, afterVersion: item.afterVersion, at: item.at, undone: item.undone === true, redoable: redoable(item) }))
   const snapshot = () => ({ change: publicChange(), changes: publicChanges(), proposal: publicProposal(), applying: publicApplying(), running: !!run && !run.finished, runId: run?.runId ?? null })
   const publication = () => JSON.stringify([publicChange(), publicChanges()])
   const changed = () => { published = publication(); try { onChange(snapshot()) } catch { /* A failed notification does not undo state. */ } }
@@ -220,6 +223,7 @@ export function createAssistantReview({ getVersion, getEpoch, getProject, redoDe
       return publicChange()
     },
     /** The change to revert, or a reason it cannot be reverted in one step. */
+    canRedo,
     undoTarget(id) {
       if (!change || change.id !== id) return { reason: 'That assistant change is no longer the latest one.' }
       const value = publicChange()
@@ -231,7 +235,7 @@ export function createAssistantReview({ getVersion, getEpoch, getProject, redoDe
       if (item) item.undone = true
       if (change?.id === id) { change = null; if (applying?.finished) applying = null }
       if (item) changed()
-      return Boolean(item) && redoDepth(item.after) === 1
+      return canRedo(id)
     },
   }
 }

@@ -22,7 +22,7 @@ export default ctx => {
   }
   // Apply, discard and undo are the user's decisions. Agent tool calls run inside an
   // assistant call context and cannot reach them.
-  const userOnly = () => { if (ctx.assertCurrent?.()) throw refused('Only the editor can apply, discard or undo assistant changes.', 403) }
+  const userOnly = () => { if (ctx.assertCurrent?.()) throw refused('Only the editor can apply, discard, undo or redo assistant changes.', 403) }
   // Runs a preview's processing steps one at a time against the current project version.
   const runSteps = async (r, steps) => {
     let error = ''
@@ -193,6 +193,12 @@ export default ctx => {
       const redoable = r.undone(target.change.id)
       if (target.change.kind === 'preview') ctx.assistant?.settlePreview?.('undone')
       return { undone: true, redoable, version: ctx.getVersion(), ...(ctx.getHistory ? { history: ctx.getHistory() } : {}) }
+    },
+    'POST /api/assistant/change/redo': body => {
+      userOnly()
+      const r = review()
+      if (r.active() || !r.canRedo(body?.id)) throw refused('This assistant change is no longer the next Redo step.')
+      return ctx.callAPI('POST', '/api/redo', {})
     },
   } }
 }

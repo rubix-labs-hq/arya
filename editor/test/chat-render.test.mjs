@@ -518,30 +518,31 @@ test('Undo this change on a result card is refused while the viewer shows a prev
   assert.deepEqual(calls, [['/api/assistant/change/undo', 'ch1']], 'Undo works again once the preview is not shown')
 })
 
-test('a history card offers a follow-up Redo only when the server says the next Redo is that change', async () => {
-  const { changeReceipt } = await import('../web/ui/change-receipt.js')
+test('a remounted card offers Redo only for the exact change identified by the server', async () => {
   const at = Date.now() - 5000
-  const before = { comps: {}, tracks: [{ id: 'V1', kind: 'video', clips: [{ id: 'c1', kind: 'title', start: 0, dur: 2 }] }] }
-  const after = structuredClone(before); after.tracks[0].clips[0].dur = 3
-  const receipt = { ...changeReceipt(before, after, { who: 'agent', version: 5, at: at + 1000 }), changeId: 'h1', changeKind: 'history', changeLabel: 'Undid 1 edit' }
-  const chat = [{ role: 'user', text: 'Undo that', at }]
-  const change = { id: 'h1', kind: 'history', label: 'Undid 1 edit', beforeVersion: 4, afterVersion: 5, edits: 1, undoable: true, reason: '' }
-  const buttons = tree => nodes(tree).filter(node => node.type === 'button').map(textContent)
-  // The server's answer to pressing the card. Another edit already waits in the redo history either way.
-  const press = async reply => {
-    const stateSlots = [], calls = []
-    const options = { stateSlots, chat, receipts: [receipt], project: after, api: async (route, body) => { calls.push([route, body]); return reply } }
-    const offered = resultCard(panel({ state: 'done' }, true, { ...options, review: { change, changes: [{ ...change, undone: false }] }, version: 5, history: { undo: 0, redo: 2 } }))
-    assert.ok(buttons(offered.tree).includes('Redo this change'))
-    await offered.props.onUndo()
-    assert.deepEqual(calls, [['/api/assistant/change/undo', { id: 'h1' }]])
-    return resultCard(panel({ state: 'done' }, true, { ...options, review: { change: null, changes: [{ ...change, undone: true }] }, version: 6, history: { undo: 1, redo: 1 } }))
-  }
-  const unrelated = await press({ undone: true, redoable: false, version: 6, history: { undo: 1, redo: 1 } })
-  assert.equal(unrelated.props.onRedo, null, 'the remaining redo step is another edit')
-  assert.equal(buttons(unrelated.tree).some(label => /Redo/.test(label)), false)
-  // An older server that does not say is treated the same way.
-  assert.equal((await press({ undone: true, version: 6, history: { undo: 1, redo: 1 } })).props.onRedo, null)
-  const own = await press({ undone: true, redoable: true, version: 6, history: { undo: 1, redo: 1 } })
-  assert.equal(typeof own.props.onRedo, 'function'); assert.ok(buttons(own.tree).includes('Redo this change'))
+  const chat = [{ role: 'user', text: 'Warm the shot', at }, { role: 'user', text: 'What is selected?', at: at + 3000 }]
+  const change = { id: 'c1', kind: 'request', label: 'Assistant request', beforeVersion: 4, afterVersion: 5, at: at + 1000, undone: true }
+  const calls = []
+  const draw = redoable => panel({ state: 'done' }, true, { chat, receipts: [], api: (route, body) => calls.push([route, body]),
+    review: { change: null, changes: [{ ...change, redoable }] }, version: 6, history: { undo: 1, redo: 1 } })
+  const turns = nodes(draw(true)).filter(node => node.props?.class === 'assistant-turn')
+  const restored = resultCard(turns[0])
+  assert.ok(nodes(restored.tree).some(node => node.type === 'button' && textContent(node) === 'Redo this change'))
+  await restored.props.onRedo()
+  assert.deepEqual(calls, [['/api/assistant/change/redo', { id: 'c1' }]])
+  assert.equal(nodes(turns[1]).some(node => node.type?.name === 'ResultCard'), false)
+  assert.equal(nodes(draw(false)).some(node => node.type?.name === 'ResultCard'), false, 'a redo step can belong to another edit')
+})
+
+test('an applied grade shows the recorded Gain and Lift deltas above Details', async () => {
+  const { changeReceipt } = await import('../web/ui/change-receipt.js')
+  const before = { tracks: [{ id: 'V1', name: 'Picture', clips: [{ id: 'c1', label: 'Coastal arrival', start: 0, dur: 10 }] }] }
+  const after = structuredClone(before)
+  after.tracks[0].clips[0].grade = { gain: [0.06, 0, -0.04], lift: 0.03 }
+  const receipt = changeReceipt(before, after, { who: 'agent', version: 2, at: 200 })
+  const { tree } = resultCard(panel({ state: 'done' }, true, { chat: [{ role: 'user', text: 'Warm the grade', at: 100 }], receipts: [receipt], project: after }))
+  assert.equal(textContent(nodes(tree).find(node => node.type === 'b')), '2 changes')
+  const summary = children(tree).find(node => node.props.class === 'receipt-parameters')
+  assert.match(textContent(summary), /Color · Coastal arrival/)
+  assert.deepEqual(nodes(summary).filter(node => node.type === 'dt' || node.type === 'dd').map(textContent), ['Gain', 'R +0.06 · B -0.04', 'Lift', '+0.03'])
 })
