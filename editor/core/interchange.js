@@ -351,7 +351,7 @@ const cueText = s => String(s).replace(/\r\n?/g, '\n').split('\n').map(l => l.tr
 
 export function toSRT(project, trackId) {
   return captionItems(project, trackId)
-    .map((c, i) => `${i + 1}\n${clockTime(c.t, ',')} --> ${clockTime(c.end, ',')}\n${cueText(c.text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}\n`)
+    .map((c, i) => `${i + 1}\n${clockTime(c.t, ',')} --> ${clockTime(c.end, ',')}\n${cueText(c.text)}\n`)
     .join('\n')
 }
 
@@ -372,8 +372,13 @@ function cueSeconds(s) {
   return Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4].padEnd(3, '0')) / 1000
 }
 
-function plainCueText(lines) {
-  return decodeEntities(lines.join('\n').replace(/<[^>]*>/g, '').replace(/\{\\[^}]*\}/g, '').replace(/&nbsp;/g, ' '))
+// SubRip has no escaping and players show its text as written, so the export writes "&" and "<"
+// as they are. On the way in, only SubRip's styling tags are markup; any other "<" is text.
+// WebVTT escapes "<", so every tag in it is markup.
+const SRT_TAG = /<\/?(?:[ibus]|font)(?:\s[^>]*)?>/gi
+
+function plainCueText(lines, vtt) {
+  return decodeEntities(lines.join('\n').replace(/<br\s*\/?>/gi, '\n').replace(vtt ? /<[^>]*>/g : SRT_TAG, '').replace(/\{\\[^}]*\}/g, '').replace(/&nbsp;/g, ' '))
     .split('\n')
     .map(l => l.trim())
     .filter(Boolean)
@@ -392,7 +397,7 @@ function parseCues(text, vtt) {
     const [, a, b] = TIMING.exec(lines[at])
     const t = cueSeconds(a)
     const end = cueSeconds(b)
-    const body = plainCueText(lines.slice(at + 1))
+    const body = plainCueText(lines.slice(at + 1), vtt)
     if (!Number.isFinite(t) || !Number.isFinite(end) || end <= t || !body) continue
     out.push({ t: round(t, 3), end: round(end, 3), text: body })
   }
@@ -656,8 +661,8 @@ function assemble(o) {
   for (const it of o.items) {
     const target = it.mdTrack ? byId.get(it.mdTrack) : null
     if (target && target.kind === it.group) {
-      if (it.trackMuted) target.muted = true
-      if (it.trackHidden) target.hidden = true
+      // A saved track keeps its own muted and hidden state. The file's one "enabled" flag cannot
+      // tell a muted video track from a hidden one.
       target.clips.push(it)
       continue
     }
@@ -1530,7 +1535,13 @@ export function fromFCPXML(xml, root = '', options = {}) {
       const ids = Array.isArray(md.captionIds?.[track.id]) ? md.captionIds[track.id] : []
       captions.filter(it => it.lane === ln).sort((a, b) => a.f0 - b.f0).forEach((it, i) => {
         it.mdTrack = track.id
-        if (ids[i]) it.json = md.captionClips?.[track.id]?.[i] ?? { id: ids[i] }
+        if (!ids[i]) return
+        // Word timings, label, note and tag belong to the caption as it was saved. A caption that
+        // another app rewrote or retimed keeps only its id.
+        const saved = md.captionClips?.[track.id]?.[i]
+        const words = t => String(t ?? '').split(/\s+/).filter(Boolean).join(' ')
+        const same = saved?.id === ids[i] && words(saved.text) === words(it.s.text) && Math.round(saved.dur * fps) === it.f1 - it.f0
+        it.json = same ? saved : { id: ids[i] }
       })
     })
   }

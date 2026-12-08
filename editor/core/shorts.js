@@ -80,8 +80,20 @@ export function proposeShorts(inputWords, options = {}) {
   const minDur = Number(options.minDur ?? 15), maxDur = Number(options.maxDur ?? 60), count = Number(options.count ?? 5)
   if (!Number.isFinite(minDur) || !Number.isFinite(maxDur) || minDur < 1 || maxDur < minDur || maxDur > 600 || !Number.isInteger(count) || count < 1 || count > 20) throw new Error('Choose 1 to 20 clips lasting 1 to 600 seconds')
   const terms = String(options.query ?? '').toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
-  const candidates = [], boundaries = words.map((w, i) => i).filter(i => i === words.length - 1 || /[.!?]$/.test(words[i].text) || words[i + 1].t - words[i].end >= 0.5)
-  const allStarts = words.map((w, i) => i).filter(i => i === 0 || words[i].t - words[i - 1].end >= 0.5 || /[.!?]$/.test(words[i - 1].text))
+  // Cues can overlap, so a word can end after the words that follow it. Speech pauses once every
+  // word so far has ended, and a passage runs to the latest end among its words.
+  const spokenUntil = []
+  for (const w of words) spokenUntil.push(Math.max(spokenUntil.at(-1) ?? 0, w.end))
+  const ordered = words.every((w, i) => !i || w.end >= words[i - 1].end)
+  const latest = [words.map(w => w.end)]
+  if (!ordered) for (let span = 1; span * 2 <= words.length; span *= 2) latest.push(latest.at(-1).slice(span).map((end, i) => Math.max(end, latest.at(-1)[i])))
+  const endOf = (start, end) => {
+    if (ordered) return words[end].end
+    const level = 31 - Math.clz32(end - start + 1)
+    return Math.max(latest[level][start], latest[level][end - (1 << level) + 1])
+  }
+  const candidates = [], boundaries = words.map((w, i) => i).filter(i => i === words.length - 1 || /[.!?]$/.test(words[i].text) || words[i + 1].t - spokenUntil[i] >= 0.5)
+  const allStarts = words.map((w, i) => i).filter(i => i === 0 || words[i].t - spokenUntil[i - 1] >= 0.5 || /[.!?]$/.test(words[i - 1].text))
   const stride = Math.max(1, Math.ceil(allStarts.length / 2000)), starts = allStarts.filter((_, i) => i % stride === 0)
   const offsets = [], prefixMatches = [0]
   let transcript = ''
@@ -104,14 +116,15 @@ export function proposeShorts(inputWords, options = {}) {
       }
       let best = null
       for (const end of choices) {
-        const dur = words[end].end - words[start].t
-        if (end < start || dur < minDur || dur > maxDur) continue
+        if (end < start) continue
+        const to = endOf(start, end), dur = to - words[start].t
+        if (dur < minDur || dur > maxDur) continue
         const matches = prefixMatches[end + 1] - prefixMatches[start]
         if (terms.length && !matches) continue
         const score = 2 + Math.min(terms.length, matches) * 3 + Math.min(1, (end - start + 1) / Math.max(1, dur) / 2) - Math.abs(dur - (minDur + maxDur) / 2) / maxDur
         const text = transcript.slice(offsets[start], offsets[end] + words[end].text.length)
         const reason = wordBoundaries ? matches ? 'Matches the query within a word-aligned range; review the phrase boundaries' : 'Uses word boundaries; review whether the passage is complete' : matches ? 'Matches the query and ends at a speech boundary' : 'Starts and ends at speech boundaries'
-        const c = { from: words[start].t, to: words[end].end, score: round(score, 3), reason, evidence: text.slice(0, 6000), ...(text.length > 6000 ? { evidenceTruncated: true } : {}) }
+        const c = { from: words[start].t, to, score: round(score, 3), reason, evidence: text.slice(0, 6000), ...(text.length > 6000 ? { evidenceTruncated: true } : {}) }
         if (!best || c.score > best.score) best = c
       }
       if (best) candidates.push(best)
@@ -274,7 +287,10 @@ export function transcriptDeleteOps(project, options = {}) {
     for (const at of [r.to, r.from]) if (at > head.clip.start + 1e-6 && at < head.clip.start + head.clip.dur - 1e-6) add({ op: 'blade', id: c.id, at, ...(comp ? { comp } : {}) })
     const view = comp ? current.comps[comp] : current
     const track = view.tracks.find(t => t.id === found.track.id)
-    const target = track.clips.find(x => descendants.has(x.id) && x.src === c.src && Math.abs(x.start - r.from) < 1 / (view.fps ?? project.fps) && x.start + x.dur <= r.to + 1 / (view.fps ?? project.fps))
+    // Cuts land on frames, so the piece before the cut can also start within a frame of it.
+    // The piece to remove is the one between the two cuts: it holds the middle of the passage.
+    const frame = 1 / (view.fps ?? project.fps), middle = (r.from + r.to) / 2
+    const target = track.clips.find(x => descendants.has(x.id) && x.src === c.src && x.start <= middle && middle < x.start + x.dur && Math.abs(x.start - r.from) < frame && x.start + x.dur <= r.to + frame)
     if (!target) throw new Error('The transcript passage does not cover a selected clip segment')
     add({ op: options.ripple === true ? 'ripple_delete' : 'delete', id: target.id, ...(comp ? { comp } : {}) })
   }

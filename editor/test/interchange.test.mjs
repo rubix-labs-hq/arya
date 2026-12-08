@@ -567,10 +567,16 @@ test('audit: fcpxml-caption-words', () => {
 })
 
 test('audit: srt-literal-text', () => {
-  const text = 'A < B > C &amp; " 🐈 שלום\nNext line'
+  const text = 'Q&A: A < B > C, x <3 y " 🐈 שלום\nNext line'
   const p = applyOps(newProject('Literal text'), [{ op: 'add_caption', text, start: 0, dur: 2 }]).project
+  // SubRip is plain text. Players show "&amp;" as written, so the export does not escape.
+  assert.ok(toSRT(p).includes('Q&A: A < B > C, x <3 y'))
   assert.equal(parseSRT(toSRT(p))[0].text, text)
-  assert.equal(parseSRT('1\n00:00:00,000 --> 00:00:02,000\n<i>Hi</i> &amp; bye')[0].text, 'Hi & bye')
+  assert.equal(parseVTT(toVTT(p))[0].text, text)
+  const cue = body => parseSRT(`1\n00:00:00,000 --> 00:00:02,000\n${body}`)[0].text
+  assert.equal(cue('<i>Hi</i> &amp; bye'), 'Hi & bye')
+  assert.equal(cue('<font color="#ffff00">Loud</font> <b>and</b> {\\an8}<u>clear</u>'), 'Loud and clear')
+  assert.equal(cue('one<br>two<BR/>three'), 'one\ntwo\nthree')
 })
 
 test('audit: ntsc-source-drift', () => {
@@ -600,4 +606,31 @@ test('audit: disabled OTIO video tracks stay hidden and muted', () => {
   const track = fromOTIO(doc, ROOT).tracks.find(t => t.kind === 'video' && t.clips.length)
   assert.equal(track.hidden, true)
   assert.equal(track.muted, true)
+})
+
+test('audit: a saved video track that is muted but visible stays visible through OTIO', () => {
+  const p = auditMedia('video.mov', { hasVideo: true, hasAudio: true }, [
+    { op: 'add_clip', src: 'video.mov', start: 0, dur: 2 },
+    { op: 'update_track', id: 'V1', set: { muted: true } },
+  ])
+  const track = fromOTIO(toOTIO(p, ROOT), ROOT).tracks.find(t => t.id === 'V1')
+  assert.equal(track.muted, true)
+  assert.equal(track.hidden, undefined)
+})
+
+test('audit: a caption rewritten or retimed outside Arya keeps its id and drops saved word timings', () => {
+  let p = applyOps(newProject('Words'), [
+    { op: 'captions', items: [{ t: 0, end: 2, text: 'Hello world', words: [{ t: 0, end: 1, text: 'Hello' }, { t: 1, end: 2, text: 'world' }] }] },
+  ]).project
+  const id = p.tracks.find(t => t.kind === 'caption').clips[0].id
+  p = applyOps(p, [{ op: 'update', id, set: { label: 'Cue one' } }]).project
+  const xml = toFCPXML(p)
+  const cue = q => q.tracks.find(t => t.kind === 'caption').clips[0]
+  assert.deepEqual(cue(fromFCPXML(xml)).words, cue(p).words)
+  assert.ok(xml.includes('>Hello world<'))
+  const rewritten = cue(fromFCPXML(xml.replace('>Hello world<', '>Goodbye all<')))
+  assert.equal(rewritten.id, id)
+  assert.equal(rewritten.text, 'Goodbye all')
+  assert.equal(rewritten.words, undefined)
+  assert.equal(rewritten.label, undefined)
 })

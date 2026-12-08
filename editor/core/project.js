@@ -454,7 +454,10 @@ export function opacityAt(p, c, local) {
 
 /** Linear gain for an audio clip at clip-local seconds (volume dB, fades). */
 export function gainAt(p, c, local) {
-  let g = 10 ** (valueAt(p, c, 'volume', local) / 20)
+  // An expression or keyframe can ask for any volume, and 10 ** (dB / 20) of a large one is
+  // Infinity, which a mix cannot use. The limits are the ones track and master volume have.
+  const db = valueAt(p, c, 'volume', local)
+  let g = 10 ** ((typeof db !== 'number' || Number.isNaN(db) ? 0 : Math.max(-120, Math.min(48, db))) / 20)
   if (c.fadeIn && local < c.fadeIn) g *= Math.max(0, local / c.fadeIn)
   if (c.fadeOut && local > c.dur - c.fadeOut) g *= Math.max(0, (c.dur - local) / c.fadeOut)
 
