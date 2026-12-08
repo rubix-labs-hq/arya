@@ -11,7 +11,7 @@ import { registry } from './registry.js'
 import { host } from '../host.js'
 import { DeliveryPreview } from './delivery-preview.js'
 import { createDeliveryPreview } from '../browser-local/delivery-preview.js'
-import { createDeliverRequest, deliverOutputName, deliverRangeMode } from './deliver-request.js'
+import { browserExportNotice, createDeliverRequest, deliverOutputName, deliverRangeMode } from './deliver-request.js'
 
 const html = htm.bind(h)
 
@@ -176,6 +176,7 @@ export function DeliverPage() {
       <div class="panel deliver-settings" onContextMenu=${e => showContext(e, { kind: 'deliver', object: 'export', label: choice.name ?? choice.preset, type: 'deliver', details: { preset: choice.preset, width: outW, height: outH, fps: fps ?? p.fps, range } })}>
         <h3>Render settings</h3>
         ${composition ? html`<div class="hint">Exporting composition: <b>${composition.name}</b></div>` : null}
+        ${host.kind === 'browser-local' && browserExportNotice(s.caps) ? html`<div class="hint deliver-codec-notice" role="note">${browserExportNotice(s.caps)} <a class="settings-link" href="/download/" target="_blank" rel="noopener noreferrer">Download Arya</a></div>` : null}
         <label class="deliver-preset-picker">
           <span>Preset</span>
           <select value=${choice.id} onChange=${event => {

@@ -165,6 +165,33 @@ export class BrowserBackend {
     } catch (error) { this.importState = { state: controller.signal.aborted ? 'cancelled' : 'failed', error: error.message }; this.emit('import', this.importState); throw error }
     finally { if (this.importController === controller) this.importController = null }
   }
+  /** Completed copies outside the project. Copies an Undo or Redo state still uses are kept for it. */
+  copies() {
+    const states = this.record ? [this.record.project, ...(this.record.past ?? []), ...(this.record.future ?? [])].map(value => JSON.stringify(value)) : []
+    const rows = [...this.files.values()].filter(row => !this.record?.project.assets[row.path])
+    return rows.map(row => ({ path: row.path, name: row.name, size: row.size, retained: states.some(state => state.includes(JSON.stringify(row.path))) }))
+  }
+  async discardCopies(paths, context) {
+    this.assert(context)
+    if (!this.record) throw new Error('Open a project before discarding copies.')
+    if (this.importController || [...this.jobs.values()].some(active)) throw new Error('Finish or cancel the current import or export before discarding copies.')
+    if (!Array.isArray(paths) || !paths.length || paths.length > 1000) throw new Error('Choose copied files from the current project.')
+    const unused = new Map(this.copies().filter(row => !row.retained).map(row => [row.path, row]))
+    const rows = [...new Set(paths)].map(path => {
+      if (!unused.has(path)) throw new Error('A chosen copy is in the project or its Undo history, or is no longer here. Nothing was discarded.')
+      const { file, ...row } = this.files.get(path); return row
+    })
+    const previous = this.record, record = { ...copy(previous), version: previous.version + 1, updated: Date.now() }
+    await this.storage.discardCopies(record, rows)
+    this.assert(context); this.record = record
+    for (const row of rows) {
+      this.files.delete(row.path)
+      const resource = this.resources.get(`media:${row.path}`)
+      if (resource) { this.resources.delete(`media:${row.path}`); this.urlFiles.delete(resource.url); this.urls.revokeObjectURL(resource.url) }
+    }
+    this.emit('project', this.snapshot())
+    return { discarded: rows.length, bytes: rows.reduce((total, row) => total + (row.size ?? 0), 0) }
+  }
   async audioBuffer(src, from, duration, context, signal, sourceRevision) {
     if (sourceRevision && ![...this.jobs.values()].some(job => job.sourceCohortID === sourceRevision && active(job))) throw new Error('The export source receipt is no longer active.')
     return this.media.audioBuffer(this.file(src), from, duration, context, signal)
@@ -312,7 +339,7 @@ export class BrowserBackend {
     if (route === '/api/browser/storage') return this.storage.status()
     if (route === '/api/browser/persist') return this.storage.requestPersistence()
     if (route === '/api/browser/import/cancel') { if (this.importState.state === 'committing') return { cancelled: false, reason: 'Imported media is being saved. Cancellation is no longer available.' }; this.importController?.abort(new Error('Import cancelled. Completed copies remain available to retry.')); return { cancelled: !!this.importController } }
-    if (route === '/api/browser/copies') return { paths: [...this.files.keys()].filter(path => !this.record?.project.assets[path]) }
+    if (route === '/api/browser/copies') { const files = this.copies(); return { paths: files.map(row => row.path), files } }
     if (route === '/api/export/progress') {
       const job = this.job(body?.id)
       if (Number.isFinite(body.progress)) job.progress = Math.max(job.progress, Math.min(1, Math.max(0, body.progress)))
@@ -323,7 +350,10 @@ export class BrowserBackend {
     if (route === '/api/deliveries') {
       const context = this.context(), rows = []
       for (const row of this.record?.deliveries ?? []) {
-        try { const file = await this.storage.outputFile(this.record.id, row.key); rows.push({ ...row, available: file.size === row.size }) }
+        try {
+          const file = await this.storage.outputFile(this.record.id, row.key), available = file.size === row.size
+          rows.push({ ...row, available, ...(available ? {} : { problem: 'This saved export changed in browser storage. Render it again.' }) })
+        }
         catch { rows.push({ ...row, available: false, problem: 'The saved output is missing from this browser.' }) }
       }
       this.assert(context); return { root: this.root(), deliveries: rows, warnings: [], actions: ['preview', 'download'] }
@@ -349,6 +379,7 @@ export class BrowserBackend {
       if (route === '/api/new') return this.newProject(body)
       if (route === '/api/browser/open') return this.openProject(body?.id)
       if (route === '/api/import') return this.importPaths(body?.paths, context)
+      if (route === '/api/browser/copies/discard') return this.discardCopies(body?.paths, context)
       if (route === '/api/export') return this.export(body)
       if (route === '/api/ops') {
         if (!this.record) throw new Error('Create a project before editing.')

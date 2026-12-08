@@ -53,3 +53,15 @@ export function createDeliverRequest({ getScope, start, changed, started }) {
     },
   }
 }
+
+/**
+ * The hosted editor encodes with this browser's WebCodecs. Without an H.264 or HEVC video encoder
+ * plus AAC, Deliver can offer only WAV, so say why before someone edits a video they cannot export,
+ * and how to move the project. Browser projects live in this browser's storage, so the way out is a
+ * backup. Null while caps are loading or when a video preset is available.
+ */
+export function browserExportNotice(caps) {
+  const presets = caps?.presets
+  if (!Array.isArray(presets) || presets.some(preset => /^(h264|hevc)/.test(preset))) return null
+  return 'This browser cannot encode MP4 video, so the hosted editor can export audio only here. To export video, download a project and media backup from Projects & backups and open it in a browser that can encode H.264 video with AAC audio. Arya for Mac, iPhone or iPad also exports video, but it cannot open browser backups, so a project started there begins again from your original media.'
+}

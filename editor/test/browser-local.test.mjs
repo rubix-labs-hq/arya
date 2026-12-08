@@ -54,6 +54,7 @@ function fixture() {
       }
     },
     async outputFile(project, key) { const file = outputs.get(`${project}:${key}`); if (!file) throw new Error('missing output'); return file },
+    async discardCopies(record, rows) { if (this.fail) throw new Error(this.fail); if (records.get(record.id)?.version !== record.version - 1) throw new Error('changed in another tab'); for (const row of rows) files.delete(row.id); records.set(record.id, clone(record)); commits.push(clone(record)); this.discarded = [...(this.discarded ?? []), ...rows.map(row => row.path)]; return { discarded: rows.length } },
     async status() { return { persisted: false, usage: 0, quota: 1024 * 1024 } },
   }
   const media = {
@@ -658,4 +659,88 @@ test('browser workspace keeps mobile bar single-row when idle and Welcome expose
   assert.match(appJS, /<main class="main">/)
   assert.match(appJS, /Choose media files…/)
   assert.match(appJS, /type="file" multiple accept="video\/\*|video\/\*,audio\/\*,image\/\*"/)
+})
+
+test('a copy this browser cannot read can be discarded, freeing its storage without touching project media', async () => {
+  const f = await started(), kept = await imported(f), upload = await copied(f, 'phone clip.mov'); f.media.fail = 'This browser cannot decode this video codec.'
+  const failed = await f.backend.request('/api/import', { paths: [upload.path] }); assert.equal(failed.failures.length, 1)
+  const listed = await f.backend.request('/api/browser/copies')
+  assert.deepEqual(listed.paths, [upload.path]); assert.deepEqual(listed.files.map(row => [row.path, row.name, row.retained]), [[upload.path, 'phone clip.mov', false]])
+  const url = f.backend.url(`/media?path=${encodeURIComponent(upload.path)}`), version = f.backend.record.version, events = []
+  f.backend.events({ project: value => events.push(value) })
+  const result = await f.backend.request('/api/browser/copies/discard', { paths: [upload.path] })
+  assert.deepEqual(result, { discarded: 1, bytes: 26 })
+  assert.equal(f.backend.record.version, version + 1); assert.equal(f.records.get(f.backend.record.id).version, version + 1)
+  assert.deepEqual((await f.backend.request('/api/browser/copies')).paths, [])
+  assert.equal(f.urls.has(url), false); assert.equal(f.backend.fileForURL(url), null); assert.throws(() => f.backend.file(upload.path), /copied into the current project/)
+  assert.equal(events.at(-1).version, version + 1)
+  assert.ok(f.backend.record.project.assets[kept]); assert.equal(await f.backend.file(kept).text(), 'owned original media bytes')
+})
+test('discarding refuses project media, copies Undo still needs, and work during an import', async () => {
+  const f = await started(), path = await imported(f)
+  await assert.rejects(f.backend.request('/api/browser/copies/discard', { paths: [path] }), /Nothing was discarded/)
+  await f.backend.request('/api/forget', { paths: [path] })
+  const listed = await f.backend.request('/api/browser/copies')
+  assert.deepEqual(listed.files.map(row => [row.path, row.retained]), [[path, true]])
+  await assert.rejects(f.backend.request('/api/browser/copies/discard', { paths: [path] }), /Undo history/)
+  assert.equal(f.storage.discarded, undefined); assert.equal(await f.backend.file(path).text(), 'owned original media bytes')
+  await f.backend.request('/api/undo', {}); assert.ok(f.backend.record.project.assets[path])
+  const gate = deferred(); f.storage.copyWait = gate.promise
+  const pending = copied(f, 'second.mp4'); await Promise.resolve(); await Promise.resolve()
+  await assert.rejects(f.backend.discardCopies(['media/none'], f.backend.context()), /current import/)
+  gate.resolve(); await pending
+})
+test('a failed discard keeps the copy, its URL and the project version', async () => {
+  const f = await started(), upload = await copied(f), version = f.backend.record.version, url = f.backend.url(`/media?path=${encodeURIComponent(upload.path)}`)
+  f.storage.fail = 'Quota exceeded'
+  await assert.rejects(f.backend.request('/api/browser/copies/discard', { paths: [upload.path] }), /Quota/)
+  assert.equal(f.backend.record.version, version); assert.equal(f.urls.has(url), true); assert.equal(await f.backend.file(upload.path).text(), 'owned original media bytes')
+  assert.deepEqual((await f.backend.request('/api/browser/copies')).paths, [upload.path])
+})
+test('actual storage discards copy rows and publishes the next version before removing bytes', async () => {
+  const f = storageHarness(), project = { name: 'P', assets: { 'media/kept.mp4': {} } }
+  f.data.projects.set('current', { id: 'current', version: 3, project, past: [{ name: 'P', assets: { 'media/undo.mp4': {} } }], future: [] })
+  const row = key => ({ id: `current:${key}`, project: 'current', key, path: `media/${key}.mp4`, name: `${key}.mp4`, size: 8, modified: 1 })
+  for (const key of ['bad', 'undo']) f.data.files.set(`current:${key}`, row(key))
+  const next = { id: 'current', version: 4, project, past: [{ name: 'P', assets: { 'media/undo.mp4': {} } }], future: [] }
+  await assert.rejects(f.storage.discardCopies({ ...next, version: 5 }, [row('bad')]), /another tab/)
+  await assert.rejects(f.storage.discardCopies(next, [row('undo')]), /Undo history/)
+  await assert.rejects(f.storage.discardCopies(next, [{ ...row('bad'), path: 'media/other.mp4' }]), /changed/)
+  assert.deepEqual(f.removed, []); assert.equal(f.data.projects.get('current').version, 3); assert.equal(f.data.files.has('current:bad'), true)
+  const gate = deferred(); f.storage.removeWait = gate.promise
+  const discarding = f.storage.discardCopies(next, [row('bad')])
+  await spin(() => f.data.projects.get('current').version === 4)
+  assert.equal(f.data.files.has('current:bad'), false); assert.deepEqual(f.removed, [])
+  gate.resolve(); assert.deepEqual(await discarding, { discarded: 1 })
+  assert.deepEqual(f.removed, ['current:bad']); assert.equal(f.data.files.has('current:undo'), true); assert.equal(f.data.files.has('current:source'), true)
+})
+test('a lost byte removal after the commit still discards the copy', async () => {
+  const f = storageHarness(), project = { name: 'P', assets: {} }
+  f.data.projects.set('current', { id: 'current', version: 1, project, past: [], future: [] })
+  f.data.files.set('current:bad', { id: 'current:bad', project: 'current', key: 'bad', path: 'media/bad.mp4', size: 8, modified: 1 })
+  f.storage.removeFail = 'OPFS refused'
+  assert.deepEqual(await f.storage.discardCopies({ id: 'current', version: 2, project, past: [], future: [] }, [{ id: 'current:bad', project: 'current', key: 'bad', path: 'media/bad.mp4' }]), { discarded: 1 })
+  assert.equal(f.data.files.has('current:bad'), false); assert.equal(f.data.projects.get('current').version, 2)
+})
+test('an OPFS folder failure after the commit still reports the committed discard', async () => {
+  const f = storageHarness(), project = { name: 'P', assets: {} }
+  f.data.projects.set('current', { id: 'current', version: 1, project, past: [], future: [] })
+  f.data.files.set('current:bad', { id: 'current:bad', project: 'current', key: 'bad', path: 'media/bad.mp4', size: 8, modified: 1 })
+  f.storage.folder = async () => { throw new DOMException('OPFS unavailable', 'UnknownError') }
+  assert.deepEqual(await f.storage.discardCopies({ id: 'current', version: 2, project, past: [], future: [] }, [{ id: 'current:bad', project: 'current', key: 'bad', path: 'media/bad.mp4' }]), { discarded: 1 })
+  assert.equal(f.data.files.has('current:bad'), false); assert.equal(f.data.projects.get('current').version, 2)
+})
+test('a saved export whose stored size changed says why Download is unavailable', async () => {
+  const f = await started(), job = await exportJob(f)
+  await f.backend.save(new Uint8Array([3, 4, 5]), { job: job.id, position: 0 }); await f.backend.request('/api/export/finish', { id: job.id, drained: true })
+  const key = `${f.backend.record.id}:${f.backend.record.deliveries[0].key}`; f.outputs.set(key, new File([new Uint8Array([1])], 'changed'))
+  const [row] = (await f.backend.request('/api/deliveries')).deliveries
+  assert.equal(row.available, false); assert.match(row.problem, /changed in browser storage/)
+})
+test('the copies dialog offers Discard only for copies no Undo state uses', async () => {
+  const source = await readFile(new URL('../web/browser-local/workspace.js', import.meta.url), 'utf8')
+  assert.match(source, /copies\.filter\(row => row\.retained === false\)/)
+  // The backend takes at most 1000 paths a request, so larger sets go in batches.
+  assert.match(source, /'\/api\/browser\/copies\/discard', \{ paths: discardable\.slice\(index, index \+ 1000\)\.map\(row => row\.path\) \}/)
+  assert.match(source, /because Undo or Redo can still use/)
 })
