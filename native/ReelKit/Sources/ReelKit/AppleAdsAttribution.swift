@@ -18,6 +18,16 @@ public enum AppleAdsAttributionFlag {
     /// Info.plist key. Missing or false means off.
     public static let infoKey = "AppleAdsAttributionEnabled"
 
+    /// Apple Ads runs on the iOS and iPadOS App Store. The Mac App Store edition is this same
+    /// target built for Mac Catalyst, so it never turns attribution on.
+    public static var platformSupported: Bool {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        return true
+        #else
+        return false
+        #endif
+    }
+
     public static func isEnabled(info: [String: Any]? = Bundle.main.infoDictionary,
                                  defaults: UserDefaults = .standard) -> Bool {
         #if DEBUG
@@ -71,6 +81,10 @@ public struct AppleAdsAttribution: Codable, Equatable, Sendable {
         if let text = try? c.decodeIfPresent(String.self, forKey: key) { return Int64(text) }
         return nil
     }
+
+    /// Apple returns this sample record (campaign and ad group 1234567890) to installs that did
+    /// not come from the App Store, such as Xcode and TestFlight builds.
+    public var isSample: Bool { campaignId == 1234567890 && adGroupId == 1234567890 }
 
     /// Parses a 200 response body. Throws when `attribution` is missing or the body is not JSON.
     public static func parse(_ data: Data) throws -> AppleAdsAttribution {
@@ -205,7 +219,7 @@ public final class AppleAdsAttributionService {
 
     /// The only entry point the app uses. Nil unless the flag is on, so with the flag off no
     /// token is requested, nothing is sent or stored and no purchase event is logged.
-    public static func makeIfEnabled(enabled: Bool = AppleAdsAttributionFlag.isEnabled(),
+    public static func makeIfEnabled(enabled: Bool = AppleAdsAttributionFlag.platformSupported && AppleAdsAttributionFlag.isEnabled(),
                                      store: @autoclosure () -> AppleAdsAttributionStore = AppleAdsAttributionStore(),
                                      client: @autoclosure () -> AppleAdsAttributionClient = AppleAdsAttributionClient(send: AppleAdsAttributionClient.urlSession),
                                      token: @escaping TokenProvider = AppleAdsAttributionService.systemToken) -> AppleAdsAttributionService? {
@@ -229,8 +243,10 @@ public final class AppleAdsAttributionService {
         store.beginAttempt()
         let store = store, client = client, token = token
         inFlight = Task { [weak self] in
+            // The AdServices call is synchronous, so it runs off the main actor.
+            let value = await Task.detached(priority: .utility) { try? token() }.value
             let lookup: AppleAdsLookup
-            if let value = try? token() { lookup = await client.lookup(token: value) } else { lookup = .later }
+            if let value { lookup = await client.lookup(token: value) } else { lookup = .later }
             store.apply(lookup)
             self?.inFlight = nil
         }
@@ -254,7 +270,8 @@ public struct ProPurchaseEvent: Equatable, Sendable {
     public let productID: String
     public let price: Decimal?
     public let currency: String?
-    /// StoreKit offer type, for example `introductory` for the Yearly free trial (price 0).
+    /// StoreKit offer type, for example `introductory` for the Yearly free trial. StoreKit's
+    /// price reflects the offer's discount, so a free-trial start is not revenue.
     public let offer: String?
     public let attribution: AppleAdsAttributionState
 
@@ -267,8 +284,8 @@ public struct ProPurchaseEvent: Equatable, Sendable {
                   offer: transaction.offer, attribution: attribution)
     }
 
-    /// Flat string fields. `apple_ads` is `true`, `false` or `unknown`; campaign fields appear
-    /// only when it is `true`.
+    /// Flat string fields. `apple_ads` is `true`, `false`, `unknown` or `sample` (Apple's test
+    /// record on non-App Store installs); campaign fields appear only for `true` and `sample`.
     public var payload: [String: String] {
         var fields = ["event": Self.name, "product_id": productID]
         if let price { fields["price"] = "\(price)" }
@@ -280,7 +297,7 @@ public struct ProPurchaseEvent: Equatable, Sendable {
         case .resolved(let record) where !record.attribution:
             fields["apple_ads"] = "false"
         case .resolved(let record):
-            fields["apple_ads"] = "true"
+            fields["apple_ads"] = record.isSample ? "sample" : "true"
             let ids: [(String, Int64?)] = [("org_id", record.orgId), ("campaign_id", record.campaignId),
                                            ("ad_group_id", record.adGroupId), ("keyword_id", record.keywordId), ("ad_id", record.adId)]
             for (key, value) in ids { if let value { fields[key] = String(value) } }

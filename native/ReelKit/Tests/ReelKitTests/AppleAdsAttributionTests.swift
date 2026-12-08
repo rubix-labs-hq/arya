@@ -212,6 +212,14 @@ final class AppleAdsAttributionTests: XCTestCase {
         XCTAssertNil(event.payload["keyword_id"])
     }
 
+    func testApplesSampleRecordIsLabelledAsSample() {
+        let sample = AppleAdsAttribution(attribution: true, orgId: 1234567890, campaignId: 1234567890, adGroupId: 1234567890, keywordId: 12323222)
+        let event = ProPurchaseEvent(transaction(.lifetime, price: 50), attribution: .resolved(sample))
+        XCTAssertEqual(event.payload["apple_ads"], "sample")
+        XCTAssertEqual(event.payload["campaign_id"], "1234567890")
+        XCTAssertFalse(AppleAdsAttributionFlag.platformSupported, "Tests run on macOS, which never turns attribution on")
+    }
+
     // MARK: Controller hook
 
     private final class Purchases: ProPurchaseRecorder {

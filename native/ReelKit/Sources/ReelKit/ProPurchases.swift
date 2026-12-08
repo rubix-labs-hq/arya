@@ -130,7 +130,7 @@ public struct ProTransaction: Sendable {
     public let id: UInt64
     public let productID: String
     public let revoked: Bool
-    /// What StoreKit recorded as paid, in `currency` (an ISO 4217 code). A free trial records 0.
+    /// What StoreKit recorded as paid, in `currency` (an ISO 4217 code), after any offer discount.
     public let price: Decimal?
     public let currency: String?
     /// StoreKit offer type, for example `introductory`. Nil for a full-price purchase.
