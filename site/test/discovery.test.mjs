@@ -63,6 +63,7 @@ test('generated share metadata and structured data identify the canonical page',
       assert.equal(apps[0].processorRequirements, config.release.architectures);
       assert.equal(apps[0].installUrl, `${config.siteURL}/install/`);
       assert.equal(apps[0].releaseNotes, `${config.publicSourceURL}/releases/tag/v${config.release.version}`);
+      assert.deepEqual(apps[0].sameAs, [config.mobileRelease.appStoreURL]);
       assert.equal(apps[0].screenshot, `${config.siteURL}/assets/product/native-mac-motion-inspector.webp`);
       assert.match(apps[0].description, /Native macOS/);
       assert.equal(apps[1].downloadUrl, config.mobileRelease.appStoreURL);
@@ -75,7 +76,23 @@ test('generated share metadata and structured data identify the canonical page',
         assert.equal(app.offers.availability, 'https://schema.org/InStock');
         assert.equal(app.softwareHelp, `${config.siteURL}/help/`);
         assert.equal(app.license, 'https://opensource.org/licenses/MIT');
+        assert.ok(Array.isArray(app.featureList) && app.featureList.length >= 3, `${app.name} featureList`);
       }
+    } else if (route === 'mac/') {
+      assert.equal(apps.length, 1);
+      assert.equal(apps[0]['@id'], `${config.siteURL}/#mac`);
+      assert.equal(apps[0].softwareVersion, config.release.version);
+      assert.equal(apps[0].downloadUrl, config.release.macURL);
+      assert.deepEqual(apps[0].sameAs, [config.mobileRelease.appStoreURL]);
+      assert.ok(Array.isArray(apps[0].featureList) && apps[0].featureList.length >= 5);
+      assert.deepEqual(page.mainEntity, [{ '@id': `${config.siteURL}/#mac` }]);
+    } else if (route === 'ios/') {
+      assert.equal(apps.length, 1);
+      assert.equal(apps[0]['@id'], `${config.siteURL}/#ios`);
+      assert.equal(apps[0].softwareVersion, config.mobileRelease.version);
+      assert.equal(apps[0].downloadUrl, config.mobileRelease.appStoreURL);
+      assert.ok(Array.isArray(apps[0].featureList) && apps[0].featureList.length >= 5);
+      assert.deepEqual(page.mainEntity, [{ '@id': `${config.siteURL}/#ios` }]);
     } else {
       assert.equal(apps.length, 0);
       assert.equal(page.mainEntity, undefined);

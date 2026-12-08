@@ -35,17 +35,24 @@ function fixture(writeText) {
   return { ...elements, label, written };
 }
 
-test('the home hero offers the Homebrew one-liner beside the ready Mac release', async () => {
+test('Home, Downloads, Mac and Install offer the copyable Homebrew one-liner beside the ready Mac release', async () => {
   const home = await readFile(new URL('index.html', root), 'utf8');
   if (config.release.ready !== true || !config.publicSourceURL) return assert.doesNotMatch(home, /id="hero-brew"/);
-  const row = home.match(/<div class="hero-brew" id="hero-brew">[\s\S]*?<\/div>/)?.[0];
+  const row = home.match(/<div class="hero-brew" id="hero-brew"[^>]*>[\s\S]*?<\/div>/)?.[0];
   assert.ok(row, 'the Homebrew row is in the hero');
   // The analytics copy listener matches text that starts with "brew install", so nothing precedes the command.
-  const code = row.match(/<code class="hero-brew-command" id="brew-command">([\s\S]*?)<\/code>/)[1].replace(/<[^>]+>/g, '');
+  const code = row.match(/<code class="hero-brew-command" id="brew-command"[^>]*>([\s\S]*?)<\/code>/)[1].replace(/<[^>]+>/g, '');
   assert.equal(code, brewCommand);
-  assert.match(row, /<button type="button" class="hero-brew-copy" id="copy-brew"><span data-copy-label>Copy<\/span><span class="sr-only"> Homebrew command<\/span><\/button>/);
-  assert.match(row, /id="copy-brew-status" role="status" aria-live="polite"/);
+  assert.match(row, /<button type="button" class="hero-brew-copy" id="copy-brew"[^>]*><span data-copy-label>Copy<\/span><span class="sr-only"> Homebrew command<\/span><\/button>/);
+  assert.match(row, /id="copy-brew-status"[^>]*role="status" aria-live="polite"/);
   assert.ok(home.includes(`<span id="hero-release">Free Mac download · Version ${config.release.version} ·`));
+  for (const [route, placement] of [['download', 'site-download'], ['mac', 'site-mac-hero'], ['install', 'site-install']]) {
+    const html = await readFile(new URL(`${route}/index.html`, root), 'utf8');
+    const pageRow = html.match(/<div class="hero-brew" data-brew-row[^>]*>[\s\S]*?<\/div>/)?.[0];
+    assert.ok(pageRow, `${route} has a copyable Homebrew row`);
+    assert.ok(pageRow.includes(`data-placement="${placement}"`), `${route} placement`);
+    assert.equal(pageRow.match(/<code class="hero-brew-command"[^>]*>([\s\S]*?)<\/code>/)[1].replace(/<[^>]+>/g, ''), brewCommand);
+  }
   const css = await readFile(new URL('assets/site.css', root), 'utf8');
   assert.ok(css.includes('.hero-brew-copy:not([data-ready]){visibility:hidden}'), 'the button keeps its box until its handler is installed');
 });

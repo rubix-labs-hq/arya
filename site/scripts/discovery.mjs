@@ -76,7 +76,8 @@ export function structuredMetadata(config, { canonical, title, description, imag
       })),
     });
   }
-  if (route !== '' && route !== 'download') return { '@context': 'https://schema.org', '@graph': graph };
+  const appRoutes = new Set(['', 'download', 'mac', 'ios']);
+  if (!appRoutes.has(route)) return { '@context': 'https://schema.org', '@graph': graph };
   const app = { '@type': 'SoftwareApplication', applicationCategory: 'MultimediaApplication',
     applicationSubCategory: 'Video Editing Software', publisher,
     image: iconURL, isAccessibleForFree: true,
@@ -84,26 +85,55 @@ export function structuredMetadata(config, { canonical, title, description, imag
     ...(source ? { license: 'https://opensource.org/licenses/MIT' } : {}) };
   const screenshotURL = path => path ? new URL(path.split('?')[0], root).href : null;
   const mac = releaseDestination(config);
+  const mobile = mobileReleaseDestination(config);
+  const scope = storeScope(config, Boolean(mobile) && config.mobileRelease?.pro === true);
   const macShot = screenshotURL(screenshots?.mac);
-  if (mac) graph.push({ ...app, '@id': `${root}#mac`, name: 'Arya for Mac', operatingSystem: `${config.release.minimumOS} or later`,
+  const macFeatures = [
+    'Toggleable magnetic multitrack timeline with live skimming',
+    'Serial, parallel and layer-mixer color nodes with four live scopes',
+    'Keyframe value and speed graphs, expressions, masks, track mattes and point or box tracker',
+    'Track audio mixer with denoise, voice cleanup and LUFS normalization',
+    'Shorts compositions (9:16, 1:1, 16:9) with Apple Speech transcription and four caption styles',
+    'Optional Ask Arya AI assistant using your own ChatGPT, Claude Code, Codex, Google Antigravity or Anthropic API account',
+    'FCPXML, OpenTimelineIO, SRT, WebVTT and CMX 3600 EDL interchange, plus ProRes 4444 and PNG alpha export',
+    'Figma frame import via personal access token or MCP',
+  ];
+  const iosFeatures = [
+    'Native SwiftUI and Metal multitrack timeline for iPhone and iPad',
+    'Color wheels, curves, node graphs, .cube LUTs and live scopes',
+    'Vector titles, shapes, keyframes and motion graphics',
+    'Track audio mixer with EQ, dynamics and LUFS metering',
+    'Apple Speech captions and 9:16, 1:1 or 16:9 shorts compositions',
+    'Optional Ask Arya AI assistant via ChatGPT, Anthropic API key or HTTPS Mac companion',
+    'Shared local project folders in Files compatible with Arya for Mac',
+  ];
+  const browserFeatures = [
+    'Multitrack timeline editing in Chrome or Edge with local browser storage',
+    'Color grading, keyframe motion graphics and track audio mixing',
+    'Exports H.264, HEVC, WAV and AAC up to five minutes with no install or account',
+  ];
+  if (mac && (route === '' || route === 'download' || route === 'mac')) graph.push({ ...app, '@id': `${root}#mac`, name: 'Arya for Mac', operatingSystem: `${config.release.minimumOS} or later`,
     description: 'Native macOS video, color, motion and shorts editor. Free to edit and export in every format the Mac app supports.',
+    featureList: macFeatures,
     ...(macShot ? { screenshot: macShot } : {}),
     offers: { ...offer, url: new URL('/download/#mac', root).href },
     softwareVersion: config.release.version, downloadUrl: mac, installUrl: new URL('/install/', root).href,
     ...(config.release.architectures ? { processorRequirements: config.release.architectures } : {}),
     ...(config.release.size ? { fileSize: config.release.size } : {}),
     ...(source ? { releaseNotes: `${source}/releases/tag/v${config.release.version}` } : {}),
+    ...(mobile && scope.macVersion ? { sameAs: [mobile] } : {}),
     url: new URL('/download/#mac', root).href });
-  const mobile = mobileReleaseDestination(config);
   const iosShot = screenshotURL(screenshots?.ios);
-  if (mobile) graph.push({ ...app, '@id': `${root}#ios`, name: 'Arya for iPhone and iPad', operatingSystem: 'iOS 17 or later; iPadOS 17 or later',
+  if (mobile && (route === '' || route === 'download' || route === 'ios')) graph.push({ ...app, '@id': `${root}#ios`, name: 'Arya for iPhone and iPad', operatingSystem: 'iOS 17 or later; iPadOS 17 or later',
+    featureList: iosFeatures,
     ...(iosShot ? { screenshot: iosShot } : {}),
     offers: { ...offer, url: mobile },
     description: config.mobileRelease.pro === true ? `${proCopy.free} ${proCopy.adds}` : 'Native iPhone and iPad video, color, motion and shorts editor. Free to edit and export.',
     softwareVersion: config.mobileRelease.version, downloadUrl: mobile, url: mobile });
   const browserShot = screenshotURL(screenshots?.browser);
-  if (config.browserEditor === true) graph.push({ ...app, '@id': `${root}#browser`, name: 'Arya browser editor',
+  if (config.browserEditor === true && (route === '' || route === 'download')) graph.push({ ...app, '@id': `${root}#browser`, name: 'Arya browser editor',
     description: 'Browser video, color, motion and audio editor using local browser storage. Exports H.264, HEVC, WAV and AAC up to five minutes. No AI assistant, Figma import or transcription.',
+    featureList: browserFeatures,
     ...(browserShot ? { screenshot: browserShot } : {}),
     offers: { ...offer, url: new URL('/editor/', root).href },
     operatingSystem: 'Web', browserRequirements: 'Current Chrome or Edge with JavaScript enabled', url: new URL('/editor/', root).href });

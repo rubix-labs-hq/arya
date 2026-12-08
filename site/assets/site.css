@@ -87,6 +87,17 @@ button.text-link{background:transparent;border:0;padding:0;font:inherit;cursor:p
 .hero-brew-copy:hover{background:rgba(242,240,233,.13);border-color:rgba(242,240,233,.5)}
 .hero-brew-copy:not([data-ready]){visibility:hidden}
 .hero-brew-copy[data-state=copied]{color:var(--amber);border-color:rgba(239,188,104,.6)}
+.landing-hero .hero-brew{max-width:600px}
+.reading-surface .hero-brew{width:100%;max-width:600px;margin:10px 0 16px;border-color:var(--paper-stroke);background:rgba(21,22,21,.05)}
+.reading-surface .hero-brew-label{color:var(--amber-ink)}
+.reading-surface .hero-brew .hero-brew-command{color:var(--ink)}
+.reading-surface .hero-brew-copy{background:transparent;color:var(--ink);border-color:rgba(21,22,21,.34)}
+.reading-surface .hero-brew-copy:hover{background:rgba(21,22,21,.07);border-color:var(--ink)}
+.reading-surface .hero-brew-copy[data-state=copied]{color:var(--amber-ink);border-color:var(--amber-ink)}
+.edition-more .hero-brew{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'label copy' 'command copy';gap:2px 10px;margin:2px 0;padding:8px 6px 8px 12px}
+.edition-more .hero-brew-label{grid-area:label}
+.edition-more .hero-brew .hero-brew-command{grid-area:command}
+.edition-more .hero-brew-copy{grid-area:copy;align-self:center;min-width:5.5rem}
 .hero-note{margin:2px 0 0;color:var(--muted);font-size:.8125rem}
 .hero-links .text-link{font-size:.9375rem}
 /* Device-aware CTA elevation for iPad/iPhone visitors at any viewport width and non-Mac desktop visitors */
