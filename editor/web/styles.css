@@ -1141,6 +1141,9 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, summary:focus-v
 .welcome-formats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .welcome-formats button { white-space: normal; }
 .welcome-formats button.ghost { border-color: var(--line-2); }
+.welcome-media { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.welcome-media button.ghost.welcome-media-button { width: 100%; border-color: var(--line-2); }
+.welcome-media-hint { font-size: 13px; }
 
 .deliver-preset-picker { display: none; }
 @media (max-width: 720px) {

@@ -1,0 +1,153 @@
+// App Store search-tile screenshot specifications, copy budgets and slot definitions.
+// Slots 1-3 are what shoppers see in App Store search results (98% of impressions),
+// so every slide obeys strict thumbnail-scale legibility budgets.
+
+export const DISPLAY_SPECS = {
+  'ios-6.7': {
+    id: 'ios-6.7',
+    platform: 'ios',
+    label: 'iPhone 6.7" Display',
+    width: 1290,
+    height: 2796,
+    headlinePx: 126,
+    eyebrowPx: 34,
+    proofPx: 40,
+    minHeadlineRatio: 0.085,
+  },
+  'ios-6.9': {
+    id: 'ios-6.9',
+    platform: 'ios',
+    label: 'iPhone 6.9" Display',
+    width: 1320,
+    height: 2868,
+    headlinePx: 130,
+    eyebrowPx: 35,
+    proofPx: 41,
+    minHeadlineRatio: 0.085,
+  },
+  macos: {
+    id: 'macos',
+    platform: 'macos',
+    label: 'Mac Desktop (16:10)',
+    width: 2880,
+    height: 1800,
+    headlinePx: 112,
+    eyebrowPx: 30,
+    proofPx: 34,
+    minHeadlineRatio: 0.036,
+  },
+};
+
+export const LEGIBILITY_BUDGET = {
+  maxHeadlineLines: 2,
+  maxHeadlineWords: 7,
+  maxCharsPerLine: 22,
+  forbiddenSearchTileTerms: [/\bunlock\b/i, /\barya pro\b/i, /\bsubscribe\b/i, /\bupgrade\b/i],
+};
+
+// All screenshots reference authentic, committed captures in site/assets/product/.
+export const SLOTS = {
+  ios: [
+    {
+      slot: 1,
+      id: '01-edit-free',
+      eyebrow: 'FREE · NO WATERMARK',
+      headline: ['Edit free.', 'Zero watermark.'],
+      accentLine: 1,
+      proof: ['1080p free', 'No ads', 'No account'],
+      layout: 'ios-device',
+      capture: 'site/assets/product/native-iphone-edit-ask-arya.webp',
+      captureAlt: 'Arya Edit page on iPhone showing After the Tide viewer and multitrack timeline',
+      cropPosition: '50% 0%',
+    },
+    {
+      slot: 2,
+      id: '02-ask-arya',
+      eyebrow: 'ASK ARYA AI',
+      headline: ['Ask Arya to edit.', 'Keep every layer.'],
+      accentLine: 1,
+      proof: ['Plain requests', 'Editable timeline'],
+      layout: 'ios-device',
+      capture: 'site/assets/product/native-iphone-assistant.webp',
+      captureAlt: 'Arya Assistant on iPhone with Fade the title in over one second request',
+      cropPosition: '50% 0%',
+    },
+    {
+      slot: 3,
+      id: '03-export-1080p',
+      eyebrow: 'ON-DEVICE EXPORT',
+      headline: ['Export 1080p free.', 'No ads or login.'],
+      accentLine: 1,
+      proof: ['H.264 & HEVC', 'Local files'],
+      layout: 'ios-deliver-composite',
+      previewCapture: 'site/assets/product/after-the-tide-poster.webp',
+      capture: 'site/assets/product/native-iphone-deliver.webp',
+      captureAlt: 'Arya Deliver sheet on iPhone with completed 1080p H.264 export',
+    },
+  ],
+  macos: [
+    {
+      slot: 1,
+      id: '01-edit-free',
+      eyebrow: 'FREE 1080P · NO WATERMARK',
+      headline: ['Pro video editor.', 'Zero watermark.'],
+      accentLine: 1,
+      proof: ['Magnetic timeline', 'No ads', 'No account'],
+      layout: 'mac-hero-window',
+      capture: 'site/assets/product/native-mac-edit.webp',
+      captureAlt: 'Arya Edit workspace on Mac showing After the Tide viewer and multitrack timeline',
+      objectPosition: '50% 0%',
+    },
+    {
+      slot: 2,
+      id: '02-color-scopes',
+      eyebrow: 'COLOR & LIVE SCOPES',
+      headline: ['Grade every shot', 'with live scopes.'],
+      accentLine: 1,
+      proof: ['Lift · Gamma · Gain', 'IRE waveform'],
+      layout: 'mac-hero-window',
+      capture: 'site/assets/product/native-mac-color.webp',
+      captureAlt: 'Arya Color page on Mac showing waveform scope and Lift, Gamma, Gain and Offset wheels',
+      objectPosition: '50% 0%',
+    },
+    {
+      slot: 3,
+      id: '03-ask-arya',
+      eyebrow: 'ASK ARYA AI',
+      headline: ['Direct with AI.', 'Keep every layer.'],
+      accentLine: 1,
+      proof: ['Refine · Grade · Mix', 'Full undo'],
+      layout: 'mac-assistant-split',
+      capture: 'site/assets/product/native-mac-edit.webp',
+      assistantCapture: 'site/assets/product/assistant-panel.webp',
+      captureAlt: 'Arya on Mac with timeline workspace beside the Ask Arya assistant panel',
+    },
+  ],
+};
+
+export function validateSlot(slot, spec) {
+  const errors = [];
+  if (!Array.isArray(slot.headline) || slot.headline.length === 0 || slot.headline.length > LEGIBILITY_BUDGET.maxHeadlineLines) {
+    errors.push(`${spec.id}/${slot.id}: headline must have 1-${LEGIBILITY_BUDGET.maxHeadlineLines} lines`);
+  }
+  const words = slot.headline.join(' ').trim().split(/\s+/).filter(Boolean);
+  if (words.length > LEGIBILITY_BUDGET.maxHeadlineWords) {
+    errors.push(`${spec.id}/${slot.id}: headline has ${words.length} words (max ${LEGIBILITY_BUDGET.maxHeadlineWords})`);
+  }
+  for (const line of slot.headline) {
+    if (line.length > LEGIBILITY_BUDGET.maxCharsPerLine) {
+      errors.push(`${spec.id}/${slot.id}: headline line "${line}" exceeds ${LEGIBILITY_BUDGET.maxCharsPerLine} chars`);
+    }
+  }
+  const ratio = spec.headlinePx / spec.width;
+  if (ratio < spec.minHeadlineRatio) {
+    errors.push(`${spec.id}/${slot.id}: headline ratio ${ratio.toFixed(4)} below minimum ${spec.minHeadlineRatio}`);
+  }
+  const allCopy = [slot.eyebrow, ...slot.headline, ...(slot.proof ?? [])].join(' ');
+  for (const pattern of LEGIBILITY_BUDGET.forbiddenSearchTileTerms) {
+    if (pattern.test(allCopy)) {
+      errors.push(`${spec.id}/${slot.id}: search-tile copy contains conversion-leaking paywall term ${pattern}`);
+    }
+  }
+  return errors;
+}

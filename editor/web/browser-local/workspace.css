@@ -16,6 +16,11 @@
 .browser-project-list span { overflow-wrap: anywhere; }
 .browser-project-list small { color: var(--muted); white-space: nowrap; }
 .browser-start-error { max-width: 640px; margin: 10dvh auto; padding: 24px; line-height: 1.6; }
+@media (max-width: 640px) {
+  .browser-workspace { gap: 8px; padding: 4px 10px; }
+  .browser-workspace .browser-download-cta { margin-left: auto; padding: 0 10px; }
+  .browser-workspace[data-idle="true"] .browser-save-state { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+}
 @media (max-width: 600px) { .browser-project-dialog { padding: 16px; } .browser-project-list button { flex-direction: column; gap: 4px; } }
 
 .browser-export-preview { width: min(900px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: hidden; padding: 20px; }

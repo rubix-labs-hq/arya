@@ -149,12 +149,12 @@ test('assistant update cards retain their labels and reference chips use drawn i
 
 test('hosted assistant explains the limit with working destinations and no composer', () => {
   const tree = render(setupStatus, { caps: { host: 'browser-local' } })
-  assert.match(text(tree), /Mac app/); assert.match(text(tree), /Ask for edits in Arya for Mac/)
+  assert.match(text(tree), /Mac app/); assert.match(text(tree), /Ask for edits in Arya for Mac, iPhone & iPad/)
   assert.equal(walk(tree).filter(node => node.props?.class === 'button primary').length, 1, 'one primary action')
   assert.equal(walk(tree).some(node => node.type === 'textarea'), false)
   assert.equal(find(tree, 'assistant-composer-card'), undefined)
   assert.deepEqual(walk(tree).filter(node => node.type === 'a').map(node => node.props.href), [
-    'https://editwitharya.app/download/#mac', 'https://editwitharya.app/install/#accounts',
+    'https://editwitharya.app/download/#mac', '/download/#ios', 'https://editwitharya.app/install/#accounts',
   ])
 })
 
