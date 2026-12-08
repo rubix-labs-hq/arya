@@ -4,8 +4,8 @@
 
 ## Availability
 
-- Mac: version 1.4.9, macOS 14 or later, Apple silicon and Intel. Signed and notarized download: https://github.com/rubix-labs-hq/arya/releases/download/v1.4.9/Arya-1.4.9.dmg. SHA-256: 13f347333f3ba8dd7a359c1dd6638e1133b2c204790cf16bdb46e2e94ea50a96.
-- iPhone and iPad: version 1.4.8, available on the App Store: https://apps.apple.com/us/app/arya-video-editor/id6826357116. Editing and export up to 1080p are free, with no watermark, ads or account. Arya Pro adds export above 1080p (4K and up to 8K), Apple ProRes 422, 422 HQ and 4444, and HDR10 (PQ) and HLG delivery.
+- Mac: version 1.4.10, macOS 14 or later, Apple silicon and Intel. Signed and notarized download: https://github.com/rubix-labs-hq/arya/releases/download/v1.4.10/Arya-1.4.10.dmg. SHA-256: 7c464c3e7092cb21bff279de12a3fdbaeb2baa8462c9a1f2035caf9f3f6b1b93.
+- iPhone and iPad: version 1.4.9, available on the App Store: https://apps.apple.com/us/app/arya-video-editor/id6826357116. Editing and export up to 1080p are free, with no watermark, ads or account. Arya Pro adds export above 1080p (4K and up to 8K), Apple ProRes 422, 422 HQ and 4444, and HDR10 (PQ) and HLG delivery.
 - Mac App Store edition: version 1.4.1, on the same App Store listing. It has the same free tier and Arya Pro as the iPhone and iPad apps.
 - Browser editor: https://editwitharya.app/editor/. Browser storage is local to this origin. Use exported backups; this is not cloud storage.
 
