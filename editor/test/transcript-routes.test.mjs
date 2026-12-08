@@ -197,7 +197,9 @@ test('cancelling a pending recognition cannot save or publish late words', async
   assert.equal(job.id, 'j1')
   f.jobs[0].cancel()
   gate.resolve()
-  for (let i = 0; i < 10 && f.jobs[0].state !== 'failed'; i++) await new Promise(resolve => setImmediate(resolve))
+  // Cancellation settles after async file work on the libuv threadpool, so a fixed number of
+  // event-loop turns is not enough on a busy CI runner. Wait for a terminal state with a deadline.
+  for (const deadline = Date.now() + 5000; !['failed', 'done'].includes(f.jobs[0].state) && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 5))
   assert.equal(f.jobs[0].state, 'failed')
   assert.equal(f.get().status, 'missing')
   assert.equal(f.events.filter(event => event.state === 'done').length, 0)
