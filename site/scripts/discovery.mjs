@@ -3,6 +3,23 @@ import { join } from 'node:path';
 import { safeDestination, releaseDestination, mobileReleaseDestination } from '../assets/config.mjs';
 import { launchFilmCopy, proCopy, storeScope } from './product-home.mjs';
 
+export const pageLastModified = {
+  '': '2026-12-08',
+  download: '2026-12-08',
+  install: '2026-12-08',
+  help: '2026-12-05',
+  support: '2026-12-07',
+  privacy: '2026-12-07',
+  terms: '2026-12-07',
+  project: '2026-12-08',
+  mac: '2026-12-08',
+  ios: '2026-12-08',
+  'ai-editor': '2026-12-08',
+  compare: '2026-12-08',
+  shorts: '2026-12-08',
+  figma: '2026-12-08',
+};
+
 const breadcrumbNames = { download: 'Downloads', install: 'Install', help: 'Help', support: 'Support',
   privacy: 'Privacy policy', terms: 'Terms of use', project: 'Project status',
   mac: 'Arya for Mac', ios: 'iPhone and iPad', 'ai-editor': 'AI video editor',
@@ -29,7 +46,7 @@ export function structuredMetadata(config, { canonical, title, description, imag
     { '@type': 'WebSite', '@id': `${root}#website`, name: 'Arya', url: root, inLanguage: 'en', publisher },
     { '@type': 'WebPage', '@id': canonical, url: canonical, name: title, description,
       isPartOf: { '@id': `${root}#website` }, inLanguage: 'en',
-      ...(route === 'privacy' || route === 'terms' ? { dateModified: '2026-12-07' } : {}),
+      ...(route === 'privacy' || route === 'terms' ? { dateModified: pageLastModified[route] } : {}),
       ...(image ? { primaryImageOfPage: { '@type': 'ImageObject', url: image.url, contentUrl: image.url, width: image.width, height: image.height } } : {}) },
   ];
   // Breadcrumb names match the labels visitors see in the header and footer navigation.

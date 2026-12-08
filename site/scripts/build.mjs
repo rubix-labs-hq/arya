@@ -5,7 +5,7 @@ import { resolve, join } from 'node:path';
 import { safeDestination, releaseDestination, mobileReleaseDestination, appStoreCampaignURL } from '../assets/config.mjs';
 import { sceneArtwork, orbitArtwork, pageVignette } from './visuals.mjs';
 import { productHome, homeFaqEntries, atLeastMinor, primaryAction, proCopy, storeScope, brewRowMarkup } from './product-home.mjs';
-import { structuredMetadata, writeDiscoveryFiles } from './discovery.mjs';
+import { structuredMetadata, writeDiscoveryFiles, pageLastModified } from './discovery.mjs';
 import { landingPages, landingRoutes } from './landing-pages.mjs';
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const config = JSON.parse(await readFile(join(root, 'config.json'), 'utf8'));
@@ -367,7 +367,15 @@ for (const [route, title, description, body, faqEntries = null, howTo = null] of
 const siteBase = config.siteURL && safeDestination(config.siteURL, config.externalHosts);
 const indexable = config.indexing === true && Boolean(siteBase);
 await writeFile(join(root, 'robots.txt'), indexable ? `User-agent: *\nAllow: /\nDisallow: /editor/\nDisallow: /api/\nSitemap: ${new URL('/sitemap.xml', siteBase).href}\n` : 'User-agent: *\nDisallow: /\n');
-if (indexable) await writeFile(join(root, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${pages.filter(([route]) => route !== '404').map(([route]) => `  <url><loc>${esc(new URL(route ? `/${route}/` : '/', siteBase).href)}</loc></url>`).join('\n')}\n</urlset>\n`);
+const validIsoDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+if (indexable) {
+  const entries = pages.filter(([route]) => route !== '404').map(([route]) => {
+    const lastmod = pageLastModified[route];
+    if (!validIsoDate(lastmod)) throw new Error(`Missing or invalid sitemap lastmod date for route "${route}"`);
+    return `  <url><loc>${esc(new URL(route ? `/${route}/` : '/', siteBase).href)}</loc><lastmod>${lastmod}</lastmod></url>`;
+  });
+  await writeFile(join(root, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries.join('\n')}\n</urlset>\n`);
+}
 else await rm(join(root, 'sitemap.xml'), { force: true });
 const manifestIcons = [
   { src: '/assets/brand/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },

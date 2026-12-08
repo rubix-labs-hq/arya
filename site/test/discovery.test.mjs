@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { structuredMetadata, writeDiscoveryFiles } from '../scripts/discovery.mjs';
+import { structuredMetadata, writeDiscoveryFiles, pageLastModified } from '../scripts/discovery.mjs';
 import { homeFaqEntries } from '../scripts/product-home.mjs';
 
 const root = new URL('../', import.meta.url);
@@ -32,7 +32,7 @@ test('generated share metadata and structured data identify the canonical page',
     const canonical = new URL(route, config.siteURL + '/').href;
     assert.ok(html.includes(`rel="canonical" href="${canonical}"`));
     assert.ok(html.includes(`property="og:url" content="${canonical}"`));
-    assert.ok(sitemap.includes(`<loc>${canonical}</loc>`));
+    assert.ok(sitemap.includes(`<loc>${canonical}</loc><lastmod>${pageLastModified[route.replace(/\/$/, '')]}</lastmod>`));
     assert.match(html, /name="twitter:image" content="https:\/\/editwitharya.app\/assets\/brand\/link-preview\.png"/);
     assert.match(html, /property="og:image:width" content="1200"/);
     assert.match(html, /property="og:image:height" content="630"/);
