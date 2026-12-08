@@ -6,7 +6,7 @@ Repeatable HTML/CSS renderer for Arya's App Store search-tile screenshots (iPhon
 
 98% of App Store impressions arrive through Search, where Slots 1–3 render at ~116 pt wide on iPhone and ~280 pt wide on Mac. `config.mjs` enforces:
 
-- **Unified Manrope 800 headline scale** (`>= 8.5%` of portrait canvas width, `>= 3.6%` of landscape canvas width)
+- **Unified Manrope 800 headline scale** (`>= 8.5%` of portrait canvas width, `>= 4.5%` of landscape canvas width — `136px` 2-line headlines on macOS for `~13.2px` search-card legibility)
 - **Short copy budgets** (max 2 lines, max 22 chars per line, max 7 words total)
 - **Zero decorative top-bar chrome** (`Media Edit Motion Color Audio Deliver` removed)
 - **Zero Pro upsell / paywall terms in Slots 1–3** (focus on free 1080p zero-watermark editing, Ask Arya AI, and live color scopes)

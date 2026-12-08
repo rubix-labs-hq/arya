@@ -9,8 +9,32 @@ test('display specs match Apple App Store Connect dimensions and legibility floo
   assert.deepEqual([DISPLAY_SPECS['ios-6.7'].width, DISPLAY_SPECS['ios-6.7'].height], [1290, 2796]);
   assert.deepEqual([DISPLAY_SPECS['ios-6.9'].width, DISPLAY_SPECS['ios-6.9'].height], [1320, 2868]);
   assert.deepEqual([DISPLAY_SPECS.macos.width, DISPLAY_SPECS.macos.height], [2880, 1800]);
+  assert.equal(DISPLAY_SPECS.macos.headlinePx, 136);
   for (const spec of Object.values(DISPLAY_SPECS)) {
     assert.ok(spec.headlinePx / spec.width >= spec.minHeadlineRatio, `${spec.id} meets headline ratio`);
+  }
+});
+
+test('macOS Slots 1-3 follow the 1.4.9 search-tile spec without cross-project compositing', () => {
+  const [slot1, slot2, slot3] = SLOTS.macos;
+  assert.equal(slot1.eyebrow, 'FREE 1080P · NO WATERMARK');
+  assert.deepEqual(slot1.headline, ['Edit on Mac.', 'Zero watermark.']);
+  assert.equal(slot1.accentLine, 1);
+  assert.deepEqual(slot1.proof, ['Magnetic timeline', 'No ads', 'No account']);
+
+  assert.equal(slot2.eyebrow, 'COLOR & LIVE SCOPES');
+  assert.deepEqual(slot2.headline, ['Grade every shot', 'with live scopes.']);
+  assert.deepEqual(slot2.proof, ['Lift · Gamma · Gain', 'IRE waveform']);
+
+  assert.equal(slot3.eyebrow, 'ASK ARYA AI');
+  assert.deepEqual(slot3.headline, ['Direct with AI.', 'Keep every layer.']);
+  assert.deepEqual(slot3.proof, ['Pinned context', 'One-click undo']);
+
+  for (const slot of SLOTS.macos) {
+    assert.equal(slot.layout, 'mac-hero-window', `${slot.id} uses a single consistent project window`);
+    assert.equal(slot.assistantCapture, undefined, `${slot.id} does not composite a second project`);
+    const html = renderSlideHtml(slot, DISPLAY_SPECS.macos, REPO_ROOT);
+    assert.match(html, /<h1 class="headline">[^<]+<br><span class="accent">[^<]+<\/span><\/h1>/, `${slot.id} renders a 2-line headline`);
   }
 });
 

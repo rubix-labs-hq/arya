@@ -31,10 +31,10 @@ export const DISPLAY_SPECS = {
     label: 'Mac Desktop (16:10)',
     width: 2880,
     height: 1800,
-    headlinePx: 112,
+    headlinePx: 136,
     eyebrowPx: 30,
     proofPx: 34,
-    minHeadlineRatio: 0.036,
+    minHeadlineRatio: 0.045,
   },
 };
 
@@ -42,10 +42,10 @@ export const LEGIBILITY_BUDGET = {
   maxHeadlineLines: 2,
   maxHeadlineWords: 7,
   maxCharsPerLine: 22,
-  forbiddenSearchTileTerms: [/\bunlock\b/i, /\barya pro\b/i, /\bsubscribe\b/i, /\bupgrade\b/i],
+  forbiddenSearchTileTerms: [/\bunlock\b/i, /\barya pro\b/i, /\bpro\b/i, /\bsubscribe\b/i, /\bupgrade\b/i],
 };
 
-// All screenshots reference authentic, committed captures in site/assets/product/.
+// All screenshots reference authentic, committed captures in site/assets/product/ or scripts/app-store-screenshots/assets/.
 export const SLOTS = {
   ios: [
     {
@@ -90,7 +90,7 @@ export const SLOTS = {
       slot: 1,
       id: '01-edit-free',
       eyebrow: 'FREE 1080P · NO WATERMARK',
-      headline: ['Pro video editor.', 'Zero watermark.'],
+      headline: ['Edit on Mac.', 'Zero watermark.'],
       accentLine: 1,
       proof: ['Magnetic timeline', 'No ads', 'No account'],
       layout: 'mac-hero-window',
@@ -116,11 +116,11 @@ export const SLOTS = {
       eyebrow: 'ASK ARYA AI',
       headline: ['Direct with AI.', 'Keep every layer.'],
       accentLine: 1,
-      proof: ['Refine · Grade · Mix', 'Full undo'],
-      layout: 'mac-assistant-split',
-      capture: 'site/assets/product/native-mac-edit.webp',
-      assistantCapture: 'site/assets/product/assistant-panel.webp',
-      captureAlt: 'Arya on Mac with timeline workspace beside the Ask Arya assistant panel',
+      proof: ['Pinned context', 'One-click undo'],
+      layout: 'mac-hero-window',
+      capture: 'scripts/app-store-screenshots/assets/native-mac-ask-arya.webp',
+      captureAlt: 'Arya Edit workspace on Mac showing After the Tide timeline with the Ask Arya panel open, pinned Coastal arrival context, applied grade changes, and one-click Undo',
+      objectPosition: '50% 0%',
     },
   ],
 };

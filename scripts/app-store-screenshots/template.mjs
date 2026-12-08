@@ -360,24 +360,8 @@ function renderMacSlide(slot, spec, root) {
   const fontUri = toDataUri('site/assets/fonts/manrope.ttf', root);
   const markUri = toDataUri('site/assets/brand/mark.svg', root);
   const captureUri = toDataUri(slot.capture, root);
-  const assistantUri = slot.assistantCapture ? toDataUri(slot.assistantCapture, root) : '';
 
-  const stageMarkup = slot.layout === 'mac-assistant-split'
-    ? `
-      <div class="mac-split">
-        <div class="mac-window mac-window-main">
-          <img src="${captureUri}" alt="${escapeHtml(slot.captureAlt)}" />
-        </div>
-        <div class="mac-assistant-card">
-          <div class="mac-assistant-bar">
-            <span class="pill-dot"></span>
-            <span>Ask Arya · Edit with plain requests</span>
-          </div>
-          <img src="${assistantUri}" alt="Arya Assistant panel with prompt suggestions and grading request" />
-        </div>
-      </div>
-    `
-    : `
+  const stageMarkup = `
       <div class="mac-window">
         <img src="${captureUri}" alt="${escapeHtml(slot.captureAlt)}" style="object-position: ${slot.objectPosition || '50% 0%'};" />
       </div>
@@ -393,31 +377,34 @@ function renderMacSlide(slot, spec, root) {
   .header {
     position: relative;
     z-index: 2;
-    padding: 74px 124px 44px;
+    padding: 52px 124px 28px;
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
-    gap: 56px;
+    gap: 48px;
   }
   .header-left {
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    gap: 18px;
+    min-width: 0;
   }
   .eyebrow {
     font-size: ${spec.eyebrowPx}px;
-    padding: 13px 26px;
+    padding: 12px 24px;
   }
   .headline {
     font-size: ${spec.headlinePx}px;
-    line-height: 1.04;
+    line-height: 1.02;
+    white-space: nowrap;
   }
   .header-right {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
     gap: 16px;
-    padding-bottom: 12px;
+    padding-bottom: 10px;
+    flex: none;
   }
   .proof-row {
     font-size: ${spec.proofPx}px;
@@ -431,7 +418,8 @@ function renderMacSlide(slot, spec, root) {
     position: relative;
     z-index: 2;
     flex: 1;
-    padding: 0 110px 44px;
+    min-height: 0;
+    padding: 0 110px 36px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -449,8 +437,8 @@ function renderMacSlide(slot, spec, root) {
   }
   .mac-window {
     position: relative;
-    width: 2240px;
-    height: 1400px;
+    width: 2112px;
+    height: 1320px;
     border-radius: 26px;
     overflow: hidden;
     background: #151615;
@@ -466,60 +454,6 @@ function renderMacSlide(slot, spec, root) {
     object-fit: contain;
     background: #151615;
   }
-  .mac-split {
-    position: relative;
-    width: 2660px;
-    height: 1380px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .mac-window-main {
-    position: absolute;
-    left: 0;
-    top: 30px;
-    width: 2080px;
-    height: 1300px;
-  }
-  .mac-assistant-card {
-    position: absolute;
-    right: 0;
-    top: 0;
-    width: 890px;
-    height: 1380px;
-    z-index: 3;
-    display: flex;
-    flex-direction: column;
-    border-radius: 28px;
-    overflow: hidden;
-    background: #191b18;
-    border: 3px solid rgba(239, 188, 104, 0.62);
-    box-shadow: -28px 36px 110px rgba(0, 0, 0, 0.88);
-  }
-  .mac-assistant-bar {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 22px 28px;
-    background: #20271e;
-    border-bottom: 1.5px solid rgba(239, 188, 104, 0.26);
-    font-size: 28px;
-    font-weight: 700;
-    color: #efbc68;
-  }
-  .pill-dot {
-    width: 14px;
-    height: 14px;
-    border-radius: 999px;
-    background: #efbc68;
-  }
-  .mac-assistant-card img {
-    display: block;
-    width: 100%;
-    flex: 1;
-    object-fit: cover;
-    object-position: top center;
-  }
 </style>
 </head>
 <body>
@@ -527,7 +461,7 @@ function renderMacSlide(slot, spec, root) {
     <header class="header">
       <div class="header-left">
         <div class="eyebrow"><img src="${markUri}" alt="" /><span>${escapeHtml(slot.eyebrow)}</span></div>
-        <h1 class="headline">${renderHeadline(slot, true)}</h1>
+        <h1 class="headline">${renderHeadline(slot, false)}</h1>
       </div>
       <div class="header-right">
         <div class="proof-row">${renderProof(slot.proof)}</div>
@@ -709,9 +643,9 @@ export function renderSearchTilePreviewHtml({ iosDataUris, macDataUris }, root =
       </div>
       <div class="mac-hero">
         <img src="${macDataUris[0]}" alt="macOS Slot 1 close-up" />
-        <img src="${macDataUris[1]}" alt="macOS Slot 2 close-up" />
+        <img src="${macDataUris[2]}" alt="macOS Slot 3 close-up" />
       </div>
-      <p class="note">Hero-zoomed Mac captures remove wasted margins, eliminate Slot 1/2 duplication, and foreground live IRE waveform + color wheels and Ask Arya AI.</p>
+      <p class="note">136px 2-line headlines stay legible at 280px search-card width; all three Mac slots show single-project After the Tide captures (Edit, Color scopes, and Ask Arya AI with pinned context and one-click undo).</p>
     </section>
   </div>
 </body>
