@@ -24,6 +24,8 @@ scheme = (native / 'Reel.xcodeproj/xcshareddata/xcschemes/Reel iOS.xcscheme').re
 mac_scheme = (native / 'Reel.xcodeproj/xcshareddata/xcschemes/Reel.xcscheme').read_text()
 project = (native / 'Reel.xcodeproj/project.pbxproj').read_text()
 privacy = (native / 'App/Shared/PrivacyInfo.xcprivacy').read_text()
+ads = (native / 'ReelKit/Sources/ReelKit/AppleAdsAttribution.swift').read_text()
+info_plist = (native / 'App/iOS/Info.plist').read_text()
 config_path = native / 'StoreKit/AryaSupport.storekit'
 config = json.loads(config_path.read_text())
 
@@ -116,6 +118,16 @@ check('enforce(true)' not in core, 'ReelKit leaves the gate off by default')
 for forbidden in ['appStoreReceiptURL', 'URLSession', 'Keychain', 'SKPaymentQueue', 'SKReceipt', 'jwsRepresentation', 'appAccountToken']:
     check(forbidden not in swift, f'No {forbidden} in Pro code')
 check('<key>NSPrivacyCollectedDataTypes</key>\n\t<array/>' in privacy and '<key>NSPrivacyTracking</key>\n\t<false/>' in privacy, 'Privacy manifest still collects nothing')
+
+# Apple Ads attribution stays off until the Info.plist flag is turned on, and only Apple is contacted.
+check('<key>AppleAdsAttributionEnabled</key>\n\t<false/>' in info_plist and 'AppleAdsAttributionEnabled: false' in spec, 'Apple Ads attribution flag ships off')
+check('return info?[infoKey] as? Bool ?? false' in ads, 'A missing flag means off')
+check('private let attribution = AppleAdsAttributionService.makeIfEnabled()' in support and 'attribution?.start()' in support, 'The app reaches attribution only through the flag gate')
+check('guard enabled else { return nil }' in ads, 'Flag off creates no service, token, request or event')
+check(ads.count('URL(string:') == 1 and 'URL(string: "https://api-adservices.apple.com/api/v1/")' in ads, "The only endpoint is Apple's attribution API")
+for forbidden in ['ATTrackingManager', 'AppTrackingTransparency', 'advertisingIdentifier', 'ASIdentifierManager', 'identifierForVendor']:
+    check(forbidden not in ads + support, f'No {forbidden}')
+check(support.count('purchases?.recordPurchase') == 0 and core.count('purchases?.recordPurchase(transaction)') == 2, 'pro_purchase fires only for a verified unlock and an approved Ask to Buy')
 
 # Reachable from Settings, welcome, the web editor menu and Deliver.
 check('case .support:' in app and 'NativeProView(store: .shared)' in app, 'Mobile sheet route shows Arya Pro')
