@@ -732,6 +732,7 @@ test('a saved export whose stored size changed says why Download is unavailable'
 test('the copies dialog offers Discard only for copies no Undo state uses', async () => {
   const source = await readFile(new URL('../web/browser-local/workspace.js', import.meta.url), 'utf8')
   assert.match(source, /copies\.filter\(row => row\.retained === false\)/)
-  assert.match(source, /'\/api\/browser\/copies\/discard', \{ paths: discardable\.map\(row => row\.path\) \}/)
+  // The backend takes at most 1000 paths a request, so larger sets go in batches.
+  assert.match(source, /'\/api\/browser\/copies\/discard', \{ paths: discardable\.slice\(index, index \+ 1000\)\.map\(row => row\.path\) \}/)
   assert.match(source, /because Undo or Redo can still use/)
 })

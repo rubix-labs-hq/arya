@@ -63,5 +63,5 @@ export function createDeliverRequest({ getScope, start, changed, started }) {
 export function browserExportNotice(caps) {
   const presets = caps?.presets
   if (!Array.isArray(presets) || presets.some(preset => /^(h264|hevc)/.test(preset))) return null
-  return 'This browser cannot encode MP4 video, so the hosted editor can export audio only here. To export video, download a project and media backup from Projects & backups and open it in a browser that can encode H.264 video with AAC audio, or use Arya for Mac, iPhone or iPad.'
+  return 'This browser cannot encode MP4 video, so the hosted editor can export audio only here. To export video, download a project and media backup from Projects & backups and open it in a browser that can encode H.264 video with AAC audio. Arya for Mac, iPhone or iPad also exports video, but it cannot open browser backups, so a project started there begins again from your original media.'
 }

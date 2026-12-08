@@ -221,6 +221,8 @@ test('the hosted editor explains an audio-only browser instead of silently offer
   assert.match(notice, /cannot encode MP4 video/)
   assert.match(notice, /Projects & backups/)
   assert.match(notice, /Arya for Mac, iPhone or iPad/)
+  // Native Arya cannot open a browser backup, so the notice must not promise that route.
+  assert.match(notice, /cannot open browser backups/)
   assert.ok(browserExportNotice({ presets: ['audio-wav', 'audio-m4a'] }))
   assert.equal(browserExportNotice({ presets: ['audio-wav', 'audio-m4a', 'h264-high', 'h264-web'] }), null)
   assert.equal(browserExportNotice({ presets: ['audio-wav', 'hevc'] }), null)
