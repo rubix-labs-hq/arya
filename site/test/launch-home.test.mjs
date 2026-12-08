@@ -387,3 +387,30 @@ test('shipped App Store release renders live iOS 1.4.5 and Mac App Store 1.4.1 c
     assert.ok(home.includes(highlight), `home should mention ${highlight}`);
   }
 });
+
+test('the home motion layer is home-only, illustrative and replaces nothing the page says', async () => {
+  const download = live.download;
+  // The home styles and scripts load on the home page only, and home-intro.mjs is the one blocking script.
+  for (const asset of ['home.css', 'home-intro.mjs', 'home.mjs']) {
+    assert.match(live.home, new RegExp(`/assets/${asset.replace('.', '\\.')}\\?v=[0-9a-f]{12}`), asset);
+    assert.doesNotMatch(download, new RegExp(`/assets/${asset.replace('.', '\\.')}`), asset);
+  }
+  assert.equal(live.home.match(/<script src=/g).length, 1);
+  // The studio is hidden from assistive technology, says what it is, and follows the shipped Ask Arya flow.
+  const studio = live.home.slice(live.home.indexOf('<figure class="studio-demo"'), live.home.indexOf('</figure>', live.home.indexOf('<figure class="studio-demo"')));
+  assert.match(studio, /<div class="studio" aria-hidden="true" data-studio>/);
+  assert.ok(studio.includes('Add to Ask Arya') && studio.includes('does not run Arya or call an AI model'));
+  assert.doesNotMatch(studio, /<(?:button|a|input)\b(?![^>]*data-replay)/);
+  const script = await readFile(join(root, 'assets/home.mjs'), 'utf8');
+  for (const phrase of ['Thinking about your request', 'Made 2 edits', '2 changes', 'Undo', 'Select Coastal arrival']) assert.ok(script.includes(phrase), phrase);
+  assert.doesNotMatch(script, />Redo</);
+  // Nothing on the page is styled inline, so the strict content security policy holds.
+  assert.doesNotMatch(script + live.home, /style="|cssText|localStorage|sessionStorage|document\.cookie/);
+  // Without a Mac release that has Ask Arya, the studio is not shown and the real captures lead the hero.
+  const beta = await build({ ...shipped, release: { ...shipped.release, ready: false, notarized: false, version: null, sha256: null, macURL: null } });
+  assert.equal(beta.result.status, 0, beta.result.stderr);
+  assert.doesNotMatch(beta.home, /studio-demo|data-studio/);
+  assert.ok(beta.home.indexOf('<figure class="family') < beta.home.indexOf('<section class="assistant"'));
+  // The Mac-only page shows the studio without the sample picture.
+  assert.ok(macOnly.home.includes('data-studio') && !macOnly.home.includes('viewer-still'));
+});
