@@ -646,3 +646,16 @@ test('browser workspace CTA uses plain ampersand text in htm templates', async (
   assert.match(source, /Get Arya for Mac & iOS/)
   assert.doesNotMatch(source, /&amp;/)
 })
+test('browser workspace keeps mobile bar single-row when idle and Welcome exposes a clickable media picker and main landmark', async () => {
+  const [workspaceJS, workspaceCSS, appJS] = await Promise.all([
+    readFile(new URL('../web/browser-local/workspace.js', import.meta.url), 'utf8'),
+    readFile(new URL('../web/browser-local/workspace.css', import.meta.url), 'utf8'),
+    readFile(new URL('../web/ui/app.js', import.meta.url), 'utf8'),
+  ])
+  assert.match(workspaceJS, /data-idle=\$\{idle \? 'true' : undefined\}/)
+  assert.match(workspaceCSS, /@media \(max-width: 640px\)/)
+  assert.match(workspaceCSS, /\.browser-workspace\[data-idle="true"\] \.browser-save-state/)
+  assert.match(appJS, /<main class="main">/)
+  assert.match(appJS, /Choose media files…/)
+  assert.match(appJS, /type="file" multiple accept="video\/\*|video\/\*,audio\/\*,image\/\*"/)
+})

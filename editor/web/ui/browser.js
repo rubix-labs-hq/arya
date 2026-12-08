@@ -34,11 +34,15 @@ export const TITLE_PRESETS = [
 // Placeholder drawings while a thumbnail loads, drawn by CSS (.media-kind-*) in the interface icon style.
 const MEDIA_ICON = { video: 'video', audio: 'audio', image: 'image' }
 
-function uploadFiles(files) {
+export function uploadFiles(files) {
+  if (!files?.length) return uploadMediaFiles(files, { upload: file => host.upload(file), request: api, notify: toast, assets: store.project?.assets })
   if (host.kind !== 'browser-local') return uploadMediaFiles(files, { upload: file => host.upload(file), request: api, notify: toast, assets: store.project?.assets })
   return (async () => {
   try {
-    if (!store.project) await api('/api/new', { name: 'Untitled' })
+    if (!store.project) {
+      const created = await api('/api/new', { name: 'Untitled' })
+      if (created?.project) set({ project: created.project, version: created.version, ...(created.root ? { root: created.root } : {}) })
+    }
     const captured = host.browser.context()
     return await uploadMediaFiles(files, { local: true, upload: file => { host.browser.assert(captured); return host.upload(file) }, request: (path, body) => { host.browser.assert(captured); return api(path, body) }, notify: toast, assets: store.project?.assets })
   } catch (error) { toast(error.message, 'error'); return null }

@@ -65,7 +65,8 @@ export function BrowserWorkspace() {
   }
   const saveLabel = hasPendingEdits() ? 'Saving edit or waiting for recovery' : state.project ? `Saved on this browser · revision ${backend.record?.version ?? state.version}` : 'Projects stay on this browser'
   const lowStorage = Boolean(storage?.quota > 0 && (storage.usage ?? 0) / storage.quota >= 0.8)
-  return html`<div class="browser-workspace" role="region" aria-label="Browser project storage">
+  const idle = !busy && !importing && !hasPendingEdits() && !lowStorage && !importedNavigation && !importState.error && (open || !error)
+  return html`<div class="browser-workspace" role="region" aria-label="Browser project storage" data-idle=${idle ? 'true' : undefined}>
     <button type="button" class="ghost" ref=${trigger} aria-haspopup="dialog" aria-expanded=${open} onClick=${() => setOpen(true)}>Projects & backups</button>
     <span class="browser-save-state" role="status" aria-live="polite">${busy || (importing ? `${importState.state === 'committing' ? 'Saving imported media' : importState.state === 'copying' ? 'Copying' : 'Adding media'} ${importState.name ?? ''} ${Math.round((importState.progress ?? 0) * 100)}%` : saveLabel)}</span>
     ${lowStorage ? html`<span class="browser-storage-warn" role="status">Browser storage ${Math.round(((storage.usage ?? 0) / storage.quota) * 100)}% full. Download a backup.</span>` : null}

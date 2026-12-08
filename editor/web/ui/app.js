@@ -4,7 +4,7 @@ import { h, render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import htm from 'htm'
 import { duration } from '/core/project.js'
-import { Browser, installDropImport } from './browser.js'
+import { Browser, installDropImport, uploadFiles } from './browser.js'
 import { ChatPanel } from './chat.js'
 import { assistantActivity } from './assistant-activity.js'
 import { assistantState } from './assistant-state.js'
@@ -282,6 +282,23 @@ function Welcome() {
     }
     setBusy(false)
   }
+  const startWithMedia = async event => {
+    const files = [...(event.target.files ?? [])]
+    event.target.value = ''
+    if (!files.length || busy || needsRecovery) return
+    setBusy(true)
+    try {
+      if (!store.project) {
+        const r = await api('/api/new', { name: 'Untitled' })
+        if (r?.project) set({ project: r.project, version: r.version, ...(r.root ? { root: r.root } : {}), history: historyDepth(r.history) })
+      }
+      await uploadFiles(files)
+    } catch (e) {
+      toast(e.message, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return html`
     <div class="welcome">
@@ -298,7 +315,11 @@ function Welcome() {
           <button class="ghost" disabled=${busy || needsRecovery} onClick=${() => start({ name: '4K UHD', width: 3840, height: 2160 })}>New 4K UHD project</button>
           <button class="ghost" disabled=${busy || needsRecovery} onClick=${() => start({ name: '4K Vertical', width: 2160, height: 3840 })}>New 4K 9:16 project</button>
         </div>
-        <p class="muted">Or drop media anywhere in this window to start.</p>
+        <div class="welcome-media">
+          <button type="button" class="ghost welcome-media-button" disabled=${busy || needsRecovery} onClick=${event => event.currentTarget.nextElementSibling?.click()}>Choose media files…</button>
+          <input type="file" multiple accept="video/*,audio/*,image/*" hidden onChange=${startWithMedia} />
+          <p class="muted welcome-media-hint">Or drop media anywhere in this window to start.</p>
+        </div>
       </div>
     </div>
   `
@@ -388,10 +409,10 @@ function App() {
     <div class=${`app ${s.chatOpen ? 'chat-open' : ''}${s.chatOpen && s.chatCollapsed ? ' chat-collapsed' : ''}`} style=${layoutStyle(l)}>
       <${TopBar} />
       ${host.kind === 'browser-local' ? html`<${BrowserWorkspace} />` : null}
-      <div class="main">
+      <main class="main">
         ${page}
         ${s.chatOpen ? html`<${Divider} field="chat" label="Resize assistant panel" reverse=${true} /><${ChatPanel} />` : null}
-      </div>
+      </main>
       ${s.showKeys && !s.assistantSharingReviewOpen ? html`<${KeysSheet} />` : null}
       ${s.settingsOpen && !s.assistantSharingReviewOpen ? html`<${Settings} />` : null}
       ${s.assistantSharingReview ? html`<${AssistantSharingReview} review=${s.assistantSharingReview} busy=${s.assistantSharingBusy === true} onAllow=${s.assistantSharingActions.allow} onDecline=${s.assistantSharingActions.decline} onStop=${s.assistantSharingActions.stop} />` : null}
