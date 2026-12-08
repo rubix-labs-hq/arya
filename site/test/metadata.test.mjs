@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, join } from 'node:path';
 import { sections } from '../scripts/prepare-public.mjs';
+import { pageLastModified } from '../scripts/discovery.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const config = JSON.parse(await readFile(join(root, 'config.json'), 'utf8'));
@@ -20,14 +21,24 @@ const pageURL = route => new URL(route ? `/${route}/` : '/', config.siteURL).hre
 
 test('each page has one canonical address that its share tags, structured data and the sitemap agree on', async () => {
   const sitemap = await readFile(join(root, 'sitemap.xml'), 'utf8');
+  const entries = [...sitemap.matchAll(/<url><loc>([^<]+)<\/loc><lastmod>([^<]+)<\/lastmod><\/url>/g)].map(([, loc, lastmod]) => ({ loc, lastmod }));
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]);
+  assert.equal(entries.length, routes.length, 'every sitemap URL must include a <lastmod> tag');
+  assert.equal(locs.length, routes.length);
   assert.deepEqual(locs.sort(), routes.map(pageURL).sort());
+  const byLoc = new Map(entries.map(entry => [entry.loc, entry.lastmod]));
   for (const { route, html } of pages) {
     const url = pageURL(route);
+    const lastmod = byLoc.get(url);
+    assert.match(lastmod ?? '', /^\d{4}-\d{2}-\d{2}$/, `${route} lastmod must be YYYY-MM-DD`);
+    assert.equal(new Date(`${lastmod}T00:00:00Z`).toISOString().slice(0, 10), lastmod, `${route} lastmod must be a valid calendar date`);
+    assert.equal(lastmod, pageLastModified[route], `${route} lastmod must match pageLastModified`);
     assert.deepEqual(links(html, 'canonical'), [url], route);
     assert.deepEqual(meta(html, 'og:url'), [url], route);
     const data = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
-    assert.equal(data['@graph'].find(node => node['@type'] === 'WebPage').url, url, route);
+    const webPage = data['@graph'].find(node => node['@type'] === 'WebPage');
+    assert.equal(webPage.url, url, route);
+    if (webPage.dateModified) assert.equal(lastmod, webPage.dateModified, `${route} sitemap lastmod must match WebPage.dateModified`);
     assert.equal(meta(html, 'robots').length, 0, `${route} must stay indexable`);
   }
   assert.deepEqual(links(notFound, 'canonical'), []);
