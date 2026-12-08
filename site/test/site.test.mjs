@@ -55,6 +55,28 @@ test('all local links and assets resolve, fragments exist and all pages have lan
       if(hash){const content=await readFile(target,'utf8');assert.ok(content.includes(`id="${hash}"`),`${route} broken fragment ${href}`);}
     }
   }
+  const editorFiles=JSON.parse(await readFile(join(root,'../editor/browser-public-files.json'),'utf8'));
+  const siteOrigin=config.siteURL.replace(/\/$/,'');
+  let editorSiteLinks=0;
+  for(const row of editorFiles){
+    if(!row.source.endsWith('.js')||row.source.includes('node_modules'))continue;
+    const text=await readFile(join(root,'../editor',row.source),'utf8');
+    for(const match of text.matchAll(/href="([^"]+)"/g)){
+      const raw=match[1];
+      let rel=null;
+      if(raw.startsWith(`${siteOrigin}/`))rel=raw.slice(siteOrigin.length);
+      else if(raw.startsWith('/')&&!raw.startsWith('/editor/')&&!raw.startsWith('/api/'))rel=raw;
+      if(!rel)continue;
+      editorSiteLinks+=1;
+      const [pathWithQuery,hash]=rel.split('#');
+      const [path]=pathWithQuery.split('?');
+      let target=join(root,path.replace(/^\//,''));
+      const info=await stat(target);if(info.isDirectory())target=join(target,'index.html');
+      await stat(target);
+      if(hash){const content=await readFile(target,'utf8');assert.ok(content.includes(`id="${hash}"`),`editor/${row.source} broken site fragment ${raw}`);}
+    }
+  }
+  assert.ok(editorSiteLinks>0,'expected site links in hosted editor files');
 });
 test('public defaults cannot bill, download, expose private source or track visitors beyond cookieless analytics',async()=>{
   if(config.release.ready){assert.equal(config.release.notarized,true);assert.match(config.release.sha256,/^[a-f0-9]{64}$/);assert.ok(releaseDestination(config));}else assert.equal(releaseDestination(config),null);
