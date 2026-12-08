@@ -16,9 +16,11 @@ const pages = JSON.parse(await readFile(join(root, 'public-files.json'), 'utf8')
 
 test('funnel clicks are classified from the link address', () => {
   assert.deepEqual(funnelEvent(config.release.macURL, '/download/'), { name: 'Mac DMG download', data: { page: '/download/' } });
+  assert.deepEqual(funnelEvent(config.release.macURL, '/', 'site-home-hero'), { name: 'Mac DMG download', data: { page: '/', placement: 'site-home-hero' } });
   assert.deepEqual(funnelEvent('https://apps.apple.com/us/app/arya-video-editor/id6826357116?pt=127784283&ct=site-home-hero&mt=8', '/'), { name: 'App Store click', data: { page: '/', placement: 'site-home-hero' } });
   assert.deepEqual(funnelEvent('https://apps.apple.com/us/app/arya-video-editor/id6826357116', '/'), { name: 'App Store click', data: { page: '/', placement: 'unlabeled' } });
   assert.deepEqual(funnelEvent('/editor/', '/'), { name: 'Web editor open', data: { page: '/' } });
+  assert.deepEqual(funnelEvent('/editor/', '/', 'site-home-hero'), { name: 'Web editor open', data: { page: '/', placement: 'site-home-hero' } });
   assert.deepEqual(funnelEvent('https://editwitharya.app/editor/', '/mac/'), { name: 'Web editor open', data: { page: '/mac/' } });
   for (const other of ['/download/', '/download/#mac', 'https://github.com/rubix-labs-hq/arya/releases', 'https://github.com/rubix-labs-hq/arya', 'https://buy.stripe.com/x', 'mailto:support@editwitharya.app', '#main', 'http://[bad']) {
     assert.equal(funnelEvent(other, '/'), null, other);
@@ -36,13 +38,13 @@ test('the event queue and listeners never block or change a click', async () => 
   assert.equal(typeof context.va, 'function');
   context.va = (...args) => sent.push(args);
   assert.equal(listeners.click.options.passive, true);
-  const anchor = { getAttribute: () => config.release.macURL };
+  const anchor = { getAttribute: name => name === 'href' ? config.release.macURL : name === 'data-placement' ? 'site-download' : null };
   let prevented = false;
   listeners.click.handler({ target: { closest: () => anchor }, preventDefault: () => { prevented = true; } });
   listeners.click.handler({ target: { closest: () => null } });
-  listeners.copy.handler({ target: { closest: () => ({ textContent: 'brew install --cask rubix-labs-hq/tap/arya' }) } });
+  listeners.copy.handler({ target: { closest: () => ({ textContent: 'brew install --cask rubix-labs-hq/tap/arya', getAttribute: name => name === 'data-placement' ? 'site-download' : null }) } });
   assert.equal(prevented, false);
-  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['event', { name: 'Mac DMG download', data: { page: '/download/' } }], ['event', { name: 'Homebrew copy', data: { page: '/download/' } }]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['event', { name: 'Mac DMG download', data: { page: '/download/', placement: 'site-download' } }], ['event', { name: 'Homebrew copy', data: { page: '/download/', placement: 'site-download' } }]]);
   context.va = () => { throw new Error('collector failed'); };
   assert.doesNotThrow(() => listeners.click.handler({ target: { closest: () => anchor } }));
 });

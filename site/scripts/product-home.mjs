@@ -96,6 +96,18 @@ export const pageNames = ['Media', 'Edit', 'Motion', 'Color', 'Audio', 'Deliver'
 // The official Homebrew tap installs the same signed, notarized DMG as the direct download.
 export const brewCommand = 'brew install --cask rubix-labs-hq/tap/arya';
 
+// Copyable Homebrew one-liner row. The command stays alone in its <code> element so
+// assets/insights.mjs counts both manual copies and Copy button clicks. Each token is wrapped in a
+// <span> so narrow screens wrap between words, never inside --cask.
+export function brewRowMarkup({ placement, home = false, label = 'Homebrew' } = {}) {
+  const tokens = brewCommand.split(' ').map(token => `<span>${token}</span>`).join(' ');
+  const attrs = placement ? ` data-placement="${placement}"` : '';
+  if (home) {
+    return `<div class="hero-brew" id="hero-brew" data-brew-row${attrs}><span class="hero-brew-label">${label}</span><code class="hero-brew-command" id="brew-command" data-brew-command${attrs}>${tokens}</code><button type="button" class="hero-brew-copy" id="copy-brew" data-brew-copy><span data-copy-label>Copy</span><span class="sr-only"> Homebrew command</span></button><span class="sr-only" id="copy-brew-status" data-brew-status role="status" aria-live="polite"></span></div>`;
+  }
+  return `<div class="hero-brew" data-brew-row${attrs}><span class="hero-brew-label">${label}</span><code class="hero-brew-command" data-brew-command${attrs}>${tokens}</code><button type="button" class="hero-brew-copy" data-brew-copy><span data-copy-label>Copy</span><span class="sr-only"> Homebrew command</span></button><span class="sr-only" data-brew-status role="status" aria-live="polite"></span></div>`;
+}
+
 export function primaryAction(releaseReady, accessURL) {
   if (releaseReady) return { href: '/download/#mac', label: 'Download for Mac', short: 'Download for Mac' };
   return { href: '/download/#access', label: accessURL ? 'Request beta access' : 'Beta access', short: accessURL ? 'Request access' : 'Beta access' };
@@ -204,16 +216,14 @@ export function productHome({ esc = value => String(value).replace(/[&<>"']/g, c
   const storeLabel = scope.macVersion ? 'App Store for iPhone, iPad and Mac' : 'App Store for iPhone and iPad';
   const heroActions = [
     releaseReady && releaseURL
-      ? `<a class="button" href="${releaseURL}" data-direct-download>Download Arya for Mac</a>`
+      ? `<a class="button" data-placement="site-home-hero" href="${releaseURL}" data-direct-download>Download Arya for Mac</a>`
       : button(action.href, action.label),
     mobileURL ? button(esc(appStoreCampaignURL(mobileURL, 'site-home-hero', mobileProviderToken)), storeLabel, 'secondary hero-ios') : '',
   ].join('');
   // The Homebrew one-liner installs the same notarized DMG from the official tap, so it shows only
-  // beside a ready release. The command stays alone in its <code> element: assets/insights.mjs counts
-  // a copy of text that starts with "brew install". Each word is a span so a narrow screen wraps only
-  // between words, never inside --cask. The Copy button holds its space before scripts run.
+  // beside a ready release.
   const brewRow = releaseReady && publicSource
-    ? `<div class="hero-brew" id="hero-brew"><span class="hero-brew-label">Homebrew</span><code class="hero-brew-command" id="brew-command">${brewCommand.split(' ').map(token => `<span>${token}</span>`).join(' ')}</code><button type="button" class="hero-brew-copy" id="copy-brew"><span data-copy-label>Copy</span><span class="sr-only"> Homebrew command</span></button><span class="sr-only" id="copy-brew-status" role="status" aria-live="polite"></span></div>`
+    ? brewRowMarkup({ placement: 'site-home-hero', home: true })
     : '';
 
   // The illustrated Edit page with Ask Arya shows in the hero only while a Mac release that has Ask
@@ -388,7 +398,7 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
     mobileURL
       ? `<article class="platform"><h3>iPhone and iPad</h3><p class="platform-state">Arya ${mobileVersion} for iPhone and iPad. ${pro ? proCopy.short : 'Free core editor.'}</p><ul>${pro ? `<li>${proCopy.free} ${proCopy.adds}</li><li>${proCopy.plans} ${proCopy.early}</li>` : ''}<li>${assistantCopy.card}</li><li>Add media from Files or Photos.</li><li>New projects are saved in Arya’s Projects folder in Files. You can also open project folders you choose.</li><li>Export from Deliver. Keep Arya active until the export finishes if your device does not support background export.</li></ul><div class="platform-links">${link(esc(appStoreCampaignURL(mobileURL, 'site-home-platforms', mobileProviderToken)), 'Download on the App Store')}${link('/ios/', 'iPhone and iPad overview')}</div></article>`
       : `<article class="platform"><h3>iPhone and iPad</h3><p class="platform-state">Coming later. There is no public mobile download or TestFlight link yet.</p><ul><li>iPad and iPhone builds share the project format.</li></ul><div class="platform-links">${link('/ios/', 'iPhone and iPad overview')}</div></article>`,
-    browserEditor ? `<article class="platform"><h3>Browser</h3><p class="platform-state">Free editing and export in Chrome and Edge. No install.</p><ul><li>Exports up to five minutes in supported formats.</li><li>Timeline editing, color grading, motion and audio, with projects kept in your browser profile.</li><li>No AI assistant, Figma import, transcription or captions.</li></ul><div class="platform-links">${link(browserEditor, 'Open browser editor')}</div></article>` : '',
+    browserEditor ? `<article class="platform"><h3>Browser</h3><p class="platform-state">Free editing and export in Chrome and Edge. No install.</p><ul><li>Exports up to five minutes in supported formats.</li><li>Timeline editing, color grading, motion and audio, with projects kept in your browser profile.</li><li>No AI assistant, Figma import, transcription or captions.</li></ul><div class="platform-links"><a class="text-link" data-placement="site-home-platforms" href="${browserEditor}">Open browser editor<span aria-hidden="true"> →</span></a></div></article>` : '',
   ].join('');
   const heroTrust = [
     'No watermark',
@@ -398,7 +408,7 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
   ].join(' · ');
   const midActions = [
     releaseReady && releaseURL
-      ? `<a class="button" href="${releaseURL}" data-direct-download>Download Arya for Mac</a>`
+      ? `<a class="button" data-placement="site-home-assistant" href="${releaseURL}" data-direct-download>Download Arya for Mac</a>`
       : '',
     mobileURL ? button(esc(appStoreCampaignURL(mobileURL, 'site-home-assistant', mobileProviderToken)), storeLabel, 'secondary hero-ios') : '',
   ].join('');
@@ -418,7 +428,7 @@ ${releaseChip}<div class="hero-title" data-build="title"><h1>Open-source video, 
 <p class="download-next" id="home-download-next" role="status" aria-live="polite" hidden></p>
 <p class="hero-meta">${releaseReady ? `<span id="hero-release">Free Mac download · Version ${version} · ${minimumOS} or later · Apple silicon and Intel.</span>` : releaseLine}</p>
 ${brewRow}
-<div class="actions hero-links">${browserEditor ? `<a class="text-link" href="${browserEditor}" data-browser-cta>Open browser editor (no install)<span aria-hidden="true"> →</span></a>` : ''}${link('/download/', releaseReady ? 'All downloads' : 'Release status')}</div>
+<div class="actions hero-links">${browserEditor ? `<a class="text-link" data-placement="site-home-hero" href="${browserEditor}" data-browser-cta>Open browser editor (no install)<span aria-hidden="true"> →</span></a>` : ''}${link('/download/', releaseReady ? 'All downloads' : 'Release status')}</div>
 ${browserEditor ? `<p class="hero-note">${assistantCopy.hostedLimit}</p>` : ''}
 <p class="hero-trust">${heroTrust}</p>
 <ul class="craft-pills" aria-label="Editing workflow highlights">${heroCraft}</ul>
@@ -492,7 +502,7 @@ ${faq(faqEntries)}
 <section class="closing" aria-labelledby="closing-heading">
 ${mobileURL ? `<div class="closing-art" aria-hidden="true">${still('closing-still')}<canvas></canvas><span class="closing-hint">Move to develop the frame</span></div>` : ''}<div class="wrap closing-inner">
 <div class="closing-copy"><h2 id="closing-heading">${mobileURL ? 'Start your first cut.' : 'Start cutting on your Mac.'}</h2><p class="closing-meta">${releaseReady ? `Arya ${version} for Mac is a ${size ? `${size} ` : ''}notarized universal DMG for ${minimumOS} or later.${mobileURL ? ` Arya ${mobileVersion} for iPhone and iPad is on the App Store.` : ''}${pro && mobileURL ? ` Arya is MIT licensed, and the Mac download is free. ${scope.store}` : ' Arya is free and MIT licensed.'}` : releaseLine}${browserEditor ? ` ${assistantCopy.hostedLimit}` : ''}</p></div>
-<div class="closing-actions">${button(action.href, action.label)}${mobileURL ? button(esc(appStoreCampaignURL(mobileURL, 'site-home-closing', mobileProviderToken)), 'Download on the App Store', 'secondary closing-ios') : ''}${browserEditor ? button(browserEditor, 'Open browser editor (limited)', 'secondary') : ''}</div>
+<div class="closing-actions">${button(action.href, action.label)}${mobileURL ? button(esc(appStoreCampaignURL(mobileURL, 'site-home-closing', mobileProviderToken)), 'Download on the App Store', 'secondary closing-ios') : ''}${browserEditor ? `<a class="button secondary" data-placement="site-home-closing" href="${browserEditor}">Open browser editor (limited)</a>` : ''}</div>
 ${contributionsConfigured ? (pro && mobileURL ? `<p class="closing-support">The Mac download and the browser editor are free to use. If Arya helps your work, you can <a href="/support/">support its development</a> with a one-time contribution. ${scope.where}, Arya Pro also funds development.</p>` : '<p class="closing-support">Arya is free to use. If it helps your work, you can <a href="/support/">support its development</a> with a one-time contribution.</p>') : ''}
 </div>
 </section>`;

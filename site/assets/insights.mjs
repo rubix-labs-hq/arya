@@ -9,19 +9,22 @@ if (queue && typeof queue.va !== 'function') {
 
 // Funnel clicks, decided from the link's address at click time. site.mjs can rewrite or withdraw
 // the Mac download link after it re-checks config.json, so markup labels could go stale.
-export function funnelEvent(href, pagePath = '/') {
+const validPlacement = value => typeof value === 'string' && /^[a-z0-9-]{1,40}$/.test(value) ? value : null;
+
+export function funnelEvent(href, pagePath = '/', placement = null) {
   let url;
   try { url = new URL(href, 'https://editwitharya.app/'); } catch { return null; }
   const page = String(pagePath || '/').slice(0, 100);
+  const token = validPlacement(placement);
   if (url.hostname === 'apps.apple.com') {
-    const placement = url.searchParams.get('ct');
-    return { name: 'App Store click', data: { page, placement: /^[a-z0-9-]{1,40}$/.test(placement || '') ? placement : 'unlabeled' } };
+    const campaign = validPlacement(url.searchParams.get('ct')) || token || 'unlabeled';
+    return { name: 'App Store click', data: { page, placement: campaign } };
   }
   if (url.protocol === 'https:' && url.hostname === 'github.com' && /\/releases\/download\/[^/]+\/[^/]+\.dmg$/i.test(url.pathname)) {
-    return { name: 'Mac DMG download', data: { page } };
+    return { name: 'Mac DMG download', data: token ? { page, placement: token } : { page } };
   }
   if (url.hostname === 'editwitharya.app' && /^\/editor(?:\/|$)/.test(url.pathname)) {
-    return { name: 'Web editor open', data: { page } };
+    return { name: 'Web editor open', data: token ? { page, placement: token } : { page } };
   }
   return null;
 }
@@ -34,15 +37,24 @@ if (queue && typeof document !== 'undefined' && typeof document.addEventListener
   document.addEventListener('click', event => {
     const anchor = event.target?.closest?.('a[href]');
     if (!anchor) return;
-    const found = funnelEvent(anchor.getAttribute('href'), location.pathname);
+    const placement = anchor.getAttribute?.('data-placement') || anchor.dataset?.placement || null;
+    const found = funnelEvent(anchor.getAttribute('href'), location.pathname, placement);
     if (found) send(found);
   }, { capture: true, passive: true });
-  // Homebrew has no copy button. The copy event fires when a visitor copies the brew command.
+  // Fires when a visitor copies the Homebrew command by hand or clicks a Copy button (which
+  // dispatches a copy event on the command's <code> element).
   document.addEventListener('copy', event => {
     const code = event.target?.closest?.('code');
     const selected = String(document.getSelection?.() || '');
     if ((code && /^brew install /.test(code.textContent || '')) || /\bbrew install --cask\b/.test(selected)) {
-      send({ name: 'Homebrew copy', data: { page: location.pathname.slice(0, 100) } });
+      const placement = validPlacement(
+        code?.getAttribute?.('data-placement') ||
+        code?.dataset?.placement ||
+        code?.closest?.('[data-brew-row]')?.getAttribute?.('data-placement') ||
+        null
+      );
+      const page = location.pathname.slice(0, 100);
+      send({ name: 'Homebrew copy', data: placement ? { page, placement } : { page } });
     }
   }, { passive: true });
 }

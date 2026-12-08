@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve, join } from 'node:path';
 import { safeDestination, releaseDestination, mobileReleaseDestination, appStoreCampaignURL } from '../assets/config.mjs';
 import { sceneArtwork, orbitArtwork, pageVignette } from './visuals.mjs';
-import { productHome, homeFaqEntries, atLeastMinor, primaryAction, proCopy, storeScope } from './product-home.mjs';
+import { productHome, homeFaqEntries, atLeastMinor, primaryAction, proCopy, storeScope, brewRowMarkup } from './product-home.mjs';
 import { structuredMetadata, writeDiscoveryFiles } from './discovery.mjs';
 import { landingPages, landingRoutes } from './landing-pages.mjs';
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -163,15 +163,15 @@ const download = `<section class="page-hero download-hero"><div class="wrap">
 <div class="edition-head"><h2 id="mac" data-edition="mac">Mac download</h2></div>
 <p class="edition-meta" id="release-state" role="status">${releaseStatus}</p>
 <p id="release-description">${releaseDescription}</p>
-<div id="release-action">${releaseReady ? button(esc(releaseURL), 'Download Arya for Mac') : ''}</div>
+<div id="release-action">${releaseReady ? `<a class="button " data-placement="site-download" href="${esc(releaseURL)}">Download Arya for Mac</a>` : ''}</div>
 <div class="edition-more"><p class="download-next" id="download-next" role="status" aria-live="polite" hidden></p>
+${releaseReady && publicSource ? brewRowMarkup({ placement: 'site-download' }) : ''}
 ${releaseReady ? '<p><a href="/install/">Mac installation guide</a></p>' : ''}<p class="edition-meta" id="requirements">${esc(config.release.minimumOS)} or later · ${esc(config.release.architectures)}</p>
 <details class="download-details" id="release-details"${releaseReady ? '' : ' hidden'}>
 <summary>Download details and checksum</summary>
 <p>Signed and notarized DMG<span id="release-size">${config.release.size ? ` · ${esc(config.release.size)}` : ''}</span>.</p>
 <p>SHA-256 <code class="hash" id="release-checksum">${releaseReady ? esc(config.release.sha256) : ''}</code> <button type="button" class="text-link" id="copy-checksum" hidden>Copy SHA-256</button><span class="sr-only" id="copy-checksum-status" role="status" aria-live="polite"></span></p>
 ${releaseReady ? `<p>Verify in Terminal: <code class="hash" id="release-verify">shasum -a 256 Arya-${esc(config.release.version)}.dmg</code></p>` : ''}
-${releaseReady && publicSource ? '<p>Or install via Homebrew: <code class="hash">brew install --cask rubix-labs-hq/tap/arya</code></p>' : ''}
 ${releaseReady && publicSource ? `<p><a href="${esc(publicSource)}/releases/tag/v${esc(config.release.version)}" rel="noopener noreferrer">Release notes for v${esc(config.release.version)}</a></p>` : ''}
 </details></div>
 </section>
@@ -180,7 +180,7 @@ ${browserEditor ? `<section class="edition" aria-labelledby="browser">
 <div class="edition-head"><h2 id="browser" data-edition="browser">Browser editor</h2></div>
 <p class="edition-meta">Chrome and Edge · No install</p>
 <p>Free editing and export. Supports H.264, HEVC, WAV and AAC exports up to five minutes. No assistant, Figma import or transcription.</p>
-${button(browserEditor, 'Open browser editor', 'secondary')}
+<a class="button secondary" data-placement="site-download" href="${browserEditor}">Open browser editor</a>
 <div class="edition-more"><details class="download-details"><summary>Browser storage and limits</summary>
 <p>Projects stay in this browser profile. Export a <code>.arya</code> backup before clearing site data or switching browsers.</p>
 <p>The hosted editor does not include the AI assistant, Figma import, transcription, captions, audio cleanup, multicam audio sync, or FCPXML and OTIO interchange.</p>
@@ -206,7 +206,7 @@ const installHowTo = releaseReady ? { name: 'Install Arya on Mac', description: 
 const install = pageHero('Setup guide', 'Install Arya', releaseReady ? `Install Arya ${esc(config.release.version)} for Mac, choose your project folder and connect an assistant when you need one.` : 'The public installer has not shipped. This guide describes the intended release process and the account and media choices you will make.', 'install') + article([['before', 'Before installing'], ['steps', 'Install on Mac'], ['updates', 'Updates and rollback'], ['accounts', 'Connect your assistant'], ['permissions', 'Permissions'], ['help', 'Troubleshooting']], `
 <h2 id="before">Before installing</h2>
 <p>The direct Mac app requires macOS 14 or later. ${releaseReady ? 'The <a href="/download/#mac">Mac download</a> lists the current version and SHA-256 checksum. The signed, notarized DMG works on Apple silicon and Intel Macs.' : 'The download page will list the version and SHA-256 checksum when the installer ships. The DMG is planned for Apple silicon and Intel Macs.'}</p>
-${releaseReady && publicSource ? '<p>Prefer Homebrew? Run <code>brew install --cask rubix-labs-hq/tap/arya</code> to install the signed, notarized DMG from the official tap.</p>' : ''}
+${releaseReady && publicSource ? `<p>Prefer Homebrew? Install the signed, notarized DMG from the official tap:</p>${brewRowMarkup({ placement: 'site-install' })}` : ''}
 <h2 id="steps">Install on Mac</h2><ol class="step-list">${installSteps.map(([id, name, text]) => `<li id="${id}"><strong>${name}</strong>\n<p>${text}</p></li>`).join('')}</ol>
 <h2 id="updates">Updates and rollback</h2>
 <p>Before updating, save projects and finish or stop assistant runs. Back up complete project folders with their media, and keep the previous installer and its published checksum. If Arya's companion is running in Terminal, press Control-C in that companion's window and wait for it to exit. Quit Arya before replacing its Applications copy. Start the companion again from the installed app's Assistant settings if needed.</p>
