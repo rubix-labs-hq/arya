@@ -722,6 +722,14 @@ test('a lost byte removal after the commit still discards the copy', async () =>
   assert.deepEqual(await f.storage.discardCopies({ id: 'current', version: 2, project, past: [], future: [] }, [{ id: 'current:bad', project: 'current', key: 'bad', path: 'media/bad.mp4' }]), { discarded: 1 })
   assert.equal(f.data.files.has('current:bad'), false); assert.equal(f.data.projects.get('current').version, 2)
 })
+test('an OPFS folder failure after the commit still reports the committed discard', async () => {
+  const f = storageHarness(), project = { name: 'P', assets: {} }
+  f.data.projects.set('current', { id: 'current', version: 1, project, past: [], future: [] })
+  f.data.files.set('current:bad', { id: 'current:bad', project: 'current', key: 'bad', path: 'media/bad.mp4', size: 8, modified: 1 })
+  f.storage.folder = async () => { throw new DOMException('OPFS unavailable', 'UnknownError') }
+  assert.deepEqual(await f.storage.discardCopies({ id: 'current', version: 2, project, past: [], future: [] }, [{ id: 'current:bad', project: 'current', key: 'bad', path: 'media/bad.mp4' }]), { discarded: 1 })
+  assert.equal(f.data.files.has('current:bad'), false); assert.equal(f.data.projects.get('current').version, 2)
+})
 test('a saved export whose stored size changed says why Download is unavailable', async () => {
   const f = await started(), job = await exportJob(f)
   await f.backend.save(new Uint8Array([3, 4, 5]), { job: job.id, position: 0 }); await f.backend.request('/api/export/finish', { id: job.id, drained: true })

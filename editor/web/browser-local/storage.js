@@ -110,8 +110,12 @@ export class BrowserStorage {
       }
     }
     try { await done } catch (error) { throw refusal ?? error }
-    const directory = await this.folder(record.id)
-    for (const row of rows) await directory.removeEntry(row.key).catch(() => {})
+    // The discard is committed. Byte removal is cleanup, so an OPFS failure here must not report the
+    // committed discard as failed and leave the caller on the old version.
+    try {
+      const directory = await this.folder(record.id)
+      for (const row of rows) await directory.removeEntry(row.key).catch(() => {})
+    } catch {}
     return { discarded: rows.length }
   }
   async writer(project, key) {
