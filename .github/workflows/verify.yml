@@ -68,10 +68,13 @@ jobs:
           /usr/bin/python3 -I -S -B scripts/test-public-readiness-read.py
           node --test scripts/test-third-party-notices.mjs
           node scripts/check-third-party-notices.mjs
+          node --test scripts/test-ci-rerun-starved.mjs
   native-tests:
     if: github.repository == 'rubix-labs-hq/arya' || github.event_name == 'workflow_dispatch'
     runs-on: macos-26
-    timeout-minutes: 90
+    # The slowest passing run in the last 73 took 18 minutes. A hung test should not hold a
+    # macOS runner for 90.
+    timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
       SWIFT_BACKTRACE: enable=yes,interactive=no

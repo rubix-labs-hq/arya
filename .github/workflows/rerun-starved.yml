@@ -1,0 +1,31 @@
+name: Rerun jobs without a runner
+
+# GitHub sometimes cancels a hosted macOS job after about 15 minutes in the queue without ever
+# giving it a runner. Verify then ends red although nothing was checked. When that is the only
+# problem in a finished Verify run, this reruns the affected jobs, at most twice.
+on:
+  workflow_run:
+    workflows: [Verify]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    if: github.repository == 'rubix-labs-hq/arya' && github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # workflow_run always checks out the default branch, never the code under test.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci-rerun-starved.mjs
+          sparse-checkout-cone-mode: false
+      - name: Rerun the jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node scripts/ci-rerun-starved.mjs --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID"
