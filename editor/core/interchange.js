@@ -351,7 +351,7 @@ const cueText = s => String(s).replace(/\r\n?/g, '\n').split('\n').map(l => l.tr
 
 export function toSRT(project, trackId) {
   return captionItems(project, trackId)
-    .map((c, i) => `${i + 1}\n${clockTime(c.t, ',')} --> ${clockTime(c.end, ',')}\n${cueText(c.text)}\n`)
+    .map((c, i) => `${i + 1}\n${clockTime(c.t, ',')} --> ${clockTime(c.end, ',')}\n${cueText(c.text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}\n`)
     .join('\n')
 }
 
@@ -656,11 +656,13 @@ function assemble(o) {
   for (const it of o.items) {
     const target = it.mdTrack ? byId.get(it.mdTrack) : null
     if (target && target.kind === it.group) {
+      if (it.trackMuted) target.muted = true
+      if (it.trackHidden) target.hidden = true
       target.clips.push(it)
       continue
     }
     const key = `${it.group}|${it.key}`
-    if (!groups.has(key)) groups.set(key, { kind: it.group, sort: it.sort ?? 0, name: it.trackName, items: [] })
+    if (!groups.has(key)) groups.set(key, { kind: it.group, sort: it.sort ?? 0, name: it.trackName, muted: it.trackMuted, hidden: it.trackHidden, items: [] })
     groups.get(key).items.push(it)
   }
   const KIND_ORDER = ['video', 'audio', 'caption']
@@ -677,6 +679,8 @@ function assemble(o) {
     }
     lanes.forEach((lane, i) => {
       const t = newTrack(tracks, g.kind, g.name ? (i ? `${g.name} ${i + 1}` : g.name) : undefined)
+      if (g.muted) t.muted = true
+      if (g.hidden) t.hidden = true
       t.clips = lane.items
       tracks.push(t)
     })
@@ -1100,7 +1104,7 @@ export function toFCPXML(project, root = '', options = {}) {
     el('library', {}, [el('event', { name: p.name || 'Reel' }, [el('project', { name: p.name || 'Reel' }, [
       el('sequence', { format: seqFormat, duration: T(total), tcStart: '0s', tcFormat: 'NDF', audioLayout: 'stereo', audioRate }, [
         el('spine', {}, spine),
-        withMd ? mdNode({ 'reel.project': { ...projectMetadata(p), captionIds: Object.fromEntries(captionTracks.map(t => [t.id, [...t.clips].sort((a, b) => a.start - b.start).map(c => c.id)])) } }) : null,
+        withMd ? mdNode({ 'reel.project': { ...projectMetadata(p), captionLanes: Object.fromEntries(captionTracks.map((t, k) => [t.id, captionLane + k])), captionClips: Object.fromEntries(captionTracks.map(t => [t.id, [...t.clips].sort((a, b) => a.start - b.start)])), captionIds: Object.fromEntries(captionTracks.map(t => [t.id, [...t.clips].sort((a, b) => a.start - b.start).map(c => c.id)])) } }) : null,
       ]),
     ])])]),
   ])
@@ -1270,13 +1274,14 @@ export function fromFCPXML(xml, root = '', options = {}) {
       markers.push({ f: toF(g), df: toF(parseTime(m.attrs.duration) ?? 0), label: m.attrs.value ?? '', note: m.attrs.note || undefined, kind: m.name === 'chapter-marker' ? 'chapter' : m.attrs.completed !== undefined ? 'todo' : 'marker' })
     }
   }
+  // Source frame positions use the project clock, just like timeline positions.
   // Source timing from the element's local start S and duration D (both seconds).
   const timing = (c, S, D, assetStart) => {
     const pts = elements(child(c, 'timeMap'), 'timept')
       .map(x => [parseTime(x.attrs.time), parseTime(x.attrs.value)])
       .filter(([a, b]) => isNum(a) && isNum(b))
       .sort((a, b) => a[0] - b[0])
-    if (pts.length < 2) return { in: Math.max(0, round((pts[0]?.[1] ?? S) - assetStart, 5)) }
+    if (pts.length < 2) return { in: Math.max(0, round(((pts[0]?.[1] ?? S) - assetStart) * exactRate(fps) / fps, 5)) }
     if (pts.length > 2) warn('variable-speed retiming is imported as one constant speed per clip')
     const at = a => {
       if (a <= pts[0][0]) return pts[0][1] + (a - pts[0][0]) * ((pts[1][1] - pts[0][1]) / (pts[1][0] - pts[0][0] || 1))
@@ -1520,12 +1525,12 @@ export function fromFCPXML(xml, root = '', options = {}) {
   if (md && mdCaptionTracks.length) {
     const lanes = [...new Set(captions.map(it => it.lane))].sort((a, b) => a - b)
     lanes.forEach((ln, k) => {
-      const track = mdCaptionTracks[k]
+      const track = md.captionLanes ? mdCaptionTracks.find(t => md.captionLanes[t.id] === ln) : mdCaptionTracks.filter(t => (md.captionIds?.[t.id] ?? []).length)[k]
       if (!track) return
       const ids = Array.isArray(md.captionIds?.[track.id]) ? md.captionIds[track.id] : []
       captions.filter(it => it.lane === ln).sort((a, b) => a.f0 - b.f0).forEach((it, i) => {
         it.mdTrack = track.id
-        if (ids[i]) it.json = { id: ids[i] }
+        if (ids[i]) it.json = md.captionClips?.[track.id]?.[i] ?? { id: ids[i] }
       })
     })
   }
@@ -1757,6 +1762,8 @@ export function fromOTIO(input, root = '', options = {}) {
       return
     }
     const mdTrack = md ? tr.metadata?.reel?.track : undefined
+    const trimStart = sec(tr.source_range?.start_time)
+    const trimEnd = tr.source_range ? trimStart + sec(tr.source_range.duration) : Infinity
     let cursor = 0
     let pending = null
     for (const ch of tr.children ?? []) {
@@ -1781,11 +1788,13 @@ export function fromOTIO(input, root = '', options = {}) {
           else a.hasAudio = true
           const avail = sec(ref.available_range?.duration)
           if (avail > 0) a.duration = Math.max(a.duration ?? 0, round(avail, 3))
-          const warp = (ch.effects ?? []).find(e => /^(LinearTimeWarp|FreezeFrame)/.test(String(e?.OTIO_SCHEMA ?? '')))
+          const warp = (ch.effects ?? []).find(e => e?.enabled !== false && /^(LinearTimeWarp|FreezeFrame)/.test(String(e?.OTIO_SCHEMA ?? '')))
           const rawScalar = warp ? Number(warp.time_scalar ?? 1) : 1
           const scalar = Number.isFinite(rawScalar) ? rawScalar : 1
-          const inSec = round(Math.max(0, sec(range?.start_time) - sec(ref.available_range?.start_time)), 5)
-          const still = group === 'video' && !ref.available_range
+          const inSec = round(Math.max(0, (sec(range?.start_time) - sec(ref.available_range?.start_time)) * exact / fps), 5)
+          // An unknown media duration does not identify a still image.
+          const still = group === 'video' && (json?.kind === 'image' || md?.assets?.[key]?.still === true || /\.(png|jpe?g|gif|webp|bmp|tiff?|heic|avif)$/i.test(key))
+          if (still) a.still = true
           s = still ? { kind: 'image', src: key } : { kind: group === 'audio' ? 'audio' : 'video', src: key, in: inSec }
           if (!still && (scalar === 0 || /^FreezeFrame/.test(String(warp?.OTIO_SCHEMA ?? '')))) {
             s.freeze = inSec
@@ -1809,19 +1818,23 @@ export function fromOTIO(input, root = '', options = {}) {
         }
         s.enabled = enabled
         if (pending && group === 'video') s.transitionIn = { type: TRANSITIONS.includes(pending.type) ? pending.type : 'crossDissolve', dur: round(toF(pending.dur) / fps, 5) }
-        const f0 = toF(cursor)
-        const f1 = toF(cursor + dur)
-        if (f1 > f0) items.push({ group: json?.kind === 'audio' || group === 'audio' ? 'audio' : 'video', key: ti, sort: ti, f0, f1, s, json, mdTrack: ch.metadata?.reel?.track ?? mdTrack, trackName: tr.name })
-        pushMarkers(ch.markers, cursor - sec(range?.start_time))
+        const keptStart = Math.max(cursor, trimStart)
+        const keptEnd = Math.min(cursor + dur, trimEnd)
+        const removed = s.reverse ? cursor + dur - keptEnd : keptStart - cursor
+        if (s.in !== undefined && s.freeze === undefined) s.in = round(s.in + removed * exact / fps * (s.speed ?? 1), 5)
+        const f0 = toF(keptStart - trimStart)
+        const f1 = toF(keptEnd - trimStart)
+        if (f1 > f0) items.push({ group: json?.kind === 'audio' || group === 'audio' ? 'audio' : 'video', key: ti, sort: ti, f0, f1, s, json, mdTrack: ch.metadata?.reel?.track ?? mdTrack, trackName: tr.name, trackMuted: tr.enabled === false, trackHidden: group === 'video' && tr.enabled === false })
+        pushMarkers(ch.markers, cursor - trimStart - sec(range?.start_time))
       } else if (schema.startsWith('Gap')) {
-        pushMarkers(ch.markers, cursor - sec(range?.start_time))
+        pushMarkers(ch.markers, cursor - trimStart - sec(range?.start_time))
       } else {
         warn(`nested ${schema.split('.')[0]} items are imported as gaps`)
       }
       pending = null
       cursor += dur
     }
-    pushMarkers(tr.markers, 0)
+    pushMarkers(tr.markers, -trimStart)
   })
   pushMarkers(tl.tracks?.markers, 0)
   for (const t of Array.isArray(md?.captionTracks) ? md.captionTracks : []) {
@@ -1831,7 +1844,6 @@ export function fromOTIO(input, root = '', options = {}) {
       items.push({ group: 'caption', key: t.id, sort: 0, f0, f1: f0 + Math.max(1, Math.round(c.dur * fps)), s: {}, json: c, mdTrack: t.id })
     }
   }
-  for (const [key, a] of Object.entries(assets)) if (a.hasVideo && !a.duration && !md?.assets?.[key]) a.still = true
   for (const [key, a] of Object.entries(md?.assets ?? {})) assets[key] = { ...(assets[key] ?? {}), ...clone(a) }
 
   return assemble({ fps, md, warn, items, markers, assets, name: tl.name, width: md?.width ?? 1920, height: md?.height ?? 1080, linkPairs: !md })
