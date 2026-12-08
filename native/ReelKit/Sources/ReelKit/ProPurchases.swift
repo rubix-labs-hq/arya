@@ -130,10 +130,17 @@ public struct ProTransaction: Sendable {
     public let id: UInt64
     public let productID: String
     public let revoked: Bool
+    /// What StoreKit recorded as paid, in `currency` (an ISO 4217 code), after any offer discount.
+    public let price: Decimal?
+    public let currency: String?
+    /// StoreKit offer type, for example `introductory`. Nil for a full-price purchase.
+    public let offer: String?
     public let finish: @Sendable () async -> Void
 
-    public init(id: UInt64, productID: String, revoked: Bool = false, finish: @escaping @Sendable () async -> Void) {
-        self.id = id; self.productID = productID; self.revoked = revoked; self.finish = finish
+    public init(id: UInt64, productID: String, revoked: Bool = false, price: Decimal? = nil, currency: String? = nil,
+                offer: String? = nil, finish: @escaping @Sendable () async -> Void) {
+        self.id = id; self.productID = productID; self.revoked = revoked
+        self.price = price; self.currency = currency; self.offer = offer; self.finish = finish
     }
 }
 
@@ -235,6 +242,9 @@ public final class ProPurchaseController {
     public var onAccessChange: ((ProAccess) -> Void)?
     /// Receives purchase and restore funnel events. Nil records nothing.
     public var funnel: ProFunnelRecorder?
+    /// Receives each verified purchase that unlocked Pro, with its transaction. Nil unless the
+    /// Apple Ads attribution flag is on.
+    public var purchases: ProPurchaseRecorder?
 
     private let client: ProStoreClient
     private var handled: Set<UInt64> = []
@@ -374,6 +384,7 @@ public final class ProPurchaseController {
             case .verified(let transaction):
                 await accept(transaction, fromPurchase: true)
                 funnel?.record(status == .unlocked ? .purchaseSuccess(plan) : .purchaseFail(plan, .notUnlocked))
+                if status == .unlocked { purchases?.recordPurchase(transaction) }
             case .unverified:
                 // Not unlocked and not finished. A transient verification failure is
                 // delivered again at the next launch, and a valid one is then finished.
@@ -470,6 +481,7 @@ public final class ProPurchaseController {
             pendingApprovalPlan = nil
             if !operationInFlight { status = .unlocked }
             funnel?.record(.purchaseSuccess(pendingPlan))
+            purchases?.recordPurchase(transaction)
         }
     }
 

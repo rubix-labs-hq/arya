@@ -194,7 +194,17 @@ extension ProTransaction {
     init(_ transaction: StoreKit.Transaction) {
         self.init(id: transaction.id, productID: transaction.productID,
                   revoked: transaction.revocationDate != nil,
+                  price: transaction.price, currency: transaction.currency?.identifier,
+                  offer: Self.offerName(transaction.offerType),
                   finish: { await transaction.finish() })
+    }
+
+    static func offerName(_ type: StoreKit.Transaction.OfferType?) -> String? {
+        guard let type else { return nil }
+        if type == .introductory { return "introductory" }
+        if type == .promotional { return "promotional" }
+        if type == .code { return "code" }
+        return "other"
     }
 }
 
@@ -240,6 +250,10 @@ final class NativeProStore: ObservableObject {
     private let controller: ProPurchaseController
     /// Funnel events stay on this device in the unified log. Arya has no analytics service.
     private let funnel = ProFunnelLog()
+    /// Apple Ads attribution and the `pro_purchase` event. Nil while the
+    /// `AppleAdsAttributionEnabled` Info.plist flag is off, which is the default.
+    private let attribution = AppleAdsAttributionService.makeIfEnabled()
+    private let purchaseLog: ProPurchaseAttributionLog?
     private var foreground: NSObjectProtocol?
     private var periodic: Task<Void, Never>?
     private var intentListener: Task<Void, Never>?
@@ -249,6 +263,8 @@ final class NativeProStore: ObservableObject {
     private init() {
         controller = ProPurchaseController(client: client)
         controller.funnel = funnel
+        purchaseLog = attribution.map(ProPurchaseAttributionLog.init)
+        controller.purchases = purchaseLog
         controller.onChange = { [weak self] in
             guard let self else { return }
             self.catalog = self.controller.catalog
@@ -274,6 +290,8 @@ final class NativeProStore: ObservableObject {
         ProExportGate.shared.enforce(true)
         ProExportGate.shared.setUnlocked(UserDefaults.standard.bool(forKey: Self.activeKey))
         controller.startListening()
+        // Off the launch path; nil (and so nothing at all) unless the attribution flag is on.
+        attribution?.start()
         Task { await refreshAccess() }
         foreground = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in

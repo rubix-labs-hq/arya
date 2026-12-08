@@ -98,6 +98,8 @@ targets:
           UIColorName: LaunchBackground
         NSHumanReadableCopyright: "Copyright © 2026 Rubix Labs"
         ITSAppUsesNonExemptEncryption: false
+        # Apple Ads attribution (AdServices) and the pro_purchase log. Off until approved.
+        AppleAdsAttributionEnabled: false
         LSApplicationCategoryType: public.app-category.video
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
