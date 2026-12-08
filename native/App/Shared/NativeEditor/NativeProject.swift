@@ -536,3 +536,206 @@ struct NativeChangeReceipt: Identifiable {
         }
     }
 }
+
+/// The result card's rows: each changed parameter in the editor's words, with how its value
+/// changed. "Gain, warm +0.06", "Lift +0.03", "Opacity 1 to 0.85". A value the receipt cut
+/// short, or one that is a list or a group of settings, says only that it changed: no number is
+/// ever worked out from text that is not whole.
+extension NativeChangeReceipt {
+    struct Row: Equatable {
+        let name: String
+        let detail: String
+        /// True when the detail opens with a word, such as a colour direction, not with a value.
+        var described = false
+        /// The row on one line: "Lift +0.03", "Gain, warm +0.06".
+        var text: String { detail.isEmpty ? name : described ? "\(name), \(detail)" : "\(name) \(detail)" }
+    }
+
+    /// The rows of one layer or one group of settings, under the name the card shows for it.
+    struct Group: Equatable {
+        let title: String
+        let rows: [Row]
+    }
+
+    var groups: [Group] {
+        scopes.map { Group(title: $0.name, rows: Self.rows($0.changes)) }.filter { !$0.rows.isEmpty }
+            + clips.map { clip in
+                switch clip.status {
+                case "added": return Group(title: clip.name, rows: [Row(name: "Added", detail: "")])
+                case "deleted": return Group(title: clip.name, rows: [Row(name: "Removed", detail: "")])
+                default:
+                    let area = Self.area(clip.changes)
+                    return Group(title: area.isEmpty ? clip.name : "\(area) · \(clip.name)", rows: Self.rows(clip.changes))
+                }
+            }.filter { !$0.rows.isEmpty }
+    }
+
+    /// The page a layer's changes belong to when they all belong to one: Color, Audio, Text or Motion.
+    private static func area(_ changes: [Change]) -> String {
+        let roots = Set(changes.compactMap { path($0.property).first })
+        guard !roots.isEmpty else { return "" }
+        for (name, keys) in [("Color", ["grade", "nodes"]), ("Audio", ["volume", "pan", "fadeIn", "fadeOut", "mute", "eq"]), ("Text", ["title"]), ("Motion", ["anim"])]
+        where roots.isSubset(of: keys) { return name }
+        return ""
+    }
+
+    static func rows(_ changes: [Change]) -> [Row] { changes.flatMap(expanded).map(row) }
+
+    private static func path(_ property: String) -> [String] {
+        property.split(separator: "/").map { $0.replacingOccurrences(of: "~1", with: "/").replacingOccurrences(of: "~0", with: "~") }
+    }
+
+    private enum Value {
+        case missing, cut
+        case whole(Any)
+        init(_ text: String) {
+            if text == "Absent" { self = .missing; return }
+            guard let value = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed]) else { self = .cut; return }
+            self = value is NSNull ? .missing : .whole(value)
+        }
+        var number: Double? {
+            guard case .whole(let value) = self, let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue.isFinite else { return nil }
+            return number.doubleValue
+        }
+    }
+
+    /// A whole grade that appears or goes away is listed setting by setting.
+    private static func expanded(_ change: Change) -> [Change] {
+        guard path(change.property) == ["grade"] else { return [change] }
+        let before = Value(change.before), after = Value(change.after)
+        func fields(_ value: Value) -> [String: Any]? {
+            switch value {
+            case .missing: return [:]
+            case .whole(let object): return object as? [String: Any]
+            case .cut: return nil
+            }
+        }
+        guard let old = fields(before), let new = fields(after) else { return [change] }
+        func text(_ value: Any?) -> String { value.map { preview($0).text } ?? "Absent" }
+        return Set(old.keys).union(new.keys).sorted().compactMap { key in
+            same(old[key], new[key]) ? nil : Change(property: "/grade/" + pointer(key), before: text(old[key]), after: text(new[key]))
+        }
+    }
+
+    private static let labels: [String: String] = [
+        "start": "Start", "dur": "Duration", "in": "Source start", "speed": "Speed", "reverse": "Reverse",
+        "x": "Position X", "y": "Position Y", "scale": "Scale", "scaleX": "Stretch X", "scaleY": "Stretch Y", "rotation": "Rotation",
+        "anchorX": "Anchor X", "anchorY": "Anchor Y", "opacity": "Opacity", "blend": "Blend mode", "blur": "Blur",
+        "volume": "Volume", "pan": "Pan", "fadeIn": "Fade in", "fadeOut": "Fade out", "mute": "Muted", "muted": "Muted", "solo": "Solo",
+        "enabled": "Enabled", "hidden": "Hidden", "locked": "Locked", "label": "Name", "name": "Name", "note": "Note", "color": "Color",
+        "src": "Source file", "track": "Track", "link": "Linked clip", "parent": "Parent layer", "fx": "Effects", "nodes": "Color nodes",
+        "width": "Width", "height": "Height", "fps": "Frame rate", "background": "Background", "markers": "Markers",
+        "title.text": "Title text", "title.size": "Title size", "title.font": "Font", "title.weight": "Font weight", "title.color": "Text color",
+        "title.align": "Alignment", "title.tracking": "Tracking", "title.lineHeight": "Line height",
+        "grade": "Grade", "grade.exposure": "Exposure", "grade.contrast": "Contrast", "grade.pivot": "Pivot", "grade.saturation": "Saturation",
+        "grade.hue": "Hue", "grade.temperature": "Temperature", "grade.tint": "Tint", "grade.lift": "Lift", "grade.gamma": "Gamma",
+        "grade.gain": "Gain", "grade.offset": "Offset", "grade.shadowTint": "Shadows", "grade.highlightTint": "Highlights",
+        "grade.curves": "Curves", "grade.lut": "LUT", "grade.lutMix": "LUT mix", "grade.look": "Look", "grade.vignette": "Vignette",
+        "Object order": "Clips on this track", "Track order": "Tracks", "layer": "Layer", "composition": "Composition",
+    ]
+    /// What the editor shows for a value the project leaves out.
+    private static let defaults: [String: Double] = [
+        "opacity": 1, "scale": 1, "scaleX": 1, "scaleY": 1, "rotation": 0, "volume": 0, "pan": 0, "speed": 1, "fadeIn": 0, "fadeOut": 0,
+        "anchorX": 0, "anchorY": 0, "blur": 0,
+        "grade.exposure": 0, "grade.contrast": 1, "grade.pivot": 0.435, "grade.saturation": 1, "grade.hue": 0, "grade.temperature": 0,
+        "grade.tint": 0, "grade.lutMix": 1,
+    ]
+    private static let wheels: Set<String> = ["grade.lift", "grade.gamma", "grade.gain", "grade.offset", "grade.shadowTint", "grade.highlightTint"]
+
+    private static func label(_ parts: [String]) -> String {
+        var parts = parts
+        // A media file's settings are named without its path, which the group title carries.
+        if parts.first == "assets" { parts = Array(parts.dropFirst(2)); if parts.isEmpty { return "Media file" } }
+        let key = parts.joined(separator: ".")
+        if let known = labels[key] { return known }
+        if parts.first == "anim", parts.count > 1 { return label(Array(parts.dropFirst())) + " keyframes" }
+        let words = parts.map { part in
+            part.unicodeScalars.reduce(into: "") { text, scalar in
+                if CharacterSet.uppercaseLetters.contains(scalar), let last = text.unicodeScalars.last, CharacterSet.lowercaseLetters.contains(last) { text += " " }
+                text.unicodeScalars.append(scalar)
+            }.lowercased()
+        }.joined(separator: " ")
+        return words.prefix(1).uppercased() + String(words.dropFirst())
+    }
+
+    /// A signed change, with as many decimals as it takes to not read as zero.
+    private static func signed(_ value: Double) -> String {
+        for digits in 3...9 {
+            let text = decimal(abs(value), digits: digits)
+            if text != "0" { return (value < 0 ? "-" : "+") + text }
+        }
+        return "+0"
+    }
+
+    /// A colour wheel's three channels, from a list of three numbers, one number for all three,
+    /// or nothing for a wheel at rest.
+    private static func channels(_ value: Value) -> [Double]? {
+        switch value {
+        case .missing: return [0, 0, 0]
+        case .cut: return nil
+        case .whole(let whole):
+            if let number = value.number { return [number, number, number] }
+            guard let list = whole as? [Any], list.count == 3 else { return nil }
+            let numbers = list.compactMap { ($0 as? NSNumber).flatMap { CFGetTypeID($0) != CFBooleanGetTypeID() && $0.doubleValue.isFinite ? $0.doubleValue : nil } }
+            return numbers.count == 3 ? numbers : nil
+        }
+    }
+
+    /// How a wheel moved, as a colorist says it. The change in red, green and blue splits
+    /// exactly into three parts: the level all three share (their mean), warm against cool
+    /// (half of red minus blue), and green against magenta (green minus the mean). Each part
+    /// that is not zero is named: "+0.03", "warm +0.06", "green +0.01".
+    static func wheelChange(before: [Double], after: [Double]) -> String? {
+        guard before.count == 3, after.count == 3 else { return nil }
+        let delta = zip(after, before).map { $0 - $1 }
+        guard delta.contains(where: { $0 != 0 }) else { return nil }
+        let level = (delta[0] + delta[1] + delta[2]) / 3, warm = (delta[0] - delta[2]) / 2, green = delta[1] - level
+        // A part far smaller than the whole move is rounding in the stored numbers, not a choice.
+        let floor = max(abs(delta[0]), abs(delta[1]), abs(delta[2])) * 1e-6
+        var parts: [String] = []
+        if abs(level) > floor { parts.append(signed(level)) }
+        if abs(warm) > floor { parts.append((warm > 0 ? "warm " : "cool ") + signed(abs(warm))) }
+        if abs(green) > floor { parts.append((green > 0 ? "green " : "magenta ") + signed(abs(green))) }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    private static func isFlag(_ value: Value) -> Bool {
+        if case .whole(let whole) = value, let flag = whole as? NSNumber { return CFGetTypeID(flag) == CFBooleanGetTypeID() }
+        return false
+    }
+
+    private static func short(_ text: String) -> String { text.count > 48 ? String(text.prefix(47)) + "…" : text }
+
+    private static func word(_ value: Value) -> String? {
+        guard case .whole(let whole) = value else { return nil }
+        if let number = value.number { return decimal(number) }
+        if let flag = whole as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() { return flag.boolValue ? "on" : "off" }
+        if let text = whole as? String { return "\"\(short(text))\"" }
+        return nil
+    }
+
+    private static func row(_ change: Change) -> Row {
+        let parts = path(change.property), key = parts.joined(separator: "."), name = label(parts)
+        let before = Value(change.before), after = Value(change.after)
+        if wheels.contains(key), let old = channels(before), let new = channels(after), let moved = wheelChange(before: old, after: new) {
+            return Row(name: name, detail: moved, described: moved.first?.isLetter == true)
+        }
+        // A value the project leaves out counts as what the editor shows for it.
+        let standard = defaults[key]
+        if let old = before.number ?? (isMissing(before) ? standard : nil), let new = after.number ?? (isMissing(after) ? standard : nil), old != new {
+            // A grade number reads as how far it moved. Any other number reads from and to.
+            if key.hasPrefix("grade.") { return Row(name: name, detail: signed(new - old)) }
+            let pair = decimals(old, new)
+            return Row(name: name, detail: "\(pair.before) to \(pair.after)")
+        }
+        if isFlag(after) || isFlag(before) && isMissing(after) { return Row(name: name, detail: word(after) ?? "off") }
+        switch (word(before), word(after)) {
+        case let (old?, new?): return Row(name: name, detail: "\(old) to \(new)")
+        case let (nil, new?) where isMissing(before): return Row(name: name, detail: "set to \(new)")
+        case let (old?, nil) where isMissing(after): return Row(name: name, detail: "cleared, was \(old)")
+        default: return Row(name: name, detail: isMissing(before) ? "added" : isMissing(after) ? "removed" : "changed")
+        }
+    }
+
+    private static func isMissing(_ value: Value) -> Bool { if case .missing = value { return true }; return false }
+}

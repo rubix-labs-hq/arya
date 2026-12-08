@@ -198,7 +198,6 @@ struct NativeAssistantPanel: View {
     @State private var inspectedReceipt: NativeChangeReceipt?
     @State private var inspectedReferences: NativeAssistantReferenceInspection?
     @State private var activityExpanded = false
-    @State private var resultChangesExpanded = false
     @State private var runReceipts = NativeAssistantRunReceipts()
     @State private var draftWidth = 280.0
     /// Counts the times the run line grew a second line, so the history can keep it in view.
@@ -565,7 +564,17 @@ struct NativeAssistantPanel: View {
         let fromUser = ["you", "user"].contains(fields.string("role"))
         let text = fields.string("text")
         if fromUser {
+            // What the request attached, above its words, as the composer showed it when it was sent.
+            let chips = NativeAskAryaSentChips.make(fields["refs"]) { nativeTimecode($0, fps: model.fps) }
             VStack(alignment: .trailing, spacing: 4) {
+                if !chips.isEmpty {
+                    NativeAssistantChipFlow(spacing: 4) {
+                        ForEach(Array(chips.enumerated()), id: \.offset) { _, chip in NativeAssistantSentChip(chip: chip) }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Attached: \(chips.map(\.text).joined(separator: ", "))")
+                    .accessibilityIdentifier("editor.assistant.sentContext")
+                }
                 Text(text).font(.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(NativeEditorStyle.panelRaised, in: RoundedRectangle(cornerRadius: 12))
@@ -740,20 +749,26 @@ struct NativeAssistantPanel: View {
                 // sentences get their own line, so the state word is never broken and the sentence
                 // is never cut.
                 let below = dynamicTypeSize.isAccessibilitySize && !stage.isEmpty
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        // The spinner grows with the text, so at those sizes it takes the room it draws in.
-                        if working && dynamicTypeSize.isAccessibilitySize { ProgressView().controlSize(.small).fixedSize() }
-                        else if working { ProgressView().controlSize(.small).frame(width: 14, height: 14) }
-                        else { Image(systemName: assistant.state == "done" ? "checkmark.circle" : assistant.state == "cancelled" ? "stop.circle" : "exclamationmark.circle")
-                            .foregroundStyle(assistant.state == "error" ? NativeEditorStyle.error : NativeEditorStyle.muted) }
-                        Text(label).fontWeight(.semibold).lineLimit(1).fixedSize()
-                        if !stage.isEmpty && !below { Text(stage).foregroundStyle(NativeEditorStyle.muted).lineLimit(quiet || stopped ? 2 : 1).truncationMode(.tail).multilineTextAlignment(.leading) }
-                        Spacer(minLength: 4)
-                        Text(meta).monospacedDigit().foregroundStyle(NativeEditorStyle.muted).lineLimit(1).fixedSize()
+                let live = working && !quiet && !reduceMotion
+                let under = Text(stage).foregroundStyle(NativeEditorStyle.muted).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    .modifier(NativeAssistantShimmer(active: live))
+                Group {
+                    if below {
+                        VStack(alignment: .leading, spacing: 2) { runLineRow(label, stage: "", meta: meta); under }
+                    } else if working && !quiet && !stage.isEmpty {
+                        // What Arya is doing right now is never cut short: it takes its own line
+                        // when the row has no room for it.
+                        ViewThatFits(in: .horizontal) {
+                            runLineRow(label, stage: stage, whole: true, meta: meta, live: live)
+                            VStack(alignment: .leading, spacing: 2) { runLineRow(label, stage: "", meta: meta); under }
+                        }
+                    } else {
+                        runLineRow(label, stage: stage, lines: quiet || stopped ? 2 : 1, meta: meta)
                     }
-                    if below { Text(stage).foregroundStyle(NativeEditorStyle.muted).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
                 }.frame(minHeight: Self.touch ? 44 : 22)
+                // A stage that moves to its own line makes the row taller: keep the latest in view.
+                // Only during a run, so resizing the panel later never pulls a reader to the end.
+                .onGeometryChange(for: Double.self) { Double($0.size.height).rounded() } action: { _ in if assistant.isWorking { runLineGrowth += 1 } }
                 // Fires when the line appears and again when its text gets longer or changes.
                 .onChange(of: below ? stage : "") { _, text in if !text.isEmpty { runLineGrowth += 1 } }
                 .accessibilityElement(children: .combine)
@@ -763,6 +778,26 @@ struct NativeAssistantPanel: View {
             .font(.system(size: activityFontSize))
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .contain).accessibilityLabel("Current request status")
+        }
+    }
+
+    /// The run line's row: the spinner or the state's icon, the state word, the stage when it
+    /// goes on the row, and the time. `whole` keeps the stage on one uncut line.
+    private func runLineRow(_ label: String, stage: String, lines: Int = 1, whole: Bool = false, meta: String, live: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            // The spinner grows with the text, so at those sizes it takes the room it draws in.
+            if assistant.isWorking && dynamicTypeSize.isAccessibilitySize { ProgressView().controlSize(.small).fixedSize() }
+            else if assistant.isWorking { ProgressView().controlSize(.small).frame(width: 14, height: 14) }
+            else { Image(systemName: assistant.state == "done" ? "checkmark.circle" : assistant.state == "cancelled" ? "stop.circle" : "exclamationmark.circle")
+                .foregroundStyle(assistant.state == "error" ? NativeEditorStyle.error : NativeEditorStyle.muted) }
+            Text(label).fontWeight(.semibold).lineLimit(1).fixedSize()
+            if !stage.isEmpty {
+                Text(stage).foregroundStyle(NativeEditorStyle.muted).lineLimit(lines).truncationMode(.tail).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: whole, vertical: false)
+                    .modifier(NativeAssistantShimmer(active: live))
+            }
+            Spacer(minLength: 4)
+            Text(meta).monospacedDigit().foregroundStyle(NativeEditorStyle.muted).lineLimit(1).fixedSize()
         }
     }
 
@@ -779,17 +814,22 @@ struct NativeAssistantPanel: View {
             NativeAssistantApplyingCard(applying: applying, dismiss: { assistant.dismissApplyFailure() })
                 .transition(.opacity)
         }
-        if assistant.lastChange != nil && !assistant.isWorking && (assistant.applyingProposal.map { $0.finished } ?? true) && !assistant.canUndoLastChange(version: model.version) {
+        // A run the card has undone and the project then moved past needs no note: its Redo is gone, as in the editor.
+        if let change = assistant.lastChange, change.undoneVersion == nil, !assistant.isWorking, assistant.applyingProposal.map({ $0.finished }) ?? true,
+           assistant.cardChange(version: model.version) == nil {
             Text("Can't undo this run: the project changed after it. Use Undo in the editor.")
                 .font(.caption).foregroundStyle(NativeEditorStyle.muted).fixedSize(horizontal: false, vertical: true)
         }
-        if assistant.canUndoLastChange(version: model.version) || !model.changeReceipts.isEmpty {
+        if assistant.cardChange(version: model.version) != nil || !model.changeReceipts.isEmpty {
             resultCard.id("receipts").transition(NativeMotion.rise(reduceMotion: reduceMotion))
         }
     }
 
     private var resultCard: some View {
-        let undoable = assistant.lastChange.flatMap { assistant.canUndoLastChange(version: model.version) ? $0 : nil }
+        // The run the card holds: Undo reverses it and, once undone, Redo brings it back.
+        let undoable = assistant.cardChange(version: model.version)
+        // Undone on the card and not yet redone. The card keeps the run and says where it stands.
+        let undone = undoable?.undoneVersion != nil
         // The card describes what its Undo reverses. "Undo this change" restores the project from
         // before the whole run, so the headline, the count and the rows come from the run's two
         // snapshots, however many commits it made. Without that Undo the card is about the latest
@@ -798,42 +838,54 @@ struct NativeAssistantPanel: View {
         let changed = (latest?.clips ?? []).filter { $0.status != "deleted" && model.receiptSelection($0) != nil }
         let kind = undoable.map { $0.kind == "preview" ? "Applied the preview" : $0.kind == "history" ? ReelBackend.historyChangeTitle(moves: $0.moves) : "Made \($0.edits) edit\($0.edits == 1 ? "" : "s")" }
             ?? "Recent assistant edits"
+        // Each changed parameter with how its value moved, grouped by the layer or settings it belongs to.
+        let groups = latest?.groups ?? []
+        let total = groups.reduce(0) { $0 + $1.rows.count }
+        // The count is the headline only when the receipt lists everything that changed.
+        let counted = total > 0 && latest?.truncated == false ? "\(total) change\(total == 1 ? "" : "s")" : nil
+        // One group names itself under the headline: "Color · Coastal arrival".
+        let scope = groups.count == 1 ? groups[0].title : nil
         // The sentence says what changed. How it happened is the quiet line under it. A run that
         // only moved through history is named by that move.
-        let sentence = undoable?.kind == "history" ? kind : latest.flatMap { $0.summary.isEmpty ? nil : $0.summary } ?? kind
-        let rows = latest.map(NativeAssistantChangeText.rows) ?? []
+        let sentence = undoable?.kind == "history" ? kind : counted ?? latest.flatMap { $0.summary.isEmpty ? nil : $0.summary } ?? kind
+        // How many commits a request took adds nothing beside the count and the place it changed.
+        let quiet = sentence == kind || scope != nil && undoable?.kind == "request" ? nil : kind
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(NativeEditorStyle.success).accessibilityHidden(true)
+                Image(systemName: undone ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
+                    .foregroundStyle(undone ? NativeEditorStyle.muted : NativeEditorStyle.success).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(sentence).font(.callout.weight(.semibold)).foregroundStyle(NativeEditorStyle.text)
+                    Text(sentence).font(.callout.weight(.semibold)).foregroundStyle(undone ? NativeEditorStyle.muted : NativeEditorStyle.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    if sentence != kind {
-                        Text(kind).font(.caption).foregroundStyle(NativeEditorStyle.muted)
+                    if let scope {
+                        Text(scope).font(.caption).foregroundStyle(NativeEditorStyle.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if undone {
+                        Text("Undone. Redo brings it back.").font(.caption).foregroundStyle(NativeEditorStyle.muted)
+                    } else if let quiet {
+                        Text(quiet).font(.caption).foregroundStyle(NativeEditorStyle.muted)
                     }
                 }
             }.accessibilityElement(children: .combine)
-            if let latest, !rows.isEmpty {
-                // One line counts the change. It opens to the same rows the preview showed.
-                DisclosureGroup(isExpanded: $resultChangesExpanded) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(rows.prefix(12).enumerated()), id: \.offset) { _, row in
-                            NativeAssistantChangeRow(layer: row.layer, change: row.change)
-                        }
-                        if rows.count > 12 {
-                            Text("\(rows.count - 12) more changes are in Details.").font(.caption).foregroundStyle(NativeEditorStyle.muted)
-                        }
-                    }.padding(.top, 4).frame(maxWidth: .infinity, alignment: .leading)
-                } label: {
-                    Text(NativeAssistantChangeText.count(latest)).font(.caption).foregroundStyle(NativeEditorStyle.muted)
-                        .frame(minHeight: Self.touch ? 44 : 22, alignment: .leading)
+            if total > 0 {
+                // The parameters are on the card itself, not behind a disclosure: a receipt is read at a glance.
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(Self.resultRows(groups, limit: 8).enumerated()), id: \.offset) { _, line in
+                        if let row = line.row { NativeAssistantParameterRow(row: row) }
+                        else { Text(line.title).font(.caption.weight(.medium)).foregroundStyle(NativeEditorStyle.text).fixedSize(horizontal: false, vertical: true).padding(.top, 2) }
+                    }
+                    if total > 8 {
+                        Text("\(total - 8) more change\(total - 8 == 1 ? " is" : "s are") in Details.").font(.caption).foregroundStyle(NativeEditorStyle.muted)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading).opacity(undone ? 0.6 : 1)
+                .accessibilityElement(children: .contain).accessibilityLabel(undone ? "Changes that were undone" : "Changes")
                 .accessibilityIdentifier("editor.assistant.resultChanges")
             }
             // Side by side where both fit. A narrow pane stacks them, so no title is cut short.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { resultActions(canUndo: undoable != nil, changed: changed) }
-                VStack(alignment: .leading, spacing: 8) { resultActions(canUndo: undoable != nil, changed: changed) }
+                HStack(spacing: 8) { resultActions(run: undoable, changed: undone ? [] : changed) }
+                VStack(alignment: .leading, spacing: 8) { resultActions(run: undoable, changed: undone ? [] : changed) }
             }
             .buttonStyle(NativeSecondaryButtonStyle())
             if !model.changeReceipts.isEmpty {
@@ -852,10 +904,30 @@ struct NativeAssistantPanel: View {
         .accessibilityElement(children: .contain).accessibilityLabel("Assistant changes")
     }
 
-    @ViewBuilder private func resultActions(canUndo: Bool, changed: [NativeChangeReceipt.Clip]) -> some View {
-        if canUndo {
+    /// The card's lines: up to `limit` parameter rows, each group's title before its rows when
+    /// there is more than one group. A single group is named under the headline instead.
+    private static func resultRows(_ groups: [NativeChangeReceipt.Group], limit: Int) -> [(title: String, row: NativeChangeReceipt.Row?)] {
+        var lines: [(title: String, row: NativeChangeReceipt.Row?)] = [], shown = 0
+        for group in groups where shown < limit {
+            if groups.count > 1 { lines.append((title: group.title, row: nil)) }
+            for row in group.rows.prefix(limit - shown) { lines.append((title: group.title, row: row)); shown += 1 }
+        }
+        return lines
+    }
+
+    /// Undo for the run the card holds, Redo once that Undo has run, and the layers to select.
+    /// Both buttons are off for the moment their own move is being saved.
+    @ViewBuilder private func resultActions(run: NativeAssistantChange?, changed: [NativeChangeReceipt.Clip]) -> some View {
+        if let run, run.undoneVersion != nil {
+            Button { Task { await assistant.redoLastChange() } } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
+                .help("Bring this assistant change back. Undo on this card reverses it again.")
+                .disabled(!assistant.canRedoLastChange(version: model.version) || assistant.movingLastChange)
+                .accessibilityLabel("Redo this change")
+                .accessibilityIdentifier("editor.assistant.redoChange")
+        } else if run != nil {
             Button { Task { await assistant.undoLastChange() } } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
-                .help("Restore the project from before this assistant change. Undo restores it again.")
+                .help("Restore the project from before this assistant change. Redo on this card brings it back.")
+                .disabled(!assistant.canUndoLastChange(version: model.version) || assistant.movingLastChange)
                 .accessibilityLabel("Undo this change")
                 .accessibilityIdentifier("editor.assistant.undoChange")
         } else if !model.changeReceipts.isEmpty {
@@ -928,6 +1000,15 @@ struct NativeAssistantPanel: View {
                         .help("Inspect the current selection and request context. Send captures the current selection again.")
                         .accessibilityLabel("Inspect current request context: \(contextDescription)")
                         .accessibilityIdentifier("editor.assistant.composerContext")
+                    // Attached items come before the playhead, so a chip just added from a menu is in view.
+                    ForEach(model.pinnedAssistantTargets) { pin in
+                        Button { model.pinnedAssistantTargets.removeAll { $0.id == pin.id } } label: {
+                            chip { HStack(spacing: 4) {
+                                Label(pin.target.chipLabel, systemImage: pin.target.icon).lineLimit(1)
+                                Image(systemName: "xmark").font(.caption2)
+                            } }.overlay(Capsule().strokeBorder(NativeEditorStyle.accent.opacity(0.55)))
+                        }.buttonStyle(.plain).accessibilityLabel("Remove attached \(pin.target.chipLabel)")
+                    }
                     chip {
                         HStack(spacing: 5) {
                             // Beside the Too long chip the word gives way to an icon, so the count stays whole.
@@ -939,14 +1020,6 @@ struct NativeAssistantPanel: View {
                     }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Playhead \(nativeTimecode(model.time, fps: model.fps))")
-                    ForEach(model.pinnedAssistantTargets) { pin in
-                        Button { model.pinnedAssistantTargets.removeAll { $0.id == pin.id } } label: {
-                            chip { HStack(spacing: 4) {
-                                Label(pin.target.label, systemImage: pin.target.icon).lineLimit(1)
-                                Image(systemName: "xmark").font(.caption2)
-                            } }.overlay(Capsule().strokeBorder(NativeEditorStyle.accent.opacity(0.55)))
-                        }.buttonStyle(.plain).accessibilityLabel("Remove attached \(pin.target.label)")
-                    }
                     if model.assistantInputKind != "prompt" {
                         Button { model.assistantInputKind = "prompt" } label: {
                             chip { HStack(spacing: 4) { Text(model.assistantInputKind == "screenplay" ? "Screenplay" : "Script"); Image(systemName: "xmark").font(.caption2) } }
@@ -1170,6 +1243,8 @@ struct NativeAssistantPanel: View {
             var refs = selection?.refs ?? ["clip": "", "clips": [], "time": model.time, "composition": model.composition ?? "main", "editableNativeObjects": true, "sourceProjectVersion": model.version]
             if !model.pinnedAssistantTargets.isEmpty { refs["pinnedTargets"] = model.pinnedAssistantTargets.map(\.reference) }
             refs["inputKind"] = model.assistantInputKind
+            // The playhead as the composer's chip shows it, so the request and its saved copy say the same.
+            refs["timecode"] = nativeTimecode(model.time, fps: model.fps)
             if let reference = model.lookReference { refs["reference"] = reference }
             try assistant.send(model.assistantDraft, refs: refs); model.assistantDraft = ""
             model.pinnedAssistantTargets.removeAll()
@@ -1578,33 +1653,6 @@ enum NativeAssistantChangeText {
         if change.after == missing { return "\(change.property) cleared, was \(change.before)" }
         return "\(change.property) \(change.before) to \(change.after)"
     }
-
-    /// Every changed value in a receipt, each with the layer or settings group it belongs to.
-    static func rows(_ receipt: NativeChangeReceipt) -> [(layer: String, change: Item)] {
-        receipt.scopes.flatMap { scope in scope.changes.flatMap(readable).map { (layer: scope.name, change: $0) } }
-            + receipt.clips.flatMap { clip in
-                clip.status == "changed" ? clip.changes.flatMap(readable).map { (layer: clip.name, change: $0) }
-                    : [(layer: clip.name, change: (property: clip.status == "added" ? "added" : "removed", before: "", after: ""))]
-            }
-    }
-
-    /// "2 layers, opacity": how much changed, on one line.
-    static func count(_ receipt: NativeChangeReceipt) -> String {
-        let layers = max(receipt.totalClips, receipt.clips.count), groups = max(receipt.totalScopes, receipt.scopes.count)
-        var parts: [String] = []
-        if layers > 0 { parts.append("\(layers) layer\(layers == 1 ? "" : "s")") }
-        if groups > 0 { parts.append("\(groups) settings group\(groups == 1 ? "" : "s")") }
-        var names: [String] = []
-        for clip in receipt.clips where clip.status == "changed" {
-            for item in clip.changes.flatMap(readable) {
-                let name = item.property.split(separator: ".").last.map(String.init) ?? item.property
-                if !names.contains(name) { names.append(name) }
-            }
-        }
-        if names.count > 3 { parts.append("\(names.count) properties") }
-        else if !names.isEmpty { parts.append(names.joined(separator: ", ")) }
-        return parts.isEmpty ? "Changes" : parts.joined(separator: ", ")
-    }
 }
 
 /// A changed value as one row: the layer first, then the property and its values, in the body
@@ -1619,6 +1667,70 @@ struct NativeAssistantChangeRow: View {
             + Text(values).foregroundStyle(NativeEditorStyle.muted))
             .font(.caption).monospacedDigit().fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// One changed parameter on a card: its name, then how its value moved. "Gain, warm +0.06",
+/// "Lift +0.03", "Opacity 1 to 0.85".
+struct NativeAssistantParameterRow: View {
+    let row: NativeChangeReceipt.Row
+
+    var body: some View {
+        (Text(row.name).foregroundStyle(NativeEditorStyle.text).fontWeight(.medium)
+            + Text(row.detail.isEmpty ? "" : row.described ? ", \(row.detail)" : " \(row.detail)").foregroundStyle(NativeEditorStyle.muted))
+            .font(.caption).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// One thing a sent request attached, above its bubble: "Picture · Coastal arrival", "Playhead 00:00:05:16".
+struct NativeAssistantSentChip: View {
+    let chip: NativeAskAryaSentChip
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if !chip.icon.isEmpty { Image(systemName: chip.icon).foregroundStyle(NativeEditorStyle.muted) }
+            Text(chip.text).lineLimit(1).truncationMode(.middle).monospacedDigit()
+        }
+        .font(.caption.weight(.medium)).foregroundStyle(NativeEditorStyle.text)
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .background(NativeEditorStyle.background, in: Capsule())
+        .overlay { Capsule().stroke(NativeEditorStyle.line) }
+    }
+}
+
+/// Chips in rows that end at the trailing edge, as a sent request does. A chip wider than the
+/// row gets the row's width and shortens its text.
+struct NativeAssistantChipFlow: Layout {
+    var spacing: CGFloat = 4
+
+    private func rows(_ subviews: Subviews, width: CGFloat) -> [(items: [(index: Int, size: CGSize)], width: CGFloat, height: CGFloat)] {
+        var rows: [(items: [(index: Int, size: CGSize)], width: CGFloat, height: CGFloat)] = []
+        for index in subviews.indices {
+            let ideal = subviews[index].sizeThatFits(.unspecified)
+            let size = CGSize(width: min(ideal.width, width), height: ideal.height)
+            if let last = rows.indices.last, rows[last].width + spacing + size.width <= width {
+                rows[last].items.append((index, size)); rows[last].width += spacing + size.width; rows[last].height = max(rows[last].height, size.height)
+            } else { rows.append(([(index, size)], size.width, size.height)) }
+        }
+        return rows
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: rows.map(\.width).max() ?? 0, height: rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(subviews, width: bounds.width) {
+            var x = bounds.maxX - row.width
+            for item in row.items {
+                subviews[item.index].place(at: CGPoint(x: x, y: y + (row.height - item.size.height) / 2), proposal: ProposedViewSize(item.size))
+                x += item.size.width + spacing
+            }
+            y += row.height + spacing
+        }
     }
 }
 
@@ -1680,6 +1792,31 @@ struct NativeAssistantPulse: ViewModifier {
     }
 }
 
+/// A band of light crosses the line that says what Arya is reading or doing, for as long as the
+/// run is live. Reduce Motion, a stalled run and a finished one hold the line still. The band is
+/// drawn over the words only and is not an accessibility element.
+struct NativeAssistantShimmer: ViewModifier {
+    let active: Bool
+    @State private var crossed = false
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if active {
+                GeometryReader { proxy in
+                    let band = max(36, proxy.size.width * 0.4)
+                    LinearGradient(colors: [.clear, NativeEditorStyle.text, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: band)
+                        .offset(x: crossed ? proxy.size.width : -band)
+                }
+                .mask { content }
+                .allowsHitTesting(false).accessibilityHidden(true)
+                .onAppear { withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) { crossed = true } }
+                .onDisappear { crossed = false }
+            }
+        }
+    }
+}
+
 /// A proposed change before it applies: the layers it changes, the processing it runs, Apply and Discard.
 private struct NativeAssistantPreviewCard: View {
     let proposal: NativeAssistantProposal
@@ -1706,9 +1843,10 @@ private struct NativeAssistantPreviewCard: View {
                             Text(clip.compositionName).font(.caption2).foregroundStyle(NativeEditorStyle.muted).lineLimit(1)
                         }
                         if clip.status == "changed" {
-                            let changes = clip.changes.flatMap(NativeAssistantChangeText.readable)
+                            // The same rows the result card shows once this is applied. Exact values are under "Show all changes".
+                            let changes = NativeChangeReceipt.rows(clip.changes)
                             ForEach(Array(changes.prefix(4).enumerated()), id: \.offset) { _, change in
-                                NativeAssistantChangeRow(layer: nil, change: change)
+                                NativeAssistantParameterRow(row: change)
                             }
                             if changes.count > 4 { note("\(changes.count - 4) more properties") }
                         }

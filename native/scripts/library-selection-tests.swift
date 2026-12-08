@@ -127,4 +127,38 @@ expect(multiSource["nativeLayerIDs"] as? [String] == ["cText", "cShape"], "Multi
 expect(multiContext.label == "2 selected layers", "The intent dialog must identify a multiple selection.")
 expect(NativeSelectionAIContext.make(project: project, clipID: "cText", clipIDs: ["cText", "missing"], composition: "kNested", time: 0) == nil, "A partly stale selection must reject rather than silently omit a target.")
 expect(!multiContext.matches(project: project, folder: "/project/b", version: 7), "Multiple AI targets must reject a project switch.")
+// The chips above a sent request say what it attached, in the composer's words.
+let frames: (Double) -> String = { String(format: "00:00:%02d:%02d", Int($0), Int(($0 * 30).rounded()) % 30) }
+var pin = AskAryaPinnedContext(target: NativeAskAryaTarget(kind: .clip, objectID: "cText", label: "Coastal arrival", subtype: "video"), composition: nil, version: 7, generation: UUID())
+expect(pin.target.chipLabel == "Coastal arrival" && pin.reference["track"] == nil, "A clip with no known track is named by itself.")
+let unplaced = pin.id
+pin.target.place = "Picture"
+expect(pin.target.chipLabel == "Picture · Coastal arrival" && pin.reference["track"] as? String == "Picture" && pin.reference["label"] as? String == "Coastal arrival",
+       "An attached clip's chip names its track, and the reference keeps the two apart.")
+expect(pin.id == unplaced, "The track's name is not part of what makes an attached item the same item.")
+var sentRefs = multiContext.refs
+sentRefs["clips"] = ["cText"]; sentRefs["time"] = 5.5334; sentRefs["pinnedTargets"] = [pin.reference]
+typealias Chip = NativeAskAryaSentChip
+expect(NativeAskAryaSentChips.make(sentRefs, timecode: frames) == [Chip(icon: "film", text: "Picture · Coastal arrival"), Chip(icon: "", text: "Playhead 00:00:05:16")],
+       "A sent request shows its attached clip and the playhead; a clip that is both selected and attached is one chip: \(NativeAskAryaSentChips.make(sentRefs, timecode: frames))")
+sentRefs["pinnedTargets"] = [["kind": "grade", "id": "cShape", "label": "Grade · Shape", "subtype": "video"]]
+sentRefs["timecode"] = "00:00:05:17"; sentRefs["inputKind"] = "script"; sentRefs["reference"] = "media/looks/teal.png"
+expect(NativeAskAryaSentChips.make(sentRefs, timecode: frames).map(\.text) == ["Headline", "Grade · Shape", "Playhead 00:00:05:17", "Script", "teal.png"],
+       "The selected layer is named, and the timecode saved with the request wins: \(NativeAskAryaSentChips.make(sentRefs, timecode: frames).map(\.text))")
+expect(NativeAskAryaSentChips.make(multiContext.refs, timecode: frames).map(\.text) == ["2 selected clips", "Playhead 00:00:02:00"], "Several selected clips are counted.")
+expect(NativeAskAryaSentChips.make(["clip": "", "clips": [String](), "time": true, "inputKind": "prompt"] as [String: Any], timecode: frames).isEmpty
+       && NativeAskAryaSentChips.make(nil, timecode: frames).isEmpty && NativeAskAryaSentChips.make("text", timecode: frames).isEmpty, "Nothing attached, or nothing readable, shows no chips.")
+let savedLabels: [[String: Any]] = [["kind": "input_kind", "id": "prompt", "label": "Prompt"], ["kind": "clip", "id": "c1", "label": "c1"], ["kind": "clip", "id": "c2", "label": "c2"],
+    ["kind": "clip", "id": "c3", "label": "c3 Harbor"], ["kind": "composition", "id": "main", "label": "main"], ["kind": "time", "id": "5.5334", "label": "Playhead 00:00:05:16"],
+    ["kind": "editor_target", "id": "grade:c1", "label": "Grade · Coastal arrival"], ["kind": "marker", "id": "m1", "label": "Marker 3"]]
+expect(NativeAskAryaSentChips.make(savedLabels, timecode: frames) == [Chip(icon: "scope", text: "2 selected clips"), Chip(icon: "film", text: "c3 Harbor"), Chip(icon: "", text: "Playhead 00:00:05:16"),
+                                                                      Chip(icon: "camera.filters", text: "Grade · Coastal arrival"), Chip(icon: "paperclip", text: "Marker 3")],
+       "A restored request shows the labels saved with it and counts layers saved by ID alone: \(NativeAskAryaSentChips.make(savedLabels, timecode: frames))")
+let many = (0..<12).map { ["kind": "editor_target", "id": "clip:c\($0)", "label": "Clip \($0)"] as [String: Any] }
+expect(NativeAskAryaSentChips.make(many, timecode: frames).map(\.text) == (0..<7).map { "Clip \($0)" } + ["5 more"], "A long row ends by counting what it leaves out.")
+expect(NativeAskAryaSentChips.reading(sentRefs) == "Reading the selection, attached item, playhead and look reference", "A run opens by naming what its request carries: \(NativeAskAryaSentChips.reading(sentRefs))")
+expect(NativeAskAryaSentChips.reading(multiContext.refs) == "Reading the selection and playhead", "A selection and the playhead are named as two.")
+expect(NativeAskAryaSentChips.reading(["clips": [String](), "time": 0, "pinnedTargets": [pin.reference, pin.reference]] as [String: Any]) == "Reading the timeline, attached items and playhead", "With nothing selected the request is about the timeline.")
+expect(NativeAskAryaSentChips.reading(["clips": [String]()] as [String: Any]) == "Reading the timeline" && NativeAskAryaSentChips.reading(nil) == "Thinking about the edit", "A request with no references claims to read none.")
+
 print("Passed \(assertions) native library and source-selection assertions.")
