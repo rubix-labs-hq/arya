@@ -81,6 +81,39 @@ export class BrowserStorage {
       throw error
     } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
   }
+  /**
+   * Drops completed copies that no project state uses, such as a file this browser could not decode.
+   * One transaction checks the saved project, its Undo and Redo states and the file rows, deletes the
+   * rows and publishes the next version, so another tab still holding the copy must reload before it
+   * can register it. The bytes go only after that commit: a lost removal leaves an unlisted file, never
+   * a listed file without bytes that would stop the project opening.
+   */
+  async discardCopies(record, rows) {
+    if (!record?.id || !Array.isArray(rows) || !rows.length || rows.length > 1000) throw new Error('Choose copied files from the current project.')
+    const tx = this.transaction(['projects', 'files'], 'readwrite'), done = complete(tx)
+    const projects = tx.objectStore('projects'), files = tx.objectStore('files'), request = projects.get(record.id)
+    let refusal
+    const refuse = error => { refusal ??= error; try { tx.abort() } catch {} }
+    request.onsuccess = () => {
+      const existing = request.result
+      if (!existing || existing.version !== record.version - 1) return refuse(new Error('This project changed in another tab. Reopen the saved project before discarding copies.'))
+      const states = [existing.project, ...(existing.past ?? []), ...(existing.future ?? [])].map(value => JSON.stringify(value))
+      if (rows.some(row => states.some(state => state.includes(JSON.stringify(row.path))))) return refuse(new Error('A copy is used by the project or its Undo history. It was kept.'))
+      let checked = 0
+      for (const row of rows) {
+        const saved = files.get(row.id)
+        saved.onsuccess = () => {
+          const value = saved.result
+          if (!value || value.project !== record.id || value.key !== row.key || value.path !== row.path) return refuse(new Error('The copied files changed. Reopen Projects & backups and try again.'))
+          if (++checked === rows.length) { for (const item of rows) files.delete(item.id); projects.put(clone(record)) }
+        }
+      }
+    }
+    try { await done } catch (error) { throw refusal ?? error }
+    const directory = await this.folder(record.id)
+    for (const row of rows) await directory.removeEntry(row.key).catch(() => {})
+    return { discarded: rows.length }
+  }
   async writer(project, key) {
     if (!exportKey(key) || !navigator.locks) throw new Error('Safe browser export needs Web Locks and an owned export identity.')
     let release, admit

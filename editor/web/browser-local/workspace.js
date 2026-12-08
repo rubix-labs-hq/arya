@@ -19,7 +19,7 @@ export function BrowserWorkspace() {
   const controller = useRef(null), input = useRef(null), dialog = useRef(null), trigger = useRef(null)
   const refresh = async () => {
     const [list, status, pending] = await Promise.all([backend.request('/api/browser/projects'), backend.request('/api/browser/storage'), backend.request('/api/browser/copies')])
-    setProjects(list.projects); setStorage(status); setCopies(pending.paths)
+    setProjects(list.projects); setStorage(status); setCopies(pending.files ?? pending.paths.map(path => ({ path })))
     setTemporary(backend.record ? await backend.storage.temporaryBackups(backend.record.id) : [])
     setStaged(await backend.storage.stagedRestores())
   }
@@ -54,6 +54,7 @@ export function BrowserWorkspace() {
     if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1).focus() }
     else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0].focus() }
   }
+  const discardable = copies.filter(row => row.retained === false)
   const importing = ['copying', 'registering', 'committing'].includes(importState.state)
   const blocked = !!busy || hasPendingEdits() || importing || state.jobs.some(job => ['running', 'queued', 'cancelling', 'committing'].includes(job.state))
   const importedNavigation = !blocked && importedMediaNavigation(importState, backend, state)
@@ -91,7 +92,9 @@ export function BrowserWorkspace() {
       <label>Name<input required maxLength="120" value=${name} disabled=${blocked} onInput=${event => setName(event.target.value)} /></label>
       <label>Format<select value=${format} disabled=${blocked} onChange=${event => setFormat(event.target.value)}><option value="landscape">16:9 · 1920×1080</option><option value="vertical">9:16 · 1080×1920</option><option value="uhd">4K UHD 16:9 · 3840×2160</option><option value="vertical4k">4K vertical 9:16 · 2160×3840</option></select></label><button type="submit" class="primary" disabled=${blocked}>Create project</button></form>
       <h3>Saved projects</h3>${projects.length ? html`<div class="browser-project-list" tabIndex="0" role="region" aria-label="Saved projects">${projects.sort((a, b) => b.updated - a.updated).map(project => html`<button class="ghost" disabled=${blocked || `browser:${project.id}` === state.root} onClick=${() => run('Opening project', async () => { apply(await backend.request('/api/browser/open', { id: project.id })); setOpen(false) })}><span>${project.name}</span><small>${`browser:${project.id}` === state.root ? 'Open' : new Date(project.updated).toLocaleString()}</small></button>`)}</div>` : html`<p>No saved projects yet.</p>`}
-      ${copies.length ? html`<h3>Copied files awaiting import</h3><p>${copies.length} completed copies are still here. Retry probes and registration without copying your originals again.</p><button disabled=${blocked} onClick=${() => run('Retrying copied files', async () => { const result = await backend.request('/api/import', { paths: copies }); if (result.failures?.length) throw new Error(result.failures.map(item => `${item.name}: ${item.error}`).join('\n')); toast(`Added ${Object.keys(result.assets).length} files to Media`) })}>Retry adding copied files</button>` : null}
+      ${copies.length ? html`<h3>Copied files awaiting import</h3><p>${copies.length} completed ${copies.length === 1 ? 'copy is' : 'copies are'} still here. Retry probes and registration without copying your originals again. If this browser cannot read a file, discard its copy to free browser storage. Your originals are not touched.</p><div class="row gap wrap"><button disabled=${blocked} onClick=${() => run('Retrying copied files', async () => { const result = await backend.request('/api/import', { paths: copies.map(row => row.path) }); if (result.failures?.length) throw new Error(result.failures.map(item => `${item.name}: ${item.error}`).join('\n')); toast(`Added ${Object.keys(result.assets).length} files to Media`) })}>Retry adding copied files</button>
+      ${discardable.length ? html`<button class="ghost" disabled=${blocked} onClick=${() => run('Discarding copies', async () => { const result = await backend.request('/api/browser/copies/discard', { paths: discardable.map(row => row.path) }); toast(`Discarded ${result.discarded} ${result.discarded === 1 ? 'copy' : 'copies'} · ${formatFileSize(result.bytes)} freed`) })}>Discard ${discardable.length} unused ${discardable.length === 1 ? 'copy' : 'copies'} · ${formatFileSize(discardable.reduce((total, row) => total + (row.size ?? 0), 0))}</button>` : null}</div>
+      ${copies.length > discardable.length ? html`<p class="hint">${copies.length - discardable.length} ${copies.length - discardable.length === 1 ? 'copy stays' : 'copies stay'} because Undo or Redo can still use ${copies.length - discardable.length === 1 ? 'it' : 'them'}.</p>` : null}` : null}
       <p class="hint">Subscription agents, cloud generation, Figma sign-in, transcription and server analysis need a supported native or local connection. Manual editing, GPU preview, browser-compatible exports and project backups work on this browser after their capability checks. <a class="settings-link" href="/download/" target="_blank" rel="noopener noreferrer">Download Arya for Mac, iPhone or iPad</a>.</p>
     </section></div>` : null}
   </div>`

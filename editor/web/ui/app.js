@@ -18,6 +18,7 @@ import { Viewer } from './viewer.js'
 import { ColorPage } from './color.js'
 import { AudioPage } from './mixer.js'
 import { DeliverPage } from './deliver.js'
+import { browserExportNotice } from './deliver-request.js'
 import { MediaPage } from './media-page.js'
 import { registry } from './registry.js'
 import { Divider, LayoutMenu, editGridColumns, editPaneSizes, layoutStyle, onInspectorReveal, useCompactEditPanel, useLayout, useWorkspaceWidth } from './layout.js'
@@ -309,6 +310,7 @@ function Welcome() {
         ${needsRecovery ? html`<p role="alert">The project file could not be opened. Preserve its original and choose a verified recovery copy, or repair the file and refresh recovery.</p>` : missing ? html`<p>The project file is missing. You can recover a saved copy or create a new project.</p>` : null}
         ${host.kind === 'http' && !fresh ? html`<button class="ghost welcome-recovery" aria-haspopup="dialog" disabled=${s.assistantSharingReviewOpen === true} onClick=${showRecovery}>Choose a recovery copy</button>` : null}
         ${s.recovery?.warning ? html`<p role="status">${s.recovery.warning}</p>` : null}
+        ${host.kind === 'browser-local' && browserExportNotice(s.caps) ? html`<p class="hint welcome-codec-notice" role="note">${browserExportNotice(s.caps)}</p>` : null}
         <div class="welcome-formats" role="group" aria-label="Project format">
           <button class="primary" disabled=${busy || needsRecovery} onClick=${() => start({ name: 'Untitled' })}>New 1080p project</button>
           <button class="ghost" disabled=${busy || needsRecovery} onClick=${() => start({ name: 'Vertical', width: 1080, height: 1920 })}>New 9:16 project</button>

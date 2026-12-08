@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
-import { createDeliverRequest, deliverOutputName, deliverRangeMode } from '../web/ui/deliver-request.js'
+import { browserExportNotice, createDeliverRequest, deliverOutputName, deliverRangeMode } from '../web/ui/deliver-request.js'
 import { exportFileName } from '../core/processing-export.js'
 
 function fixture() {
@@ -72,7 +72,7 @@ function component({ hostKind = 'browser', caps = {} } = {}) {
   let index = 0, resolve, reject
   const response = new Promise((yes, no) => { resolve = yes; reject = no })
   const state = { root: '/synthetic/project', version: 4, project: { name: 'Timeline', width: 64, height: 64, fps: 1, tracks: [] }, openComp: null, jobs: [], caps }
-  const context = vm.createContext({ createDeliverRequest, deliverOutputName, deliverRangeMode, host: { kind: hostKind }, useStore: () => state,
+  const context = vm.createContext({ browserExportNotice, createDeliverRequest, deliverOutputName, deliverRangeMode, host: { kind: hostKind }, useStore: () => state,
     useState(initial) { const slot = index++; if (!(slot in hooks)) hooks[slot] = initial; return [hooks[slot], value => { hooks[slot] = typeof value === 'function' ? value(hooks[slot]) : value }] },
     useRef(initial) { const slot = index++; if (!(slot in hooks)) hooks[slot] = { current: initial }; return hooks[slot] },
     useEffect(effect) { const slot = index++; if (!(slot in hooks)) { hooks[slot] = true; const cleanup = effect(); if (cleanup) cleanups.push(cleanup) } },
@@ -213,4 +213,36 @@ test('Deliver keeps an explicit range choice per timeline and otherwise follows 
   assert.equal(deliverRangeMode({ ...here, mode: 'range' }, { ...here, range: null }), 'all', 'a cleared range falls back to the whole timeline')
   assert.equal(deliverRangeMode({ ...here, mode: 'all' }, { root: '/synthetic/a', comp: 'k1', range }), 'range', 'a choice for Main does not apply to a composition')
   assert.equal(deliverRangeMode({ ...here, mode: 'all' }, { root: '/synthetic/b', comp: null, range }), 'range', 'nor to another project')
+})
+
+test('the hosted editor explains an audio-only browser instead of silently offering only WAV', () => {
+  // The browser backend drops H.264 and HEVC when the browser cannot encode AAC, which leaves WAV alone.
+  const notice = browserExportNotice({ presets: ['audio-wav'] })
+  assert.match(notice, /cannot encode MP4 video/)
+  assert.match(notice, /Projects & backups/)
+  assert.match(notice, /Arya for Mac, iPhone or iPad/)
+  assert.ok(browserExportNotice({ presets: ['audio-wav', 'audio-m4a'] }))
+  assert.equal(browserExportNotice({ presets: ['audio-wav', 'audio-m4a', 'h264-high', 'h264-web'] }), null)
+  assert.equal(browserExportNotice({ presets: ['audio-wav', 'hevc'] }), null)
+  // Caps still loading, or a host that did not report presets, says nothing.
+  assert.equal(browserExportNotice(null), null)
+  assert.equal(browserExportNotice({}), null)
+})
+
+test('Deliver and the Welcome card show the audio-only notice only in the hosted browser editor', () => {
+  const deliver = fs.readFileSync(new URL('../web/ui/deliver.js', import.meta.url), 'utf8')
+  const app = fs.readFileSync(new URL('../web/ui/app.js', import.meta.url), 'utf8')
+  assert.match(deliver, /host\.kind === 'browser-local' && browserExportNotice\(s\.caps\) \? html`<div class="hint deliver-codec-notice" role="note">/)
+  assert.match(app, /host\.kind === 'browser-local' && browserExportNotice\(s\.caps\) \? html`<p class="hint welcome-codec-notice" role="note">/)
+})
+
+test('actual hosted DeliverPage renders the audio-only notice with a download link, and nothing when video encodes', () => {
+  const audioOnly = component({ hostKind: 'browser-local', caps: { presets: ['audio-wav'] } })
+  const note = audioOnly.find(audioOnly.render(), 'deliver-codec-notice')
+  assert.ok(note); assert.match(note.values[0], /cannot encode MP4 video/)
+  assert.ok(note.strings.join('').includes('href="/download/"'))
+  const video = component({ hostKind: 'browser-local', caps: { presets: ['audio-wav', 'h264-high'] } })
+  assert.equal(video.find(video.render(), 'deliver-codec-notice'), null)
+  const local = component({ hostKind: 'browser', caps: { presets: ['audio-wav'] } })
+  assert.equal(local.find(local.render(), 'deliver-codec-notice'), null)
 })
