@@ -311,7 +311,9 @@ export class BrowserBackend {
     this.download(file, record.output.split('/').pop()); return { offered: true }
   }
   download(file, name, release, identity) {
-    const url = this.urls.createObjectURL(file), element = document.createElement('a')
+    // A blob with no type makes Chrome on Android save `Untitled.arya` as `Untitled.arya.txt`; a binary type keeps the name.
+    const typed = file.type ? file : new Blob([file], { type: 'application/octet-stream' })
+    const url = this.urls.createObjectURL(typed), element = document.createElement('a')
     try { element.href = url; element.download = name; document.body.appendChild(element); element.click() }
     catch (error) { this.urls.revokeObjectURL(url); if (release) Promise.resolve(release()).catch(() => {}); throw error }
     finally { element.remove() }
