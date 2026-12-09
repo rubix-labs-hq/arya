@@ -434,11 +434,11 @@ final class BackendTests: XCTestCase {
         let owner = backend!, before = await owner.currentProject(), version = await owner.currentVersion(), beforeFile = try Data(contentsOf: owner.folder.projectFile)
         let preview = try await call("POST", "/api/interchange/import", JSON(any: ["path": path]).text), hash = try XCTUnwrap(preview["sourceHash"] as? String)
         let pending = Task { try await owner.handle(method: "POST", path: "/api/interchange/import", body: JSON(any: ["path": path, "apply": true, "expectedVersion": version, "expectedInputHash": hash]).text) }
-        await gate.waitUntilEntered()
+        guard await gate.waitUntilEntered() else { let why = await unreached(pending); return XCTFail(why) }
         let file = root.appendingPathComponent(path), text = try String(contentsOf: file, encoding: .utf8)
         try (text + "\n").write(to: file, atomically: true, encoding: .utf8)
         await gate.resume()
-        do { _ = try await pending.value; XCTFail("a changed input committed after probing") }
+        do { _ = try await finished(pending, gate: gate); XCTFail("a changed input committed after probing") }
         catch { XCTAssertTrue(error.localizedDescription.contains("input changed"), error.localizedDescription) }
         let after = await owner.currentProject(), afterVersion = await owner.currentVersion()
         XCTAssertEqual(after, before); XCTAssertEqual(afterVersion, version)
@@ -490,13 +490,13 @@ final class BackendTests: XCTestCase {
         let pending = Task {
             try await owner.handle(method: "POST", path: "/api/interchange/import", body: JSON(any: ["path": path, "apply": true]).text)
         }
-        await gate.waitUntilEntered()
+        guard await gate.waitUntilEntered() else { let why = await unreached(pending); return XCTFail(why) }
         _ = try await call("POST", "/api/ops", #"{"ops":[{"op":"project","set":{"name":"Concurrent edit"}},{"op":"add_caption","text":"Keep this newer cue","start":0,"dur":1}]}"#)
         let editedProject = await owner.currentProject(), editedVersion = await owner.currentVersion()
         let editedFile = try Data(contentsOf: root.appendingPathComponent("reel.project.json"))
         await gate.resume()
 
-        do { _ = try await pending.value; XCTFail("A suspended interchange import replaced a newer edit") }
+        do { _ = try await finished(pending, gate: gate); XCTFail("A suspended interchange import replaced a newer edit") }
         catch { XCTAssertTrue(error.localizedDescription.contains("project changed")) }
         let afterProject = await owner.currentProject(), afterVersion = await owner.currentVersion()
         XCTAssertEqual(afterProject, editedProject)
@@ -557,7 +557,7 @@ final class BackendTests: XCTestCase {
         let old = backend!
         let before = try String(contentsOf: root.appendingPathComponent("reel.project.json"), encoding: .utf8)
         let pending = Task { try await old.importMedia(["media/clip.mp4"]) }
-        await gate.waitUntilEntered()
+        guard await gate.waitUntilEntered() else { let why = await unreached(pending); return XCTFail(why) }
         await old.stop()
         let eventCount = events.names().count
 
@@ -567,7 +567,7 @@ final class BackendTests: XCTestCase {
         _ = try await next.handle(method: "POST", path: "/api/new", body: "{\"name\":\"Project B\"}")
         await next.subscribe()
         await gate.resume()
-        do { _ = try await pending.value; XCTFail("a closed project committed its suspended import") }
+        do { _ = try await finished(pending, gate: gate); XCTFail("a closed project committed its suspended import") }
         catch { XCTAssertEqual(error.localizedDescription, "the project was closed") }
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("reel.project.json"), encoding: .utf8), before)
         XCTAssertEqual(events.names().count, eventCount)
@@ -648,14 +648,56 @@ final class BackendTests: XCTestCase {
     }
 }
 
+/// These waits have a limit. Without one, an import that never reaches its probe, or never
+/// ends after it, holds the whole test job until the job's own time limit and names no test.
+private let stallLimit: Double = 120
+
+private struct Stalled: LocalizedError { let errorDescription: String? }
+
+private final class FirstResult<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<T, Error>?
+    init(_ waiting: CheckedContinuation<T, Error>) { self.waiting = waiting }
+    func finish(_ result: Result<T, Error>) {
+        lock.lock(); let continuation = waiting; waiting = nil; lock.unlock()
+        continuation?.resume(with: result)
+    }
+}
+
+/// The task's value, or an error once the limit passes. A stalled task is left running.
+private func finished<T: Sendable>(_ task: Task<T, Error>, seconds: Double = stallLimit, stalled: @escaping @Sendable () async -> String) async throws -> T {
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+        let first = FirstResult(continuation)
+        let limit = Task {
+            do { try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) } catch { return }
+            first.finish(.failure(Stalled(errorDescription: await stalled())))
+        }
+        Task { first.finish(await task.result); limit.cancel() }
+    }
+}
+
+private func finished<T: Sendable>(_ task: Task<T, Error>, gate: ProbeGate) async throws -> T {
+    try await finished(task) { "the import did not end \(Int(stallLimit)) s after its probe was released; the probe was entered \(await gate.entries) time(s)" }
+}
+
+/// What to report when an import never paused in its probe: how it ended, or that it is stuck.
+private func unreached<T: Sendable>(_ task: Task<T, Error>) async -> String {
+    do {
+        _ = try await finished(task, seconds: 5) { "it is still running" }
+        return "the import finished without reaching its probe"
+    } catch { return "the import did not reach its probe in \(Int(stallLimit)) s: \(error.localizedDescription)" }
+}
+
 private actor ProbeGate {
     private var entered = false
-    private var started: CheckedContinuation<Void, Never>?
+    private(set) var entries = 0
+    private var started: CheckedContinuation<Bool, Never>?
     private var release: CheckedContinuation<Void, Never>?
 
     func pause() async {
         entered = true
-        started?.resume()
+        entries += 1
+        started?.resume(returning: true)
         started = nil
         await withCheckedContinuation { release = $0 }
     }
@@ -664,9 +706,16 @@ private actor ProbeGate {
         if !entered { await pause() }
     }
 
-    func waitUntilEntered() async {
-        if entered { return }
-        await withCheckedContinuation { started = $0 }
+    /// False when nothing paused here before the limit.
+    func waitUntilEntered(seconds: Double = stallLimit) async -> Bool {
+        if entered { return true }
+        let limit = Task {
+            do { try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) } catch { return }
+            started?.resume(returning: false)
+            started = nil
+        }
+        defer { limit.cancel() }
+        return await withCheckedContinuation { started = $0 }
     }
 
     func resume() {
