@@ -481,3 +481,156 @@ test('OTIO import refuses what is not a timeline', () => {
   assert.throws(() => fromOTIO('{"OTIO_SCHEMA":"Clip.2"}'), /not an OpenTimelineIO timeline/)
   assert.throws(() => fromOTIO('not json'), /JSON/)
 })
+
+
+function auditMedia(src, info, ops) {
+  return applyOps(newProject('Interchange audit'), [
+    { op: 'import', assets: { [src]: { duration: 60, ...info } } },
+    ...ops,
+  ]).project
+}
+
+test('audit: otio-track-trim', () => {
+  const p = auditMedia('voice.wav', { hasAudio: true, hasVideo: false }, [
+    { op: 'add_clip', src: 'voice.wav', track: 'A1', start: 0, dur: 10 },
+  ])
+  const doc = toOTIO(p, ROOT, { metadata: false })
+  const track = doc.tracks.children.find(t => t.kind === 'Audio' && t.children.length)
+  track.source_range = {
+    OTIO_SCHEMA: 'TimeRange.1',
+    start_time: { OTIO_SCHEMA: 'RationalTime.1', rate: 30, value: 150 },
+    duration: { OTIO_SCHEMA: 'RationalTime.1', rate: 30, value: 60 },
+  }
+  const clips = fromOTIO(doc, ROOT).tracks.find(t => t.kind === 'audio' && t.clips.length).clips
+  assert.deepEqual(clips.map(c => ({ start: c.start, dur: c.dur, in: c.in })), [{ start: 0, dur: 2, in: 5 }])
+})
+
+test('audit: otio-missing-range', () => {
+  const p = auditMedia('interview.mov', { hasVideo: true, hasAudio: false }, [
+    { op: 'add_clip', src: 'interview.mov', start: 0, in: 12, dur: 4 },
+    { op: 'speed', id: 'c1', speed: 2 },
+  ])
+  const doc = toOTIO(p, ROOT, { metadata: false })
+  doc.tracks.children[0].children[0].media_references.DEFAULT_MEDIA.available_range = null
+  const back = fromOTIO(doc, ROOT)
+  const out = back.tracks[0].clips[0]
+  assert.deepEqual({ kind: out.kind, in: out.in, speed: out.speed, dur: out.dur }, { kind: 'video', in: 12, speed: 2, dur: 2 })
+  assert.notEqual(back.assets['interview.mov'].still, true)
+})
+
+test('audit: otio-muted-track', () => {
+  const p = auditMedia('voice.wav', { hasAudio: true, hasVideo: false }, [
+    { op: 'add_clip', src: 'voice.wav', track: 'A1', start: 0, dur: 10 },
+    { op: 'update_track', id: 'A1', set: { muted: true } },
+  ])
+  const doc = toOTIO(p, ROOT, { metadata: false })
+  const back = fromOTIO(doc, ROOT)
+  assert.equal(back.tracks.find(t => t.kind === 'audio' && t.clips.length).muted, true)
+  assert.equal(toOTIO(back, ROOT, { metadata: false }).tracks.children.find(t => t.kind === 'Audio' && t.children.length).enabled, false)
+})
+
+test('audit: otio-disabled-retime', () => {
+  const p = auditMedia('a.mov', { hasVideo: true, hasAudio: false }, [
+    { op: 'add_clip', src: 'a.mov', start: 0, in: 10, dur: 4 },
+  ])
+  for (const schema of ['LinearTimeWarp.1', 'FreezeFrame.1']) {
+    const doc = toOTIO(p, ROOT, { metadata: false })
+    doc.tracks.children[0].children[0].effects = [{ OTIO_SCHEMA: schema, enabled: false, time_scalar: 2 }]
+    const out = fromOTIO(doc, ROOT).tracks[0].clips[0]
+    assert.equal(out.speed ?? 1, 1)
+    assert.equal(out.freeze, undefined)
+    assert.equal(out.in + out.dur * (out.speed ?? 1), 14)
+  }
+})
+
+test('audit: fcpxml-empty-caption-track', () => {
+  let p = applyOps(newProject('Two languages'), [
+    { op: 'add_caption', track: 'C1', start: 0, dur: 2, text: 'English' },
+    { op: 'add_caption', track: 'C2', start: 0, dur: 2, text: 'Français' },
+    { op: 'update_track', id: 'C1', set: { burnIn: false } },
+    { op: 'update_track', id: 'C2', set: { burnIn: true } },
+  ]).project
+  p = applyOps(p, [{ op: 'delete', id: p.tracks.find(t => t.id === 'C1').clips[0].id }]).project
+  const rows = q => q.tracks.filter(t => t.kind === 'caption')
+  assert.deepEqual(rows(fromFCPXML(toFCPXML(p))), rows(p))
+})
+
+test('audit: fcpxml-caption-words', () => {
+  let p = applyOps(newProject('Words'), [
+    { op: 'captions', items: [{ t: 0, end: 2, text: 'Hello world', words: [{ t: 0, end: 1, text: 'Hello' }, { t: 1, end: 2, text: 'world' }] }] },
+    { op: 'update_track', id: 'C1', set: { burnIn: true, style: { preset: 'karaoke' } } },
+  ]).project
+  p = applyOps(p, [{ op: 'update', id: p.tracks.find(t => t.kind === 'caption').clips[0].id, set: { note: 'Keep timing', label: 'Cue one', tag: 'checked' } }]).project
+  const cue = q => q.tracks.find(t => t.kind === 'caption').clips[0]
+  assert.deepEqual(cue(fromFCPXML(toFCPXML(p))), cue(p))
+  validateFCPXML(toFCPXML(p))
+})
+
+test('audit: srt-literal-text', () => {
+  const text = 'Q&A: A < B > C, x <3 y " 🐈 שלום\nNext line'
+  const p = applyOps(newProject('Literal text'), [{ op: 'add_caption', text, start: 0, dur: 2 }]).project
+  // SubRip is plain text. Players show "&amp;" as written, so the export does not escape.
+  assert.ok(toSRT(p).includes('Q&A: A < B > C, x <3 y'))
+  assert.equal(parseSRT(toSRT(p))[0].text, text)
+  assert.equal(parseVTT(toVTT(p))[0].text, text)
+  const cue = body => parseSRT(`1\n00:00:00,000 --> 00:00:02,000\n${body}`)[0].text
+  assert.equal(cue('<i>Hi</i> &amp; bye'), 'Hi & bye')
+  assert.equal(cue('<font color="#ffff00">Loud</font> <b>and</b> {\\an8}<u>clear</u>'), 'Loud and clear')
+  assert.equal(cue('one<br>two<BR/>three'), 'one\ntwo\nthree')
+})
+
+test('audit: ntsc-source-drift', () => {
+  for (const fps of [23.976, 29.97, 59.94]) {
+    const p = applyOps(newProject('Long recording', { fps }), [
+      { op: 'import', assets: { 'camera.mov': { duration: 40000, hasVideo: true, hasAudio: true, fps } } },
+      { op: 'add_clip', src: 'camera.mov', start: 3600, in: 10800, dur: 4 },
+    ]).project
+    for (const [name, write, read] of [['FCPXML', toFCPXML, fromFCPXML], ['OTIO', toOTIO, fromOTIO]]) {
+      let q = p
+      const frames = [Math.round(p.tracks[0].clips[0].in * fps)]
+      for (let n = 0; n < 3; n++) {
+        q = read(write(q, ROOT), ROOT)
+        frames.push(Math.round(q.tracks[0].clips[0].in * fps))
+      }
+      assert.deepEqual(frames, Array(4).fill(frames[0]), `${name} ${fps}`)
+    }
+  }
+})
+
+test('audit: disabled OTIO video tracks stay hidden and muted', () => {
+  const p = auditMedia('video.mov', { hasVideo: true, hasAudio: false }, [
+    { op: 'add_clip', src: 'video.mov', start: 0, dur: 2 },
+  ])
+  const doc = toOTIO(p, ROOT, { metadata: false })
+  doc.tracks.children.find(t => t.kind === 'Video').enabled = false
+  const track = fromOTIO(doc, ROOT).tracks.find(t => t.kind === 'video' && t.clips.length)
+  assert.equal(track.hidden, true)
+  assert.equal(track.muted, true)
+})
+
+test('audit: a saved video track that is muted but visible stays visible through OTIO', () => {
+  const p = auditMedia('video.mov', { hasVideo: true, hasAudio: true }, [
+    { op: 'add_clip', src: 'video.mov', start: 0, dur: 2 },
+    { op: 'update_track', id: 'V1', set: { muted: true } },
+  ])
+  const track = fromOTIO(toOTIO(p, ROOT), ROOT).tracks.find(t => t.id === 'V1')
+  assert.equal(track.muted, true)
+  assert.equal(track.hidden, undefined)
+})
+
+test('audit: a caption rewritten or retimed outside Arya keeps its id and drops saved word timings', () => {
+  let p = applyOps(newProject('Words'), [
+    { op: 'captions', items: [{ t: 0, end: 2, text: 'Hello world', words: [{ t: 0, end: 1, text: 'Hello' }, { t: 1, end: 2, text: 'world' }] }] },
+  ]).project
+  const id = p.tracks.find(t => t.kind === 'caption').clips[0].id
+  p = applyOps(p, [{ op: 'update', id, set: { label: 'Cue one' } }]).project
+  const xml = toFCPXML(p)
+  const cue = q => q.tracks.find(t => t.kind === 'caption').clips[0]
+  assert.deepEqual(cue(fromFCPXML(xml)).words, cue(p).words)
+  assert.ok(xml.includes('>Hello world<'))
+  const rewritten = cue(fromFCPXML(xml.replace('>Hello world<', '>Goodbye all<')))
+  assert.equal(rewritten.id, id)
+  assert.equal(rewritten.text, 'Goodbye all')
+  assert.equal(rewritten.words, undefined)
+  assert.equal(rewritten.label, undefined)
+})

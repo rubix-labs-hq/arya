@@ -63,3 +63,33 @@ test('transcript passage lift preserves unrelated overlapping media on the selec
   assert.deepEqual(q.tracks.find(t => t.id === 'V1').clips.find(c => c.id === unrelated.id), unrelated)
   assert.equal(q.tracks.find(t => t.id === 'A1').clips.filter(c => c.in === 40).length, 1)
 })
+
+test('a transcript cut that starts inside the first frame removes the passage, not the frame before it', () => {
+  let p = newProject('First word', { fps: 30 })
+  p.assets['speech.wav'] = { duration: 2, hasAudio: true }
+  p = applyOps(p, [{ op: 'add_clip', src: 'speech.wav', track: 'A1', start: 0, dur: 2 }]).project
+  const kept = from => {
+    const { ops } = transcriptDeleteOps(p, { id: 'c1', ranges: [{ from, to: 0.5 }] })
+    return applyOps(p, ops).project.tracks.find(t => t.id === 'A1').clips.map(c => [c.start, round5(c.start + c.dur)])
+  }
+  const round5 = n => Math.round(n * 1e5) / 1e5
+  // 0.02 s is nearest frame 1, so the cut lands at 0.03333 and the clip before it starts at 0.
+  assert.deepEqual(kept(0.02), [[0, 0.03333], [0.5, 2]])
+  assert.deepEqual(kept(0.04), [[0, 0.03333], [0.5, 2]])
+  assert.deepEqual(kept(0), [[0.5, 2]])
+  assert.deepEqual(kept(0.01), [[0.5, 2]])
+})
+test('short proposals measure a passage to its latest word end when subtitle cues overlap', () => {
+  const overlapping = [{ t: 0, end: 3, text: 'Hello' }, { t: 1, end: 1.25, text: 'This' }, { t: 1.25, end: 1.5, text: 'is' }, { t: 1.5, end: 1.75, text: 'overlapping' }, { t: 1.75, end: 2, text: 'speech' }]
+  const { candidates } = proposeShorts(overlapping, { minDur: 2.5, maxDur: 4, count: 1 })
+  assert.deepEqual(candidates.map(c => [c.from, c.to]), [[0, 3]])
+  // A long cue that is still being spoken is not a pause, and a later passage ends where its own words end.
+  const talk = [{ t: 0, end: 20, text: 'Background' }, ...Array.from({ length: 30 }, (_, i) => ({ t: 1 + i, end: 1.8 + i, text: i === 14 ? 'stop.' : `w${i}` }))]
+  const later = proposeShorts(talk, { minDur: 5, maxDur: 12, count: 3 }).candidates
+  assert.ok(later.length)
+  for (const c of later) {
+    const inside = talk.filter(w => w.t >= c.from && w.t < c.to)
+    assert.ok(c.to >= Math.max(...inside.filter(w => w.text !== 'Background' || c.from === 0).map(w => w.end)) - 1e-9)
+    assert.ok(c.to - c.from >= 5 && c.to - c.from <= 12)
+  }
+})

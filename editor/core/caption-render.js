@@ -42,8 +42,17 @@ export function captionTitle(clip, style = {}, local = 0, canvas = {}) {
     // renders exactly as it did before wrapping existed.
     if (longest * title.size * 0.6 > available * 0.85) title.box = { width: available, height: title.size * title.lineHeight, wrap: true, autoHeight: true, alignY: 'center', shrink: true }
   }
+  // A cue starts and ends on the frame nearest its first and last word, so words change on the
+  // nearest frame too. Otherwise a word that starts a few milliseconds after its cue's first
+  // frame leaves that frame blank. Every word shows for at least one frame.
+  const fps = Number.isFinite(canvas.fps) && canvas.fps > 0 ? canvas.fps : 0
+  const spoken = word => {
+    if (!fps) return word.t <= local && local < word.end
+    const first = Math.round(word.t * fps), frame = local * fps + 1e-4
+    return first <= frame && frame < Math.max(first + 1, Math.round(word.end * fps))
+  }
   if (style.preset === 'word' && clip.words?.length) {
-    title.text = (clip.words.find(word => word.t <= local && local < word.end)?.text ?? '').trim()
+    title.text = (clip.words.find(spoken)?.text ?? '').trim()
     return title
   }
   if (style.preset !== 'karaoke') return title
@@ -51,7 +60,7 @@ export function captionTitle(clip, style = {}, local = 0, canvas = {}) {
   for (const [index, word] of (clip.words ?? []).entries()) {
     const range = ranges[index]
     if (!range) continue
-    if (word.t <= local && local < word.end) {
+    if (spoken(word)) {
       title.highlight = { ...range, color: style.highlightColor ?? '#ffe600' }
       break
     }

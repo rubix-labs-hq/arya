@@ -246,3 +246,17 @@ test('a reversed clip that reads past the end of the decoded sound starts silent
   const mid = leafTiming({ ...item, from: 1 }, { t0: 1, when: 0, bufferFrom: span.from, bufferDur: span.dur })
   near(mid.at, 1); near(mid.offset, 0); near(mid.dur, 2)
 })
+
+test('clip volume stays inside the mix limits, whatever an expression or a keyframe asks for', async () => {
+  const { gainAt } = await import('../core/project.js')
+  const { audioPlan } = await import('../core/audio-plan.js')
+  let p = base()
+  p = applyOps(p, [{ op: 'add_clip', src: 'a.wav', track: 'A1', start: 0, dur: 2 }, { op: 'expression', id: 'c1', prop: 'volume', expr: 'time * 10000' }]).project
+  const values = audioPlan(p, 0, 2).buses[0].items[0].gain.values
+  assert.ok(values.length > 1 && values.every(v => Number.isFinite(v) && v >= 0 && v <= 10 ** (48 / 20) + 1e-9))
+  const clip = { dur: 2 }
+  near(gainAt(p, { ...clip, volume: 10000 }, 1), 10 ** (48 / 20), 1e-9)
+  near(gainAt(p, { ...clip, volume: -10000 }, 1), 10 ** (-120 / 20), 1e-12)
+  near(gainAt(p, { ...clip, volume: -6 }, 1), 10 ** (-6 / 20), 1e-12)
+  near(gainAt(p, { ...clip, volume: 12, fadeIn: 1 }, 0.5), 10 ** (12 / 20) / 2, 1e-12)
+})

@@ -142,3 +142,21 @@ test('the sliver rule uses the frame rate of the composition the caption is in',
   const cut = applyOps(p, [{ op: 'delete_range', comp: 'k1', from: 1.1, to: 2 }]).project
   assert.equal(cut.comps.k1.tracks.find(track => track.kind === 'caption').clips[0].text, 'one')
 })
+
+test('one-word captions change on the nearest frame, so no frame between two words is blank', () => {
+  let p = newProject('Word captions', { fps: 30 })
+  p.assets['speech.wav'] = { duration: 2, hasAudio: true }
+  p = applyOps(p, [{ op: 'add_clip', src: 'speech.wav', track: 'A1', start: 0, dur: 2 }]).project
+  // 0.31 s and 0.62 s fall between frames. Each cue starts on the nearest frame, before its word.
+  const words = [{ t: 0, end: 0.31, text: 'one' }, { t: 0.31, end: 0.62, text: 'two' }, { t: 0.62, end: 1, text: 'three' }]
+  const items = words.map(w => ({ t: w.t, end: w.end, text: w.text, words: [w] }))
+  p = applyOps(p, [{ op: 'captions', items, style: { preset: 'word' }, burnIn: true }]).project
+  const shown = Array.from({ length: 30 }, (_, frame) => framePlan(p, frame / 30).captions.map(c => c.title.text).join('|'))
+  assert.deepEqual(shown, [...Array(9).fill('one'), ...Array(10).fill('two'), ...Array(11).fill('three')])
+  // The same rule moves the karaoke highlight, and a word shorter than a frame still gets one.
+  const clip = { text: 'a quick word', words: [{ text: 'a', t: 0.01, end: 0.02 }, { text: 'quick', t: 0.02, end: 0.51 }, { text: 'word', t: 0.51, end: 1 }] }
+  const at = frame => captionTitle(clip, { preset: 'karaoke' }, frame / 30, { fps: 30 }).highlight?.start
+  assert.deepEqual([0, 1, 14, 15, 16, 29].map(at), [0, 2, 2, 8, 8, 8])
+  // Without a frame rate the word times are used as they are.
+  assert.equal(captionTitle(clip, { preset: 'karaoke' }, 0).highlight, undefined)
+})
