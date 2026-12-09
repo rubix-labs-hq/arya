@@ -17,8 +17,27 @@ export function validSupportURL(value, kind) {
   return url.href
 }
 
+// The Android Play app opens the hosted editor at /editor/?app=android. Google Play does not allow a
+// website payment link there, so that app shows no tip link and no store or download links. The flag
+// is kept for the tab, so it survives a reload that drops the query.
+const ANDROID_APP_KEY = 'arya-app'
+
+/** True when the Android Play app opened this tab. Never throws. */
+export function androidApp({ location: loc = globalThis.location, storage } = {}) {
+  let store = storage
+  try { store ??= globalThis.sessionStorage } catch { store = null }
+  let flagged = false
+  try { flagged = new URLSearchParams(loc?.search ?? '').get('app') === 'android' } catch {}
+  try {
+    if (flagged) store?.setItem(ANDROID_APP_KEY, 'android')
+    else flagged = store?.getItem(ANDROID_APP_KEY) === 'android'
+  } catch {}
+  return flagged
+}
+
 /** Resolves the link for `kind`, or null. Never throws, and never asks a native host. */
-export async function resolveSupportLink({ kind, document: doc = globalThis.document, request }) {
+export async function resolveSupportLink({ kind, document: doc = globalThis.document, request, android = false }) {
+  if (android) return null
   if (kind === 'browser-local') return validSupportURL(doc?.querySelector?.('meta[name="arya-support-url"]')?.content, kind)
   if (kind !== 'http' || typeof request !== 'function') return null
   try { return validSupportURL((await request('/api/support-link'))?.url, kind) } catch { return null }
