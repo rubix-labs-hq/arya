@@ -35,6 +35,10 @@ Official Mac distributions include pinned Node.js 24.21.0 helpers for arm64 and 
 
 The browser setup uses a separately installed Node.js runtime, ffmpeg, ffprobe and Chrome. whisper.cpp and its model are optional separate installations. The Arya app uses Apple system frameworks. Subscription assistants and their CLIs remain separate tools and accounts. This notice does not grant redistribution rights for those tools, models or services. If any distribution adds them, inventory its exact payload and include its own notices before release.
 
+## Android app
+
+The Android app in `android/` opens the hosted browser editor in a Trusted Web Activity. Its package bundles [Android Browser Helper](https://github.com/GoogleChrome/android-browser-helper) 2.8.0 and the libraries Gradle resolves for it: AndroidX (including `androidx.browser` and `androidx.core`), Guava, Kotlin standard library and coroutines, JetBrains annotations, JSpecify and Error Prone annotations. All of them use the Apache License 2.0, whose text appears under htm below. `./gradlew :app:dependencies --configuration releaseRuntimeClasspath` in `android/` lists the exact versions.
+
 ## License texts
 
 ### Preact

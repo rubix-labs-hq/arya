@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { resolveSupportLink, validSupportURL } from '../web/ui/support-link.js'
+import { androidApp, resolveSupportLink, validSupportURL } from '../web/ui/support-link.js'
+import { readFile } from 'node:fs/promises'
 import supportRoutes, { SUPPORT_URL } from '../routes/support.mjs'
 
 const meta = content => ({ querySelector: selector => selector === 'meta[name="arya-support-url"]' && content !== undefined ? { content } : null })
@@ -53,4 +54,36 @@ test('only an https support page for the host channel is accepted', () => {
     'javascript:alert(1)', '', null, 42,
   ]) assert.equal(validSupportURL(bad, 'browser-local'), null, String(bad))
   assert.equal(validSupportURL(ok, 'native'), null)
+})
+
+const memory = () => { const values = new Map(); return { values, getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)) } }
+
+test('the Android Play app is flagged by its launch URL and keeps the flag for the tab', () => {
+  const storage = memory()
+  assert.equal(androidApp({ location: { search: '' }, storage }), false)
+  assert.equal(androidApp({ location: { search: '?app=ios' }, storage }), false)
+  assert.equal(androidApp({ location: { search: '?app=android' }, storage }), true)
+  assert.equal(androidApp({ location: { search: '' }, storage }), true, 'a reload without the query stays flagged')
+  assert.equal(androidApp({ location: { search: '' }, storage: memory() }), false, 'another tab is not flagged')
+  const broken = { getItem() { throw Error('blocked') }, setItem() { throw Error('blocked') } }
+  assert.equal(androidApp({ location: { search: '?app=android' }, storage: broken }), true)
+  assert.equal(androidApp({ location: { search: '' }, storage: broken }), false)
+  assert.equal(androidApp({ location: undefined, storage: null }), false)
+})
+
+test('the Android Play app never resolves a website payment link', async () => {
+  let asked = 0
+  const request = async () => { asked++; return { url: SUPPORT_URL } }
+  assert.equal(await resolveSupportLink({ kind: 'browser-local', document: meta('https://editwitharya.app/support/?channel=web-beta'), request, android: true }), null)
+  assert.equal(await resolveSupportLink({ kind: 'http', request, android: true }), null)
+  assert.equal(asked, 0)
+})
+
+test('the Android Play app hides store, download and tip links from the first paint', async () => {
+  const main = await readFile(new URL('../web/main.js', import.meta.url), 'utf8')
+  assert.match(main, /^import \{ androidApp \} from '\.\/ui\/support-link\.js'$/m)
+  assert.match(main, /document\.documentElement\.dataset\.app = 'android'/)
+  assert.match(main, /resolveSupportLink\(\{[^}]*android \}\)/)
+  const css = await readFile(new URL('../web/styles.css', import.meta.url), 'utf8')
+  for (const page of ['download', 'install']) assert.ok(css.includes(`:root[data-app="android"] a[href*="/${page}/"]`), page)
 })

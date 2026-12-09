@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.editwitharya",
+      "sha256_cert_fingerprints": [
+        "28:00:6D:A2:A3:D5:97:C7:EE:58:38:57:62:61:AA:D7:7F:21:19:70:75:7F:B1:7B:66:DA:02:D8:40:2B:21:A6"
+      ]
+    }
+  }
+]

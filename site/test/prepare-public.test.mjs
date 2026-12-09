@@ -108,6 +108,12 @@ test('the current repository packages with complete module and asset mappings', 
   const result = await preparePublicOutput({ outputRoot: join(root, 'output') })
   assert.ok(result.fileCount > 169); assert.equal(result.files.some(row => row.target === 'editor/index.html'), true)
   assert.equal(result.files.some(row => row.target === 'site.webmanifest'), true)
+  // The Android Play app verifies the site through Digital Asset Links, served as JSON without a redirect.
+  const links = JSON.parse(await readFile(join(root, 'output/.vercel/output/static/.well-known/assetlinks.json'), 'utf8'))
+  assert.equal(links[0].target.package_name, 'app.editwitharya')
+  assert.ok(links[0].target.sha256_cert_fingerprints.length > 0 && links[0].target.sha256_cert_fingerprints.every(value => /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(value)))
+  const linkRoute = JSON.parse(await readFile(join(root, 'output/.vercel/output/config.json'), 'utf8')).routes.find(route => route.src === '/\\.well-known/assetlinks\\.json')
+  assert.equal(linkRoute?.headers['Content-Type'], 'application/json')
   const editorHTML = await readFile(join(root, 'output/.vercel/output/static/editor/index.html'), 'utf8')
   assert.match(editorHTML, /<title>Arya Browser Editor \| Edit video in Chrome or Edge<\/title>/)
   assert.match(editorHTML, /<link rel="canonical" href="https:\/\/editwitharya\.app\/editor\/">/)

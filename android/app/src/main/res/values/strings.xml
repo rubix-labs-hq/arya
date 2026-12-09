@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="appName">Arya Video Editor</string>
+    <string name="launcherName">Arya</string>
+    <!-- app=android tells the editor it runs inside the Play app (no store or tip links). -->
+    <string name="launchUrl">https://editwitharya.app/editor/?app=android</string>
+    <string name="providerAuthority">app.editwitharya.fileprovider</string>
+    <string name="assetStatements" translatable="false">[{\"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": {\"namespace\": \"web\", \"site\": \"https://editwitharya.app\"}}]</string>
+</resources>

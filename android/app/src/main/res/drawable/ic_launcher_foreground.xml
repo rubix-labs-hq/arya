@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark from site/assets/brand/mark.svg, scaled into the adaptive icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.9"
+        android:scaleY="0.9"
+        android:translateX="24.75"
+        android:translateY="25.2">
+        <path
+            android:fillColor="#F2F0E9"
+            android:pathData="M7,54L28,10h10L17,54zM38,20l20,34H46L32,30z" />
+        <path
+            android:fillColor="#EFBC68"
+            android:pathData="M25,34h19l5,9H21z" />
+    </group>
+</vector>
