@@ -85,5 +85,5 @@ test('the Android Play app hides store, download and tip links from the first pa
   assert.match(main, /document\.documentElement\.dataset\.app = 'android'/)
   assert.match(main, /resolveSupportLink\(\{[^}]*android \}\)/)
   const css = await readFile(new URL('../web/styles.css', import.meta.url), 'utf8')
-  for (const page of ['download', 'install', 'support']) assert.ok(css.includes(`:root[data-app="android"] a[href*="/${page}/"]`), page)
+  for (const page of ['download', 'install']) assert.ok(css.includes(`:root[data-app="android"] a[href*="/${page}/"]`), page)
 })

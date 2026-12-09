@@ -1199,8 +1199,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, summary:focus-v
   .seg button:focus-visible, [role="tab"]:focus-visible, .menu-item:focus-visible, .tab-more-menu button:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
-/* The Android Play app (main.js sets data-app): Google Play allows no store, download or website
-   payment links, so links to those site pages are hidden. The surrounding text still reads on its own. */
+/* The Android Play app (main.js sets data-app): Google Play allows no other-store or download links,
+   so links to those site pages are hidden. main.js also skips the website tip link there. */
 :root[data-app="android"] a[href*="/download/"],
-:root[data-app="android"] a[href*="/install/"],
-:root[data-app="android"] a[href*="/support/"] { display: none !important; }
+:root[data-app="android"] a[href*="/install/"] { display: none !important; }
