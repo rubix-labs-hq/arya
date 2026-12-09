@@ -2,7 +2,8 @@
 """Compile recent-project presentation and the complete production bookmark store.
 
 Exact duplicate saved identities collapse. Unavailable storage retains its bookmark
-for retry, and reachable moved folders refresh their saved path.
+for retry, and reachable moved folders refresh their saved path. One folder under two
+spellings of its path is one entry.
 """
 from pathlib import Path
 import subprocess
@@ -60,6 +61,29 @@ check(survivors.map(\.path) == ["/tmp/alive", "/tmp/gone", "/tmp/new-name"], "un
 check(survivors[1] == gone, "unavailable storage keeps its complete saved bookmark for retry")
 check(survivors.last?.data == Data([12]), "moved folders keep refreshed bookmark bytes")
 check(survivors.last?.name == "new-name", "moved folders refresh their display name")
+// A bookmark resolves to the real path, so the same folder is saved under two spellings.
+let saved = [
+    recent("/private/tmp/project", 20), recent("/tmp/other", 21),
+    recent("/private/var/mobile/Containers/Data/Application/\(a)/Documents/Projects/Trip", 22),
+    recent("/Volumes/Work/project", 23),
+]
+check(ProjectBookmarks.forgetting("/tmp/project", in: saved).map(\.data) == [Data([21]), Data([22]), Data([23])], "a folder opened as /tmp replaces its /private/tmp entry")
+check(ProjectBookmarks.forgetting("/private/tmp/other/", in: saved).map(\.data) == [Data([20]), Data([22]), Data([23])], "a folder opened as /private/tmp replaces its /tmp entry")
+check(ProjectBookmarks.forgetting("/var/mobile/Containers/Data/Application/\(a)/Documents/Projects/Trip", in: saved).map(\.data) == [Data([20]), Data([21]), Data([23])], "an iPhone project opened as /var replaces its /private/var entry")
+check(ProjectBookmarks.forgetting("/Users/me/link", realPath: "/Volumes/Work/project", in: saved).map(\.data) == [Data([20]), Data([21]), Data([22])], "a folder opened through a symlink replaces the entry saved under its real path")
+check(ProjectBookmarks.forgetting("/tmp/projects", in: saved) == saved, "a folder whose name only starts the same is left alone")
+check(ProjectBookmarks.forgetting("/private/tmp", in: saved) == saved, "a parent folder is left alone")
+check(ProjectBookmarks.forgetting("/private/Volumes/Work/project", in: saved) == saved, "only the system's own /private links are treated as one folder")
+check(ProjectBookmarks.spelling("/private") == "/private" && ProjectBookmarks.spelling("/") == "/" && ProjectBookmarks.spelling("") == "/", "short paths keep their meaning")
+let doubled = ProjectBookmarks.surviving([
+    recent("/tmp/project", 30), recent("/private/tmp/project", 31), recent("/Volumes/Gone/project", 32),
+    recent("/Volumes/Gone/project", 33), recent("/tmp/old-spot", 34),
+]) { entry in
+    if entry.path.hasPrefix("/Volumes") { return nil }
+    return (URL(fileURLWithPath: "/private/tmp/project", isDirectory: true), entry.data)
+}
+check(doubled.map(\.data) == [Data([30]), Data([32]), Data([33])], "entries that now resolve to one folder keep the newest, and every unreachable entry stays")
+check(doubled.first?.path == "/private/tmp/project", "the entry that stays carries the resolved path")
 exit(failures == 0 ? 0 : 1)
 '''
 

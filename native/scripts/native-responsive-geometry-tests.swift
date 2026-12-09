@@ -200,6 +200,33 @@ check(NativeAssistantVisibility.replacedByTool(compactPanel: "assistant", next: 
 check(NativeAssistantLayout.draftLineHeight == 17, "The Mac measures the draft at its own body line; iOS builds, Mac Catalyst included, use 22")
 check(!NativeAssistantVisibility.afterCompactClose, "Closing the compact assistant clears the saved wide flag, so widening does not reopen it")
 
+// The composer's context chips: a 320-point pane leaves 288 points for the row, a 290-point pane 258.
+typealias Chip = NativeAssistantLayout.Chip
+func rowWidth(_ widths: [Double], spacing: Double = 6) -> Double { widths.reduce(0, +) + spacing * Double(max(0, widths.count - 1)) }
+let playhead = Chip(ideal: 144, minimum: 108, collapses: true)
+let fits = NativeAssistantLayout.chipWidths([Chip(ideal: 106, minimum: 78), playhead], available: 288, spacing: 6)
+check(fits == [106, 144], "A row that fits keeps every chip at its own width")
+let longName = NativeAssistantLayout.chipWidths([Chip(ideal: 186, minimum: 78), playhead], available: 288, spacing: 6)
+check(longName[1] == 108 && longName[0] == 174 && rowWidth(longName) <= 288, "A long clip name first costs the Playhead chip its word, then loses only the points still missing")
+let wordOnly = NativeAssistantLayout.chipWidths([Chip(ideal: 150, minimum: 78), playhead], available: 288, spacing: 6)
+check(wordOnly == [150, 108], "A name that fits once the Playhead chip drops its word is not cut")
+let pinned = NativeAssistantLayout.chipWidths([Chip(ideal: 240, minimum: 78), Chip(ideal: 96, minimum: 78), playhead], available: 288, spacing: 6)
+check(pinned[2] == 108 && pinned[1] == 84 && pinned[0] == 84 && rowWidth(pinned) <= 288, "Names are cut widest first, down to a shared cap")
+let shortKept = NativeAssistantLayout.chipWidths([Chip(ideal: 260, minimum: 78), Chip(ideal: 80, minimum: 78), playhead], available: 288, spacing: 6)
+check(shortKept[1] == 80 && shortKept[0] == 88 && rowWidth(shortKept) <= 288, "A short name keeps its exact width while a long one gives way")
+let rigid = NativeAssistantLayout.chipWidths([Chip(ideal: 150, minimum: 150), Chip(ideal: 200, minimum: 78), playhead], available: 258, spacing: 6)
+check(rigid[0] == 150 && rigid[1] == 78 && rigid[2] == 108 && rowWidth(rigid) > 258, "Every chip stops at its minimum, and only then is the row wider than the field")
+for available in stride(from: 0.0, through: 600, by: 7) {
+    let chips = [Chip(ideal: 61, minimum: 61), Chip(ideal: 233, minimum: 78), Chip(ideal: 131, minimum: 78), playhead, Chip(ideal: 90, minimum: 78)]
+    let widths = NativeAssistantLayout.chipWidths(chips, available: available, spacing: 6)
+    let floor = rowWidth(chips.map(\.minimum))
+    check(zip(widths, chips).allSatisfy { $0 >= $1.minimum && $0 <= $1.ideal } && rowWidth(widths) <= max(available, floor),
+          "At \(available) points every chip stays between its minimum and its own width, and the row fits whenever its shortest form does")
+}
+check(NativeAssistantLayout.chipWidths([Chip(ideal: .nan, minimum: -4), Chip(ideal: 90, minimum: .infinity)], available: 40, spacing: .nan) == [0, 40]
+      && NativeAssistantLayout.chipWidths([Chip(ideal: 90, minimum: 40)], available: .infinity, spacing: 6) == [90]
+      && NativeAssistantLayout.chipWidths([], available: 100, spacing: 6).isEmpty, "Widths that are not numbers and an empty row are handled")
+
 // One rule shows Web Editor and Reload Editor in the Mac's View menu and the workspace menu.
 check(!NativeDeveloperOptions.visible(optionHeld: false, webEditorInUse: false, developerDefault: false), "The developer entries are hidden by default")
 check(NativeDeveloperOptions.visible(optionHeld: true, webEditorInUse: false, developerDefault: false), "Option shows the developer entries")

@@ -63,6 +63,45 @@ enum NativeAssistantLayout {
         let editor = min(max(44, clean(preferredEditor)), rest * 0.6)
         return Regions(header: header, history: rest - editor, context: context, editor: editor, actions: actions, separator: separator)
     }
+
+    /// One context chip: the width it wants, the least it can take, and whether it gets there
+    /// in one step by swapping a word for an icon instead of cutting a name short.
+    struct Chip {
+        let ideal: Double
+        let minimum: Double
+        var collapses = false
+    }
+
+    /// Widths for the context chips on one line. Every chip keeps its own width while the row
+    /// fits. When it does not, a chip that can swap its word for an icon does so first, because
+    /// that loses nothing. Then the names are cut short, widest first, to a shared cap. The
+    /// result is wider than `available` only when every chip is already at its minimum.
+    static func chipWidths(_ chips: [Chip], available: Double, spacing: Double) -> [Double] {
+        func clean(_ value: Double) -> Double { value.isFinite ? max(0, value) : 0 }
+        let ideal = chips.map { clean($0.ideal) }
+        let minimum = zip(chips, ideal).map { min(clean($0.minimum), $1) }
+        var widths = ideal
+        guard available.isFinite else { return widths }
+        let budget = max(0, available) - clean(spacing) * Double(max(0, chips.count - 1))
+        var over = widths.reduce(0, +) - budget
+        for index in chips.indices where over > 0 && chips[index].collapses {
+            over -= widths[index] - minimum[index]
+            widths[index] = minimum[index]
+        }
+        guard over > 0 else { return widths }
+        let names = chips.indices.filter { !chips[$0].collapses && minimum[$0] < ideal[$0] }
+        let target = names.reduce(0) { $0 + ideal[$1] } - over
+        func total(_ cap: Double) -> Double { names.reduce(0) { $0 + max(minimum[$1], min(ideal[$1], cap)) } }
+        var low = 0.0, high = names.map { ideal[$0] }.max() ?? 0
+        for _ in 0..<40 {
+            let cap = (low + high) / 2
+            if total(cap) > target { high = cap } else { low = cap }
+        }
+        // A cut name lands on a whole point. A name that still fits keeps its exact width.
+        // `high` closes on the cap from above, so a cap that is already a whole point is kept.
+        for index in names { widths[index] = high >= ideal[index] ? ideal[index] : max(minimum[index], high.rounded(.down)) }
+        return widths
+    }
 }
 
 /// The one labelled way into the assistant: it reads like the start of a request and shows
@@ -213,6 +252,9 @@ struct NativeAssistantPanel: View {
     @State private var latestSpans: [String: ClosedRange<Double>] = [:]
 
     private var chipHeight: Double { max(Self.touch ? 44 : 26, scaledChipHeight) }
+    /// The least a name chip is cut to: room for its icon and about ten letters. A row that
+    /// needs less than this per name scrolls instead, so a name never shrinks to two letters.
+    private var chipNameFloor: Double { max(chipHeight * 3, scaledChipHeight * 4) }
     private var headerHeight: Double { max(Double(NativeEditorStyle.minimumControlHeight), Self.touch ? actionHeight : 0) }
     /// A phone on its side: the composer starts at one line so the conversation keeps its room.
     private var shortPane: Bool {
@@ -983,9 +1025,10 @@ struct NativeAssistantPanel: View {
     /// What Send attaches, as chips: the selection or timeline, the playhead, the input kind and
     /// any look reference. Send captures the selection again when pressed.
     private var contextRow: some View {
-        HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
+        // The row fits the composer whenever it can: the Playhead chip drops its word and long
+        // names are cut short before any chip leaves the field. Only a row whose shortest form
+        // is still too wide scrolls sideways.
+        let chips = NativeAssistantContextChips(spacing: 6) {
                     // First, so the reason Send is off is never scrolled out of the row.
                     if model.assistantDraft.count > assistant.inputCharacterLimit {
                         chip { Text("Too long: \(model.assistantDraft.count) of \(assistant.inputCharacterLimit)").monospacedDigit() }
@@ -995,6 +1038,7 @@ struct NativeAssistantPanel: View {
                     Button { inspectCurrentRequestContext() } label: {
                         chip { Label(contextLabel, systemImage: "scope").lineLimit(1) }
                     }.buttonStyle(.plain)
+                        .layoutValue(key: NativeAssistantChipNameFloor.self, value: chipNameFloor)
                         .foregroundStyle(model.selectedIDs.isEmpty ? NativeEditorStyle.text : NativeEditorStyle.accent)
                         .disabled(model.project == nil || model.renderPreviewBackendID == nil)
                         .help("Inspect the current selection and request context. Send captures the current selection again.")
@@ -1008,16 +1052,20 @@ struct NativeAssistantPanel: View {
                                 Image(systemName: "xmark").font(.caption2)
                             } }.overlay(Capsule().strokeBorder(NativeEditorStyle.accent.opacity(0.55)))
                         }.buttonStyle(.plain).accessibilityLabel("Remove attached \(pin.target.chipLabel)")
+                            .layoutValue(key: NativeAssistantChipNameFloor.self, value: chipNameFloor)
                     }
                     chip {
-                        HStack(spacing: 5) {
-                            // Beside the Too long chip the word gives way to an icon, so the count stays whole.
-                            if model.assistantDraft.count > assistant.inputCharacterLimit {
-                                Image(systemName: "timer").foregroundStyle(NativeEditorStyle.muted)
-                            } else { Text("Playhead").foregroundStyle(NativeEditorStyle.muted) }
-                            footerTimecode
+                        let short = HStack(spacing: 5) { Image(systemName: "timer").foregroundStyle(NativeEditorStyle.muted); footerTimecode }
+                        // Beside the Too long chip the word gives way to an icon, so the count stays whole.
+                        if model.assistantDraft.count > assistant.inputCharacterLimit { short }
+                        else {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 5) { Text("Playhead").foregroundStyle(NativeEditorStyle.muted).fixedSize(); footerTimecode }
+                                short
+                            }
                         }
                     }
+                        .layoutValue(key: NativeAssistantChipCollapses.self, value: true)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Playhead \(nativeTimecode(model.time, fps: model.fps))")
                     if model.assistantInputKind != "prompt" {
@@ -1030,9 +1078,14 @@ struct NativeAssistantPanel: View {
                         Button { model.lookReference = nil } label: {
                             chip { HStack(spacing: 4) { Label((reference as NSString).lastPathComponent, systemImage: "photo").lineLimit(1).truncationMode(.middle); Image(systemName: "xmark").font(.caption2) } }
                         }.buttonStyle(.plain).accessibilityLabel("Look reference \((reference as NSString).lastPathComponent). Remove")
+                            .layoutValue(key: NativeAssistantChipNameFloor.self, value: chipNameFloor)
                     }
-                }.padding(.horizontal, 7)
-            }.padding(.horizontal, 9)
+        }.padding(.horizontal, 7)
+        return HStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                chips
+                ScrollView(.horizontal, showsIndicators: false) { chips }
+            }.padding(.horizontal, 9).frame(maxWidth: .infinity, alignment: .leading)
             if showsKeyboardDone {
                 // The frame sits inside the label so the whole 44-point target is the button.
                 Button { draftFocused = false } label: {
@@ -1466,6 +1519,7 @@ struct NativeAssistantPanel: View {
     private var footerTimecode: some View {
         Text(nativeTimecode(model.time, fps: model.fps))
             .font(.system(size: 11, design: .monospaced)).foregroundStyle(NativeEditorStyle.muted).monospacedDigit()
+            .lineLimit(1).fixedSize()
     }
 
     private var canSendDraft: Bool {
@@ -1696,6 +1750,50 @@ struct NativeAssistantSentChip: View {
         .padding(.horizontal, 8).padding(.vertical, 3)
         .background(NativeEditorStyle.background, in: Capsule())
         .overlay { Capsule().stroke(NativeEditorStyle.line) }
+    }
+}
+
+/// A name chip's least width when the context row is short of room. Chips without it keep their width.
+struct NativeAssistantChipNameFloor: LayoutValueKey { static let defaultValue: CGFloat? = nil }
+/// Marks the chip that swaps its word for an icon before any name is cut short.
+struct NativeAssistantChipCollapses: LayoutValueKey { static let defaultValue = false }
+
+/// The composer's context chips on one line, at the widths `NativeAssistantLayout.chipWidths`
+/// gives for the width on offer. Asked for its own size it answers with the shortest form of
+/// the row, so `ViewThatFits` keeps the row in the field for as long as that form fits.
+struct NativeAssistantContextChips: Layout {
+    var spacing: CGFloat = 6
+
+    private func chips(_ subviews: Subviews) -> [NativeAssistantLayout.Chip] {
+        subviews.map { subview in
+            let ideal = Double(subview.sizeThatFits(.unspecified).width)
+            if subview[NativeAssistantChipCollapses.self] {
+                return .init(ideal: ideal, minimum: Double(subview.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width), collapses: true)
+            }
+            return .init(ideal: ideal, minimum: subview[NativeAssistantChipNameFloor.self].map { min(ideal, Double($0)) } ?? ideal)
+        }
+    }
+
+    private func widths(_ subviews: Subviews, available: CGFloat?) -> [Double] {
+        let chips = chips(subviews)
+        guard let available else { return chips.map { min($0.ideal, $0.minimum) } }
+        return NativeAssistantLayout.chipWidths(chips, available: Double(available), spacing: Double(spacing))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let widths = widths(subviews, available: proposal.width)
+        let height = zip(subviews, widths).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }.max() ?? 0
+        return CGSize(width: widths.reduce(0, +) + Double(spacing) * Double(max(0, widths.count - 1)), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths(subviews, available: bounds.width)) {
+            let proposal = ProposedViewSize(width: width, height: nil)
+            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: proposal)
+            // A name cut at a letter can end before its width does. The next chip follows the chip.
+            x += subview.sizeThatFits(proposal).width + spacing
+        }
     }
 }
 

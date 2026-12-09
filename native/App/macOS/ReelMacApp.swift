@@ -14,6 +14,15 @@ struct ReelMacApp: App {
     /// The same stored flag the editor reads, so the menu item names what it will do.
     @AppStorage("editor.layout.assistantVisible") private var assistantVisible = false
 
+    #if DEBUG
+    init() {
+        // AppKit reads a launch argument that follows a flag with no value as a file to open
+        // (the size in `--assistant-panel --window-size 1440x900`), and an app launched to open
+        // a file gets no window. The automation flags are never files.
+        UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
+    }
+    #endif
+
     var body: some Scene {
         Window("Arya", id: "main") {
             ContentView(session: session, openFolder: openFolder, newProject: newProject)

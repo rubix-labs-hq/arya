@@ -63,11 +63,33 @@ enum ProjectBookmarks {
 
     // BEGIN RECENT PROJECT SURVIVAL
     /// Refresh reachable folders after moves and retain unresolved bookmark bytes for retry.
+    /// Entries that now resolve to one folder are one project, so the first (newest) stays.
     static func surviving(_ recents: [Recent], resolve: (Recent) -> (url: URL, data: Data)?) -> [Recent] {
-        recents.map { recent in
+        var reached: Set<String> = []
+        return recents.compactMap { recent in
             guard let resolved = resolve(recent) else { return recent }
+            guard reached.insert(spelling(resolved.url.path)).inserted else { return nil }
             return Recent(id: resolved.url.path, name: resolved.url.lastPathComponent, path: resolved.url.path, data: resolved.data)
         }
+    }
+
+    /// The list without the entries for one folder. `realPath` is that folder with its symlinks
+    /// resolved, for a caller that can reach it.
+    static func forgetting(_ path: String, realPath: String? = nil, in recents: [Recent]) -> [Recent] {
+        let gone = Set([path, realPath].compactMap { $0 }.map(spelling))
+        return recents.filter { !gone.contains(spelling($0.path)) }
+    }
+
+    /// One spelling for a folder's path. A bookmark resolves to `/private/var/…` for a folder
+    /// that was opened as `/var/…` (and the same for `/tmp` and `/etc`), and comparing those as
+    /// text saved the same project again on every open. This reads no storage, so a saved path
+    /// on a disconnected drive costs nothing to compare.
+    static func spelling(_ path: String) -> String {
+        var parts = path.split(separator: "/")[...]
+        if parts.count > 1, parts.first == "private", ["var", "tmp", "etc"].contains(parts[parts.startIndex + 1]) {
+            parts = parts.dropFirst()
+        }
+        return "/" + parts.joined(separator: "/")
     }
     // END RECENT PROJECT SURVIVAL
 
@@ -78,7 +100,7 @@ enum ProjectBookmarks {
     /// Records a folder as most recent; returns the updated list.
     @discardableResult
     static func remember(_ url: URL) -> [Recent] {
-        var recents = load().filter { $0.path != url.path }
+        var recents = forgetting(url.path, realPath: url.resolvingSymlinksInPath().path, in: load())
         if let data = try? url.bookmarkData(options: createOptions, includingResourceValuesForKeys: nil, relativeTo: nil) {
             recents.insert(Recent(id: url.path, name: url.lastPathComponent, path: url.path, data: data), at: 0)
         }
@@ -87,7 +109,7 @@ enum ProjectBookmarks {
     }
 
     static func forget(_ recent: Recent) -> [Recent] {
-        let recents = load().filter { $0.path != recent.path }
+        let recents = forgetting(recent.path, in: load())
         save(recents)
         return recents
     }
