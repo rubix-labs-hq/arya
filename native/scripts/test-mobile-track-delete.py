@@ -66,7 +66,6 @@ source='import Foundation\n'+haptics+helpers+projections+controller+r'''
  init(_ session:EditorSession){self.session=session}
  func receive(_ event:String,_ text:String){}
  func emitHaptic(_ kind:NativeHapticKind?){}
- func noteCommittedEdit(before: [String: Any]?, previousVersion: Int, reply: [String: Any]) { }
  __REAL_MODEL_DISPATCH__
 }
 @main struct Checks {

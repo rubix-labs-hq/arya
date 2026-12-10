@@ -85,6 +85,7 @@ final class NativeMobileExport: ObservableObject {
     }
 
     func start(session: EditorSession, body: [String: Any]) async throws -> [String: Any] {
+        session.nativeEditor.cancelReviewOpportunity()
         guard !starting, !pending else {
             // A running export also counts as pending here; only an interrupted one needs Resume or Discard.
             throw ReelBackend.APIError(starting || running || worker != nil || !fallbackJobs.isEmpty
@@ -134,6 +135,7 @@ final class NativeMobileExport: ObservableObject {
 
     func resume() {
         guard canResume, let request else { return }
+        session?.nativeEditor.cancelReviewOpportunity()
         guard canRunExport else { message = "Return to Arya to resume the export."; return }
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: request.id)
         running = true; worker = Task { await run(request, task: nil) }

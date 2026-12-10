@@ -814,14 +814,11 @@ final class NativeEditorModel: ObservableObject {
     /// The optional tip card. Set only by `confirmExportFeedback` after a successful export.
     @Published var supportPromptVisible = false
     private var supportPromptTask: Task<Void, Never>?
-    var hasPendingSupportPrompt: Bool { supportPromptTask != nil }
-    /// Incremented when App Store builds may request a system rating: after a successful export
-    /// (`confirmExportFeedback`) or at a calm moment in a second meaningful session (`noteCommittedEdit`).
-    @Published var reviewRequestToken = 0
-    /// Which moment the latest `reviewRequestToken` belongs to, so the view re-checks the same path.
-    private(set) var reviewRequestTrigger: ReviewPromptTrigger = .export
-    private var reviewPromptTask: Task<Void, Never>?
-    private var sessionReviewTask: Task<Void, Never>?
+    #if os(iOS)
+    /// A short opportunity to finish reading the export result and dismiss Deliver.
+    @Published private(set) var reviewDeadline: ContinuousClock.Instant?
+    func cancelReviewOpportunity() { reviewDeadline = nil }
+    #endif
     @Published var busy = false
     @Published var missingMediaRestoreRequest: NativeMissingMediaRestoreRequest?
     @Published private(set) var restoringMediaSource: String?
@@ -1041,21 +1038,19 @@ final class NativeEditorModel: ObservableObject {
     func confirmExportFeedback(_ job: [String: Any]) {
         let kind = hapticPolicy.exportUpdate(job)
         emitHaptic(kind)
-        if kind == nil, job["kind"] as? String == "export", ["failed", "cancelled"].contains(job["state"] as? String ?? "") {
-            // No rating request follows a failed or cancelled export, and a pending one is dropped.
-            NativeReviewPromptLedger.failedExport()
-            reviewPromptTask?.cancel(); reviewPromptTask = nil
-            sessionReviewTask?.cancel(); sessionReviewTask = nil
+        #if os(iOS)
+        if job["kind"] as? String == "export", ["failed", "cancelled"].contains(job["state"] as? String ?? "") {
+            reviewDeadline = nil
         }
+        #endif
         guard kind == .success else { return }
-        // Every successful export counts toward the rating prompt's minimum use, even when the tip card takes this one.
-        NativeReviewPromptLedger.successfulExport()
-        // The tip card waits a moment so the export message is read first.
         let showSupport = NativeSupportPromptLedger.successfulExport()
+        #if os(iOS)
+        let video = NativeReviewPromptLedger.successfulExport(output: job.string("output"))
+        reviewDeadline = video && !showSupport && !supportPromptVisible && supportPromptTask == nil
+            ? ContinuousClock.now.advanced(by: .seconds(15)) : nil
+        #endif
         if showSupport {
-            reviewPromptTask?.cancel()
-            reviewPromptTask = nil
-            sessionReviewTask?.cancel(); sessionReviewTask = nil
             supportPromptTask?.cancel()
             supportPromptTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(1.2))
@@ -1063,55 +1058,17 @@ final class NativeEditorModel: ObservableObject {
                 self.supportPromptTask = nil
                 self.supportPromptVisible = true
             }
-            return
-        }
-        let supportActive = supportPromptVisible || supportPromptTask != nil
-        if NativeReviewPromptLedger.canRequest(.export, supportPromptActive: supportActive) {
-            reviewPromptTask?.cancel()
-            sessionReviewTask?.cancel(); sessionReviewTask = nil
-            reviewPromptTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled, let self else { return }
-                self.reviewPromptTask = nil
-                guard !self.supportPromptVisible, self.supportPromptTask == nil else { return }
-                self.reviewRequestTrigger = .export
-                self.reviewRequestToken &+= 1
-            }
         }
     }
 
-    /// Call after an edit the person made returns. A committed change to a timeline that holds
-    /// at least one clip makes this launch a meaningful session. In the second such session a
-    /// rating request may follow once the editor has been calm for a few seconds; each later
-    /// edit restarts that wait, so it never lands mid-edit.
-    func noteCommittedEdit(before: [String: Any]?, previousVersion: Int, reply: [String: Any]) {
-        if !NativeReviewPromptLedger.meaningfulThisSession {
-            guard NativeHapticPolicy.committedEdit(before: before, previousVersion: previousVersion, reply: reply) != nil,
-                  tracks.contains(where: { !$0.clips.isEmpty }) else { return }
-            NativeReviewPromptLedger.meaningfulEdit()
-        }
-        // A pending export request goes first.
-        guard reviewPromptTask == nil else { return }
-        let supportActive = supportPromptVisible || supportPromptTask != nil
-        guard NativeReviewPromptLedger.canRequest(.meaningfulSession, supportPromptActive: supportActive) else { return }
-        sessionReviewTask?.cancel()
-        sessionReviewTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, let self else { return }
-            self.sessionReviewTask = nil
-            guard self.calmForReview else { return }
-            self.reviewRequestTrigger = .meaningfulSession
-            self.reviewRequestToken &+= 1
-        }
-    }
-
-    /// Nothing is playing, scrubbing, loading or exporting, and no tip card or task sheet is up.
+    #if os(iOS)
     var calmForReview: Bool {
-        !busy && !playing && !scrubbing && !showingSource && !previewing && mediaImportRequest == nil
-            && !supportPromptVisible && supportPromptTask == nil
+        !busy && !playing && !scrubbing && !showingSource && !previewing && !rendering && renderError == nil
+            && mediaImportRequest == nil && !supportPromptVisible && supportPromptTask == nil
             && (mobilePanel.map { NativeCompactWorkspaceRouting.inlineWorkspaces.contains($0) } ?? true)
             && !jobs.contains { !["done", "failed", "cancelled"].contains($0["state"] as? String ?? "") }
     }
+    #endif
 
     func isMissingMedia(_ asset: NativeAsset) -> Bool {
         guard let file = try? mediaURL(asset.id) else { return true }
@@ -1189,8 +1146,9 @@ final class NativeEditorModel: ObservableObject {
         timelineClipboard = nil; clipboardEditing = false; clipboardTaskID = nil
         hapticPolicy.reset()
         supportPromptTask?.cancel(); supportPromptTask = nil; supportPromptVisible = false
-        reviewPromptTask?.cancel(); reviewPromptTask = nil
-        sessionReviewTask?.cancel(); sessionReviewTask = nil
+        #if os(iOS)
+        reviewDeadline = nil
+        #endif
         time = 0; frame = nil; metalFrame = nil; clearScopes(); hdrScopes = false; renderError = nil; rendering = false
         displayedTime = nil; displayedPreviewID = nil; displayedVersion = nil; displayedRevision = nil; displayedComposition = nil; displayedFolder = nil; displayedGeneration = nil; scrubbing = false; paintedFrames = 0
         jobs = []; capabilities = [:]; status = ""; busy = false
@@ -1311,9 +1269,6 @@ final class NativeEditorModel: ObservableObject {
             if feedback, self.generation == context, self.composition == sourceComposition {
                 self.emitHaptic(NativeHapticPolicy.committedEdit(before: before, previousVersion: previousVersion, reply: reply))
             }
-            if self.generation == context, self.composition == sourceComposition {
-                self.noteCommittedEdit(before: before, previousVersion: previousVersion, reply: reply)
-            }
         }
     }
     // BEGIN CONFIRMED MARKER COMMIT
@@ -1336,7 +1291,6 @@ final class NativeEditorModel: ObservableObject {
             throw ReelBackend.APIError("The marker change did not return a confirmed receipt. Refresh the project before trying again.")
         }
         emitHaptic(NativeHapticPolicy.committedEdit(before: before, previousVersion: capture.version, reply: reply))
-        noteCommittedEdit(before: before, previousVersion: capture.version, reply: reply)
     }
     // END CONFIRMED MARKER COMMIT
     func update(_ clip: NativeClip, _ fields: [String: Any]) { edit(["op": "update", "id": clip.id, "set": fields]) }
@@ -1560,7 +1514,6 @@ final class NativeEditorModel: ObservableObject {
                 return "The project changed before the edit finished."
             }
             emitHaptic(NativeHapticPolicy.committedEdit(before: before, previousVersion: previousVersion, reply: reply))
-            noteCommittedEdit(before: before, previousVersion: previousVersion, reply: reply)
             return nil
         } catch {
             status = error.localizedDescription
