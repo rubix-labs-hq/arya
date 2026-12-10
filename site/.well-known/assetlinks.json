@@ -5,6 +5,8 @@
       "namespace": "android_app",
       "package_name": "app.editwitharya",
       "sha256_cert_fingerprints": [
+        "52:F3:92:B6:23:BF:1D:65:32:CB:3C:71:E2:01:AB:E0:16:CE:64:87:EF:F0:5D:31:9E:EE:25:0D:EF:95:66:67",
+        "0D:C8:4C:F1:DF:2D:E2:8E:EC:E8:FC:E8:51:E9:89:24:CF:6C:C4:55:B2:FE:24:C6:35:6F:6B:86:D1:79:E7:C4",
         "28:00:6D:A2:A3:D5:97:C7:EE:58:38:57:62:61:AA:D7:7F:21:19:70:75:7F:B1:7B:66:DA:02:D8:40:2B:21:A6"
       ]
     }
