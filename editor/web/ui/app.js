@@ -97,6 +97,7 @@ function TopBar() {
     return action()
   }
   const hosted = host.kind === 'browser-local'
+  const android = hosted && (s.androidApp === true || globalThis.document?.documentElement?.dataset?.app === 'android')
   // The same rule as the panel: only the native host carries its status in the capabilities.
   const assistant = assistantState(s.assistantStatus ?? (s.caps?.host === 'native' ? s.caps.assistant : null))
   const working = assistantActivity(s.claude, { pending: s.assistantSharingReviewOpen === true }).active
@@ -139,10 +140,10 @@ function TopBar() {
       <button class="ghost settings-entry" aria-haspopup="dialog" title="Settings (⌘,)" disabled=${s.assistantSharingReviewOpen === true} onClick=${() => openActionDialog(() => set({ settingsOpen: true }))}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1z"/><circle cx="12" cy="12" r="3"/></svg><span class="action-label">Settings</span></button>
       <button type="button" class="ghost compact-actions-done" onClick=${closeActions}>Close actions</button>
       </div></div>
-      <span class="topbar-sep before-assistant" aria-hidden="true"></span>
+      ${android ? null : html`<span class="topbar-sep before-assistant" aria-hidden="true"></span>
       <button type="button" id="ask-arya" class=${`assistant-entry ${s.chatOpen ? 'on' : ''}${hosted ? ' hosted' : ''}`} data-state=${!hosted && s.connected && working ? 'working' : !hosted && assistantLabel === 'Failed' ? 'failed' : !hosted && s.connected && assistant.ready ? 'ready' : 'idle'} aria-controls=${s.chatOpen ? 'editor-assistant' : undefined} disabled=${s.assistantSharingReviewOpen === true} onClick=${openAssistant}>
         <${Icon} name="assistant" /><span class="assistant-entry-label">${hosted ? 'Assistant' : 'Ask Arya'}</span>${hosted ? null : html`<span class="assistant-entry-hint" aria-hidden="true">to edit or explain</span>`}<span class="assistant-entry-state"><i aria-hidden="true"></i><span class="assistant-entry-word">${assistantLabel}${s.refs.length ? ` · ${s.refs.length} attached` : ''}</span></span>${hosted ? null : html`<kbd aria-hidden="true">/</kbd>`}
-      </button>
+      </button>`}
       ${/* Shown only when the editor loses its server, so a dot beside Assistant never reads as AI status. */ s.connected ? null : html`<span class="conn" role="status" aria-label="Disconnected from the Arya server" title="Disconnected from the Arya server"></span>`}
       </div>
     </div>
@@ -399,6 +400,7 @@ function App() {
     const interval = setInterval(poll, checkingAssistant ? 1000 : 4000)
     return () => clearInterval(interval)
   }, [checkingAssistant])
+  const android = host.kind === 'browser-local' && (s.androidApp === true || globalThis.document?.documentElement?.dataset?.app === 'android')
   const page = !s.project ? html`<${Welcome} />` :
     s.page === 'edit' ? html`<${EditPage} />` :
     s.page === 'color' ? html`<${ColorPage} />` :
@@ -413,7 +415,7 @@ function App() {
       ${host.kind === 'browser-local' ? html`<${BrowserWorkspace} />` : null}
       <main class="main">
         ${page}
-        ${s.chatOpen ? html`<${Divider} field="chat" label="Resize assistant panel" reverse=${true} /><${ChatPanel} />` : null}
+        ${s.chatOpen && !android ? html`<${Divider} field="chat" label="Resize assistant panel" reverse=${true} /><${ChatPanel} />` : null}
       </main>
       ${s.showKeys && !s.assistantSharingReviewOpen ? html`<${KeysSheet} />` : null}
       ${s.settingsOpen && !s.assistantSharingReviewOpen ? html`<${Settings} />` : null}

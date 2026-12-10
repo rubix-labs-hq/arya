@@ -48,6 +48,7 @@ export const store = {
   source: null, // { src, in, out, t }
   viewerMode: 'timeline',
   caps: {},
+  androidApp: globalThis.document?.documentElement?.dataset?.app === 'android',
   settingsOpen: false,
   settingsOtherWays: false, // the assistant panel's "Other ways to connect" opens that Settings section expanded
   chatCollapsed: false, // the phone sheet reduced to a one-line bar; kept in memory only

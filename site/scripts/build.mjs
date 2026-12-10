@@ -325,7 +325,7 @@ pages.push(['404', 'Page not found | Arya', 'Return to Arya, see available downl
 // collapses when site.mjs runs (a 0.09 layout shift on every page). site.mjs marks data-nav once the menu works;
 // if it never does (module failed), the page falls back to the always-visible navigation on load.
 // prepare-public.mjs hashes this exact text into the marketing content security policy.
-const navBootstrap = `<script>document.documentElement.classList.add('has-navigation');addEventListener('load',function(){var d=document.documentElement;if(!d.dataset.nav)d.classList.remove('has-navigation')})</script>`;
+const navBootstrap = `<script>document.documentElement.classList.add('has-navigation');if(/(?:^\\?|&)app=android(?:&|$)/.test(location.search))document.documentElement.dataset.app='android';addEventListener('load',function(){var d=document.documentElement;if(!d.dataset.nav)d.classList.remove('has-navigation')})</script>`;
 // Preload the exact URL the stylesheet requests, or the browser fetches the font twice.
 const font = '/assets/fonts/manrope-latin.woff2';
 // Safari on iPhone and iPad shows its own banner for the live App Store release. Nothing is shown before release.
