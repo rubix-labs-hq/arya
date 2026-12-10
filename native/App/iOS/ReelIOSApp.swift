@@ -89,6 +89,54 @@ private struct NativeMobileProjectPicker: View {
     }
 }
 
+/// The session ID lasts one launch, including all its windows. Only the App Store target builds this ledger.
+@MainActor
+enum NativeReviewPromptLedger {
+    private static let key = "review.prompt.state"
+    private static let session = UUID().uuidString
+    private static var paywalls = 0
+    private static var dismissedPaywall = false
+    private static let suppressed = ReviewPromptPolicy.suppressed(
+        arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment
+    )
+
+    static func paywallOpened() { paywalls += 1 }
+    static func paywallClosed(purchased: Bool) {
+        paywalls = max(0, paywalls - 1)
+        if !purchased { dismissedPaywall = true }
+    }
+
+    private static var state: ReviewPromptState {
+        ReviewPromptPolicy.decode(UserDefaults.standard.data(forKey: key))
+    }
+
+    private static func save(_ state: ReviewPromptState) -> Bool {
+        guard let data = try? JSONEncoder().encode(state) else { return false }
+        UserDefaults.standard.set(data, forKey: key)
+        return true
+    }
+
+    static func successfulExport(output: String) -> Bool {
+        guard !suppressed, NativeProStore.shared.isProductionAppStore else { return false }
+        var state = state
+        guard ReviewPromptPolicy.recordVideoExport(&state, session: session, succeeded: true, output: output) else { return false }
+        return save(state)
+    }
+
+    /// Claim and invoke synchronously on the main actor so two windows cannot spend the same request.
+    static func requestIfEligible(_ request: () -> Void) {
+        let store = NativeProStore.shared
+        guard !suppressed, store.isProductionAppStore, !store.isBusy, store.pendingIntent == nil,
+              paywalls == 0, !dismissedPaywall,
+              let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return }
+        var state = state
+        let now = Date()
+        guard ReviewPromptPolicy.canRequest(state: state, session: session, now: now, version: version) else { return }
+        ReviewPromptPolicy.recordRequest(&state, now: now, version: version)
+        if save(state) { request() }
+    }
+}
+
 @main
 struct ReelIOSApp: App {
     @UIApplicationDelegateAdaptor(NativeMobileAppDelegate.self) private var appDelegate

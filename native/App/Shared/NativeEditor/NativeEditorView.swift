@@ -310,6 +310,7 @@ struct NativeEditorView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
+    @ObservedObject private var reviewExport = NativeMobileExport.shared
     @Environment(\.requestReview) private var requestReview
     #elseif os(macOS)
     @Environment(\.openSettings) private var openSettings
@@ -442,17 +443,12 @@ struct NativeEditorView: View {
             }
             .animation(reduceMotion ? nil : .spring(duration: 0.35), value: model.supportPromptVisible)
             #if os(iOS)
-            .onChange(of: model.reviewRequestToken) { _, _ in
-                let trigger = model.reviewRequestTrigger
-                // The export path may land while the phone Deliver sheet is still open; the
-                // session path waits for the editor itself to be calm with no sheet up.
-                let calm = trigger == .export || (model.calmForReview && !libraryVisible && !settingsVisible && !feedbackVisible)
-                guard scenePhase == .active, calm,
-                      !model.supportPromptVisible,
-                      !model.hasPendingSupportPrompt,
-                      NativeReviewPromptLedger.canRequest(trigger, supportPromptActive: false) else { return }
-                NativeReviewPromptLedger.recordRequest()
-                requestReview()
+            .task(id: idleReviewDeadline) {
+                guard let deadline = idleReviewDeadline, ContinuousClock.now < deadline else { return }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guard !Task.isCancelled, idleReviewDeadline == deadline, ContinuousClock.now <= deadline,
+                      Self.reviewWindowIsClear else { return }
+                NativeReviewPromptLedger.requestIfEligible { requestReview() }
             }
             #endif
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -698,6 +694,24 @@ struct NativeEditorView: View {
             }
         )
     }
+
+    #if os(iOS)
+    private var idleReviewDeadline: ContinuousClock.Instant? {
+        guard scenePhase == .active, session.error == nil, model.calmForReview,
+              !reviewExport.starting, !reviewExport.running, !reviewExport.pending,
+              !libraryVisible, !settingsVisible, !feedbackVisible else { return nil }
+        return model.reviewDeadline
+    }
+
+    /// Parent and child views can also present alerts, pickers and purchase sheets.
+    /// Skip ambiguous multi-window presentations.
+    private static var reviewWindowIsClear: Bool {
+        let active = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+        guard active.count == 1, let root = active[0].keyWindow?.rootViewController else { return false }
+        return root.presentedViewController == nil
+    }
+    #endif
 
     private func compactTaskBinding(assistantDocked: Bool = false) -> Binding<NativePanel?> {
         let presented = model.mobilePanel

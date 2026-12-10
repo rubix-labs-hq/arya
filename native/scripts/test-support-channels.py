@@ -98,6 +98,21 @@ mac_spec = spec.split('\n  Reel:\n', 1)[1].split('\n  Reel iOS:\n', 1)[0]
 check(FLAG in mac_spec and spec.count(FLAG) == 1, 'XcodeGen sets the flag on the Mac target only')
 check('Distribution requires a Developer ID Application signature.' in text(native / 'scripts/release.py'), 'The flagged Mac target ships only through the Developer ID release script')
 
+# Both store schemes use Reel iOS. Direct Mac sources may mention StoreKit only in an iOS branch.
+check('ReelIOSApp.swift in Sources' in sources_phase('Reel iOS')
+      and 'ReelIOSApp.swift in Sources' not in sources_phase('Reel'), 'Review ledger belongs to App Store editions')
+for directory in ('App/Shared', 'App/macOS', 'ReelKit/Sources'):
+    for path in (native / directory).rglob('*.swift'):
+        ios = []
+        for number, line in enumerate(text(path).splitlines(), 1):
+            s = line.strip()
+            if s.startswith('#if '): ios.append(s == '#if os(iOS)')
+            elif s.startswith('#elseif '): ios[-1] = s == '#elseif os(iOS)'
+            elif s == '#else': ios[-1] = False
+            elif s == '#endif': ios.pop()
+            elif re.search(r'\b(import StoreKit|requestReview|SKStoreReviewController)\b', s):
+                check(any(ios), f'{path.relative_to(root)}:{number} compiles StoreKit in direct Mac')
+
 # 5. Browser editors: the link comes from the server route or the hosted publish step.
 route = text(editor / 'routes/support.mjs')
 check("SUPPORT_URL = 'https://editwitharya.app/support/?channel=local-editor'" in route, 'Local editor channel URL')

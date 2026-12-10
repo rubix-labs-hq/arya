@@ -1,5 +1,7 @@
 import ReelKit
+#if os(iOS)
 import StoreKit
+#endif
 import SwiftUI
 
 // BEGIN SUPPORT PROMPT VIEW
@@ -39,74 +41,6 @@ enum NativeSupportPromptLedger {
         var state = SupportPromptPolicy.decode(defaults.data(forKey: key))
         SupportPromptPolicy.record(choice, in: &state)
         if let data = SupportPromptPolicy.encode(state) { defaults.set(data, forKey: key) }
-    }
-}
-
-/// Saves App Store rating prompt state and decides when to trigger Apple's system prompt.
-@MainActor
-enum NativeReviewPromptLedger {
-    static let key = "review.prompt.state"
-
-    static var channelAvailable: Bool {
-        #if os(iOS)
-        return NativeProStore.shared.isProductionAppStore
-        #else
-        return false
-        #endif
-    }
-
-    /// Facts about this launch that are never saved. The random ID identifies one process launch.
-    static var current = ReviewPromptSession(id: UUID().uuidString)
-    static var session: String { current.id }
-    /// Set after this launch is counted as meaningful, so later edits skip the saved state.
-    private(set) static var meaningfulThisSession = false
-
-    /// Call once for each export the person started that finished with a file.
-    static func successfulExport(now: Date = Date(), defaults: UserDefaults = .standard) {
-        guard !NativeSupportPromptLedger.suppressed else { return }
-        ReviewPromptPolicy.exportFinished(&current, succeeded: true)
-        var state = ReviewPromptPolicy.decode(defaults.data(forKey: key))
-        ReviewPromptPolicy.recordSuccessfulExport(&state, now: now, session: session)
-        if let data = ReviewPromptPolicy.encode(state) { defaults.set(data, forKey: key) }
-    }
-
-    /// Call when an export the person started failed or was cancelled.
-    static func failedExport() {
-        ReviewPromptPolicy.exportFinished(&current, succeeded: false)
-    }
-
-    /// Call after a committed timeline edit by the person while the timeline holds media.
-    /// Counts this launch once; later calls in the same launch do nothing.
-    static func meaningfulEdit(defaults: UserDefaults = .standard) {
-        guard !meaningfulThisSession, !NativeSupportPromptLedger.suppressed else { return }
-        meaningfulThisSession = true
-        var state = ReviewPromptPolicy.decode(defaults.data(forKey: key))
-        guard ReviewPromptPolicy.recordMeaningfulSession(&state, session: session) else { return }
-        if let data = ReviewPromptPolicy.encode(state) { defaults.set(data, forKey: key) }
-    }
-
-    /// The Arya Pro paywall appeared. No review request while it is on screen.
-    static func paywallOpened() { ReviewPromptPolicy.paywallOpened(&current) }
-
-    /// The Arya Pro paywall closed. Without a purchase, no review request for the rest of this launch.
-    static func paywallClosed(purchased: Bool) { ReviewPromptPolicy.paywallClosed(&current, purchased: purchased) }
-
-    static func canRequest(_ trigger: ReviewPromptTrigger, supportPromptActive: Bool, now: Date = Date(),
-                           defaults: UserDefaults = .standard, bundle: Bundle = .main) -> Bool {
-        guard !NativeSupportPromptLedger.suppressed else { return false }
-        let version = (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
-        let state = ReviewPromptPolicy.decode(defaults.data(forKey: key))
-        return ReviewPromptPolicy.canRequest(
-            state: state, now: now, version: version, session: current, trigger: trigger,
-            channelAvailable: channelAvailable, supportPromptActive: supportPromptActive
-        )
-    }
-
-    static func recordRequest(now: Date = Date(), defaults: UserDefaults = .standard, bundle: Bundle = .main) {
-        let version = (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
-        var state = ReviewPromptPolicy.decode(defaults.data(forKey: key))
-        ReviewPromptPolicy.recordRequest(&state, now: now, version: version)
-        if let data = ReviewPromptPolicy.encode(state) { defaults.set(data, forKey: key) }
     }
 }
 
