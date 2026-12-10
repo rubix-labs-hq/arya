@@ -87,6 +87,9 @@ test('Ask Arya is outside More and reports one status word for setup, ready, run
     autoPreview: { ok: false, blocked: [{ reason: 'The model catalog needs a refresh.' }] } } }, 'Not set up')
   const hosted = nodes(shell(project, 'browser-local').TopBar()).find(node => node.props?.id === 'ask-arya')
   assert.match(text(hosted), /^AssistantMac app$/)
+  const androidTree = nodes(shell(project, 'browser-local', () => {}, { androidApp: true }).TopBar())
+  assert.equal(androidTree.find(node => node.props?.id === 'ask-arya'), undefined, 'Android TWA hides the Mac-app Assistant button')
+  assert.equal(androidTree.some(node => cls(node, 'before-assistant')), false, 'Android TWA omits the assistant separator')
 })
 
 test('Ask Arya opens and focuses the composer and keeps sharing review in control', () => {

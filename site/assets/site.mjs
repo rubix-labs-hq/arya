@@ -1,4 +1,5 @@
 import { contributionAmount, checkoutDestination, releaseDestination, safeDestination } from './config.mjs';
+const isAndroidApp = typeof location !== 'undefined' && /(?:^\?|&)app=android(?:&|$)/.test(String(location.search || ''));
 const menuButton = document.querySelector('.menu-button');
 const menu = document.querySelector('#site-nav');
 const navigationHeader = document.querySelector('.header-inner');
@@ -169,7 +170,7 @@ if (currentDownload) currentDownload.href = '#release-state';
 const slowCheck = currentDownload ? setTimeout(() => { currentDownload.textContent = 'Checking release…'; }, 400) : 0;
 const configController=new AbortController();
 const configTimeout=setTimeout(()=>configController.abort(),8000);
-const configLoad=fetch('/config.json',{cache:'no-store',signal:configController.signal}).then(async response=>{
+const configLoad=isAndroidApp ? Promise.resolve(null) : fetch('/config.json',{cache:'no-store',signal:configController.signal}).then(async response=>{
   if(!response.ok)throw new Error('Configuration unavailable');
   const loaded=await response.json();
   if (typeof loaded?.release?.ready !== 'boolean' || typeof loaded?.release?.notarized !== 'boolean' ||
@@ -375,7 +376,7 @@ if (feedbackForm) {
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        feedbackState.textContent = result.message || 'Could not send feedback right now. Please try again or use the GitHub issue tracker below.';
+        feedbackState.textContent = result.message || (isAndroidApp ? 'Could not send feedback right now. Please try again or email hello@pulsarcampaigns.app.' : 'Could not send feedback right now. Please try again or use the GitHub issue tracker below.');
         feedbackState.classList.add('error');
         return;
       }
@@ -384,7 +385,7 @@ if (feedbackForm) {
         ? `Thanks. Your feedback was sent (reference ${result.id}).`
         : 'Thanks. Your feedback was sent.';
     } catch {
-      feedbackState.textContent = 'Could not reach the feedback server. Please try again or use the GitHub issue tracker below.';
+      feedbackState.textContent = isAndroidApp ? 'Could not reach the feedback server. Please try again or email hello@pulsarcampaigns.app.' : 'Could not reach the feedback server. Please try again or use the GitHub issue tracker below.';
       feedbackState.classList.add('error');
     } finally {
       feedbackSubmit.disabled = false;
@@ -411,7 +412,7 @@ if (railLinks.length && typeof IntersectionObserver === 'function') {
 
 // Privacy-preserving device detection in memory only (no storage, cookies or network calls).
 // Highlights the matching edition on /download/ and prioritizes the right primary CTA for iPad and non-Mac visitors.
-if (typeof navigator !== 'undefined' && document.documentElement?.dataset) {
+if (!isAndroidApp && typeof navigator !== 'undefined' && document.documentElement?.dataset) {
   const ua = String(navigator.userAgent || '');
   const plat = String(navigator.platform || '');
   const touch = Number(navigator.maxTouchPoints || 0);
@@ -432,4 +433,135 @@ if (typeof navigator !== 'undefined' && document.documentElement?.dataset) {
     badge.textContent = 'Recommended for your device';
     editionHead.prepend(badge);
   }
+}
+
+// Android Play app (Trusted Web Activity) opens /editor/?app=android and reaches /help/?app=android
+// from Settings > Send feedback. Keep the app session free of Apple App Store, Mac download, install
+// and tip links while preserving Android-appropriate help, feedback and legal pages.
+if (isAndroidApp) {
+  if (document.documentElement?.dataset) document.documentElement.dataset.app = 'android';
+  for (const selector of [
+    '.header-assistant', '.menu-button', '#site-nav', '.header-download',
+    '.site-footer .footer-grid', '.hero-brew', '[data-brew-row]',
+    '#mobile-action', '#release-action', '#contribution-form', '#access-form', '#access-form-area',
+  ]) {
+    document.querySelectorAll(selector).forEach(node => node.remove?.());
+  }
+  const headerBrand = document.querySelector('.site-header .brand');
+  if (headerBrand) {
+    headerBrand.setAttribute('href', '/editor/?app=android');
+    headerBrand.setAttribute('aria-label', 'Back to Arya editor');
+  }
+  if (navigationHeader && !navigationHeader.querySelector?.('.android-back-editor')) {
+    const back = document.createElement('a');
+    back.className = 'button small secondary android-back-editor';
+    back.setAttribute('href', '/editor/?app=android');
+    back.textContent = 'Back to editor';
+    navigationHeader.append?.(back);
+  }
+  const footerBottom = document.querySelector('.site-footer .footer-bottom');
+  if (footerBottom) {
+    const spans = footerBottom.querySelectorAll?.('span') ?? [];
+    if (spans.length > 1) spans[spans.length - 1]?.remove?.();
+    if (!footerBottom.querySelector?.('.android-footer-nav')) {
+      const legalNav = document.createElement('nav');
+      legalNav.className = 'android-footer-nav';
+      legalNav.setAttribute('aria-label', 'Help and legal');
+      const currentPath = String(location.pathname || '');
+      for (const [href, label] of [
+        ['/help/', 'Help and feedback'],
+        ['/privacy/', 'Privacy policy'],
+        ['/terms/', 'Terms of use'],
+      ]) {
+        const item = document.createElement('a');
+        item.setAttribute('href', `${href}?app=android`);
+        item.textContent = label;
+        if (currentPath === href || currentPath === href.slice(0, -1)) item.setAttribute('aria-current', 'page');
+        legalNav.append?.(item);
+      }
+      footerBottom.append?.(legalNav);
+    }
+  }
+  const onHelpPage = /^\/help\/?$/.test(String(location.pathname || ''));
+  if (onHelpPage) {
+    const lead = document.querySelector('.page-hero .lead');
+    if (lead) lead.textContent = 'Import, playback, saving and export help for Arya on Android.';
+    const exportOpt = document.querySelector('#feedback-category option[value="export"]');
+    if (exportOpt) exportOpt.textContent = 'Export';
+    const platformSelect = document.querySelector('#feedback-platform');
+    if (platformSelect) {
+      const opt = document.createElement('option');
+      opt.setAttribute('value', 'android');
+      opt.value = 'android';
+      opt.textContent = 'Android app';
+      platformSelect.replaceChildren(opt);
+      platformSelect.value = 'android';
+    }
+    const importHeading = document.getElementById('import');
+    const importCopy = importHeading?.nextElementSibling;
+    if (importCopy) importCopy.textContent = 'Add media from your device storage using Import Media. Keep the original files available until importing finishes.';
+    const saveHeading = document.getElementById('save');
+    const saveNative = saveHeading?.nextElementSibling;
+    const saveBrowser = saveNative?.nextElementSibling;
+    if (saveNative && saveBrowser) {
+      saveNative.remove?.();
+      const code = document.createElement('code');
+      code.textContent = '.arya';
+      saveBrowser.replaceChildren(
+        document.createTextNode('Your projects stay in local storage on this device. Export a '),
+        code,
+        document.createTextNode(' backup before clearing app data or switching devices.'),
+      );
+    }
+    const exportHeading = document.getElementById('export');
+    const exportCopy = exportHeading?.nextElementSibling;
+    if (exportCopy) {
+      const deliver = document.createElement('strong');
+      deliver.textContent = 'Deliver';
+      exportCopy.replaceChildren(
+        document.createTextNode('Open '),
+        deliver,
+        document.createTextNode(', choose a format and destination, and check the available space. Exports check every media file used on the timeline or in compositions, while unused files in Media do not block an export. Wait for export to finish before closing Arya or moving the file.'),
+      );
+    }
+    const contactHeading = document.getElementById('contact');
+    if (contactHeading) {
+      contactHeading.textContent = 'Email support';
+      const contactToc = document.querySelector('.article-aside a[href="#contact"]');
+      if (contactToc) contactToc.textContent = 'Email support';
+      const contactCopy = contactHeading.nextElementSibling;
+      if (contactCopy) {
+        const mail = document.createElement('a');
+        mail.setAttribute('href', 'mailto:hello@pulsarcampaigns.app');
+        mail.textContent = 'hello@pulsarcampaigns.app';
+        contactCopy.replaceChildren(
+          document.createTextNode('Need direct help? Email '),
+          mail,
+          document.createTextNode(' with the steps to reproduce the problem and your Android device model. Remove private media from attachments.'),
+        );
+      }
+    }
+  }
+  const allowedAndroidPaths = new Set(['/help/', '/privacy/', '/terms/', '/editor/']);
+  document.querySelectorAll('a[href]').forEach(anchor => {
+    const raw = String(anchor.getAttribute('href') || '').trim();
+    if (!raw || raw.startsWith('#') || raw.startsWith('mailto:')) return;
+    let rel = raw;
+    if (rel.startsWith('https://editwitharya.app/')) rel = rel.slice('https://editwitharya.app'.length);
+    if (!rel.startsWith('/')) {
+      anchor.remove?.();
+      return;
+    }
+    const hashIndex = rel.indexOf('#');
+    const hash = hashIndex >= 0 ? rel.slice(hashIndex) : '';
+    const beforeHash = hashIndex >= 0 ? rel.slice(0, hashIndex) : rel;
+    const queryIndex = beforeHash.indexOf('?');
+    const rawPath = queryIndex >= 0 ? beforeHash.slice(0, queryIndex) : beforeHash;
+    const normalized = rawPath.endsWith('/') ? rawPath : `${rawPath}/`;
+    if (allowedAndroidPaths.has(normalized)) {
+      anchor.setAttribute('href', `${normalized}?app=android${hash}`);
+    } else {
+      anchor.remove?.();
+    }
+  });
 }

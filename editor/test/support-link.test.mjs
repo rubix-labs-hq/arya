@@ -79,11 +79,19 @@ test('the Android Play app never resolves a website payment link', async () => {
   assert.equal(asked, 0)
 })
 
-test('the Android Play app hides store, download and tip links from the first paint', async () => {
+test('the Android Play app hides store, download, tip and Mac-app assistant surfaces from the first paint', async () => {
   const main = await readFile(new URL('../web/main.js', import.meta.url), 'utf8')
   assert.match(main, /^import \{ androidApp \} from '\.\/ui\/support-link\.js'$/m)
   assert.match(main, /document\.documentElement\.dataset\.app = 'android'/)
   assert.match(main, /resolveSupportLink\(\{[^}]*android \}\)/)
   const css = await readFile(new URL('../web/styles.css', import.meta.url), 'utf8')
-  for (const page of ['download', 'install']) assert.ok(css.includes(`:root[data-app="android"] a[href*="/${page}/"]`), page)
+  for (const selector of ['#ask-arya', '.topbar-sep.before-assistant', '#editor-assistant', 'a[href*="/download/"]', 'a[href*="/install/"]', 'a[href*="apps.apple.com"]']) {
+    assert.ok(css.includes(`:root[data-app="android"] ${selector}`), selector)
+  }
+  const settings = await readFile(new URL('../web/ui/settings.js', import.meta.url), 'utf8')
+  assert.ok(settings.includes("href=${android ? '/help/?app=android#feedback' : 'https://editwitharya.app/help/#feedback'}"), 'Android Settings propagates ?app=android to Send feedback')
+  assert.ok(settings.includes("useState(android ? 'workspace' : 'assistant')"), 'Android Settings opens on Workspace instead of the Mac-only Assistant stub')
+  const app = await readFile(new URL('../web/ui/app.js', import.meta.url), 'utf8')
+  assert.ok(app.includes('${android ? null : html`<span class="topbar-sep before-assistant"'), 'TopBar omits the Mac-app Assistant button in Android mode')
+  assert.ok(app.includes('${s.chatOpen && !android ? html`'), 'App never renders the hosted Mac-app assistant panel in Android mode')
 })

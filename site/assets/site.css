@@ -693,3 +693,31 @@ td{color:var(--soft)}
 @media(forced-colors:active) and (max-width:1100px){
   .page-rail a[aria-current=true]{border-left:0;border-bottom:3px solid Highlight}
 }
+/* Android Play app (Trusted Web Activity): hide cross-platform store, Mac download, install and tip surfaces before first paint */
+html[data-app=android] .header-assistant,
+html[data-app=android] .menu-button,
+html[data-app=android] .nav,
+html[data-app=android] .header-download,
+html[data-app=android] .site-footer .footer-grid,
+html[data-app=android] .site-footer .footer-bottom>span:last-child,
+html[data-app=android] .hero-brew,
+html[data-app=android] [data-brew-row],
+html[data-app=android] #mobile-action,
+html[data-app=android] #release-action,
+html[data-app=android] #contribution-form,
+html[data-app=android] a[href*="apps.apple.com"],
+html[data-app=android] a[href*="/download/"],
+html[data-app=android] a[href*="/install/"],
+html[data-app=android] a[href*="/support/"],
+html[data-app=android] a[href*="/mac/"],
+html[data-app=android] a[href*="/ios/"],
+html[data-app=android] a[href*="/ai-editor/"],
+html[data-app=android] a[href*="/compare/"],
+html[data-app=android] a[href*="/shorts/"],
+html[data-app=android] a[href*="/figma/"],
+html[data-app=android] a[href*="/project/"],
+html[data-app=android] a[href$=".dmg"],
+html[data-app=android] a[href*="github.com"]{display:none!important}
+html[data-app=android] .android-footer-nav{display:flex;flex-wrap:wrap;gap:4px 18px}
+html[data-app=android] .android-footer-nav a{display:inline-flex;align-items:center;min-height:44px;color:var(--muted);text-decoration:none;font-size:.9375rem}
+html[data-app=android] .android-footer-nav a:hover,html[data-app=android] .android-footer-nav a[aria-current=page]{color:var(--paper);text-decoration:underline;text-underline-offset:4px}

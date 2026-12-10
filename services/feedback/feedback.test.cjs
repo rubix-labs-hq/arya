@@ -175,3 +175,29 @@ test('returns 502 on upstream Resend failure', async () => {
   assert.equal(res.status, 502);
   assert.equal(JSON.parse(res.body).error, 'delivery_failed');
 });
+
+test('accepts android platform feedback and forwards it to hello@pulsarcampaigns.app by default', async () => {
+  const sent = [];
+  const handler = createHandler({
+    resendApiKey: 're_test_key',
+    fetchImpl: async (_url, init) => {
+      sent.push(JSON.parse(init.body));
+      return { ok: true, status: 200 };
+    },
+    log: () => {},
+    generateId: () => 'fb_android1',
+  });
+  const res = makeRes();
+  await handler(makeReq({
+    headers: { origin: 'https://editwitharya.app' },
+    body: JSON.stringify({
+      category: 'bug',
+      platform: 'android',
+      message: 'Timeline zoom works smoothly on Pixel.',
+    }),
+  }), res);
+  assert.equal(res.status, 200);
+  assert.deepEqual(sent[0].to, ['hello@pulsarcampaigns.app']);
+  assert.match(sent[0].subject, /^\[Arya Feedback\]\[bug\]\[android\]/);
+  assert.match(sent[0].text, /Platform: android/);
+});

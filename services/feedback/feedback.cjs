@@ -17,6 +17,7 @@ const CATEGORY_LABELS = {
   other: 'Feedback',
 };
 const PLATFORMS = new Set([
+  'android',
   'ios',
   'ipados',
   'mac-app-store',
