@@ -257,3 +257,4 @@ jobs:
           name: arya-local-archive
           path: build/ci-release/Arya.zip
           if-no-files-found: error
+          retention-days: 7
