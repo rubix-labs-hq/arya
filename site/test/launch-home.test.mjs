@@ -43,6 +43,9 @@ test('the capture note names the captured version and only says a download diffe
   const both = nativeCaptureNote({ native, releaseReady: true, version: '1.0.7', mobileURL: 'https://apps.apple.com/app/id1', mobileVersion: '1.0.5' });
   assert.ok(both.endsWith('The current downloads are Arya 1.0.7 for Mac and Arya 1.0.5 for iPhone and iPad. Screens in those versions can differ.'));
 
+  const matching = nativeCaptureNote({ native, releaseReady: true, version: '1.0.7', mobileURL: 'https://apps.apple.com/app/id1', mobileVersion: '1.0.7' });
+  assert.ok(matching.endsWith('The current download is Arya 1.0.7 for Mac, iPhone and iPad. Screens in that version can differ.'));
+
   const one = nativeCaptureNote({ native, releaseReady: true, version: '1.0.7', mobileURL: 'https://apps.apple.com/app/id1', mobileVersion: '1.1.0' });
   assert.ok(one.endsWith('The current download is Arya 1.0.7 for Mac. Screens in that version can differ.'));
 
@@ -370,16 +373,16 @@ test('videos omit invalid loading attributes and download checksum helpers follo
   assert.doesNotMatch(unreleased.download, /Arya-null\.dmg/);
 });
 
-test('shipped App Store release renders live iOS 1.4.9 and Mac App Store 1.4.1 copy, campaign attribution, and workflow highlights', () => {
-  // App Store iOS 1.4.9 (25) went live on 2026-12-08; Mac App Store 1.4.1 (17) is Ready for Sale.
-  assert.equal(shipped.mobileRelease.version, '1.4.9');
-  assert.equal(shipped.mobileRelease.build, '25');
+test('shipped App Store release renders live iOS 1.4.10 and Mac App Store 1.4.1 copy, campaign attribution, and workflow highlights', () => {
+  // App Store iOS 1.4.10 (29) went live on 2026-12-09; Mac App Store 1.4.1 (17) is Ready for Sale.
+  assert.equal(shipped.mobileRelease.version, '1.4.10');
+  assert.equal(shipped.mobileRelease.build, '29');
   assert.equal(shipped.mobileRelease.providerToken, '127784283');
   assert.equal(shipped.mobileRelease.pro, true);
   assert.equal(shipped.macAppStoreRelease.version, '1.4.1');
   assert.equal(shipped.macAppStoreRelease.build, '17');
   assert.equal(shipped.macAppStoreRelease.pro, true);
-  assert.match(text(live.download), /App Store iPhone and iPad · Version 1\.4\.9 In the App Store edition, editing and 1080p export are free/);
+  assert.match(text(live.download), /App Store iPhone and iPad · Version 1\.4\.10 In the App Store edition, editing and 1080p export are free/);
   assert.match(text(live.download), /Mac App Store · Version 1\.4\.1\. The same free tier and Arya Pro as on iPhone and iPad\./);
   assert.ok(live.download.includes('pt=127784283&amp;ct=site-download&amp;mt=8'));
   const home = text(live.home);
