@@ -744,3 +744,16 @@ test('the copies dialog offers Discard only for copies no Undo state uses', asyn
   assert.match(source, /'\/api\/browser\/copies\/discard', \{ paths: discardable\.slice\(index, index \+ 1000\)\.map\(row => row\.path\) \}/)
   assert.match(source, /because Undo or Redo can still use/)
 })
+
+test('downloads of untyped files get a binary type so Android Chrome keeps the .arya name', async () => {
+  const f = fixture(), clicks = [], previous = globalThis.document
+  globalThis.document = { createElement: () => ({ click() { clicks.push({ href: this.href, name: this.download }) }, remove() {} }), body: { appendChild() {} } }
+  try {
+    f.backend.download(new File(['backup'], 'Journey.arya'), 'Journey.arya')
+    f.backend.download(new File(['movie'], 'cut.mp4', { type: 'video/mp4' }), 'cut.mp4')
+  } finally { globalThis.document = previous }
+  assert.deepEqual(clicks.map(click => click.name), ['Journey.arya', 'cut.mp4'])
+  const [backup, movie] = clicks.map(click => f.urls.get(click.href))
+  assert.equal(backup.type, 'application/octet-stream'); assert.equal(await backup.text(), 'backup')
+  assert.equal(movie.type, 'video/mp4'); assert.equal(movie.name, 'cut.mp4')
+})
