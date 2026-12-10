@@ -127,7 +127,9 @@ export function nativeCaptureNote({ native, shown = null, releaseReady = false, 
   const differing = [];
   if (releaseReady && minorVersion(version) !== minorVersion(native.version)) differing.push(`Arya ${version} for Mac`);
   if (mobileURL && minorVersion(mobileVersion) !== minorVersion(native.version)) differing.push(`Arya ${mobileVersion} for iPhone and iPad`);
-  const current = differing.length === 2
+  const current = differing.length === 2 && version === mobileVersion
+    ? ` The current download is Arya ${version} for Mac, iPhone and iPad. Screens in that version can differ.`
+    : differing.length === 2
     ? ` The current downloads are ${differing.join(' and ')}. Screens in those versions can differ.`
     : differing.length === 1 ? ` The current download is ${differing[0]}. Screens in that version can differ.` : '';
   return `Captured from Arya ${native.version} on ${devices}, ${native.captured}, with the ${listed(projects)} sample project${projects.length > 1 ? 's' : ''}.${media ? ` ${media}` : ''}${current}`;
