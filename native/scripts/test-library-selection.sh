@@ -23,7 +23,7 @@ extract() {
 } > "$TEST_DIR/ReelKitSubset.swift"
 sed '/^import ReelKit$/d' "$NATIVE_DIR/App/Shared/NativeEditor/NativeLibraryModel.swift" > "$TEST_DIR/NativeLibraryModel.swift"
 cp "$SCRIPT_DIR/library-selection-tests.swift" "$TEST_DIR/main.swift"
-swiftc -module-cache-path "$TEST_DIR/module-cache" "$KIT_DIR/JSON.swift" "$TEST_DIR/ReelKitSubset.swift" \
+swiftc -module-cache-path "$TEST_DIR/module-cache" "$KIT_DIR/JSON.swift" "$KIT_DIR/ProjectFolder.swift" "$TEST_DIR/ReelKitSubset.swift" \
     "$TEST_DIR/NativeLibraryModel.swift" \
     "$NATIVE_DIR/App/Shared/NativeEditor/NativeSelectionAIContext.swift" \
     "$TEST_DIR/main.swift" -o "$TEST_DIR/library-selection-tests"
