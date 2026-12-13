@@ -40,8 +40,10 @@ extension ReelMetalRenderer {
         let range = b.object("range").isEmpty ? p.object("range") : b.object("range")
         let from = b.number("from", range.number("in")), to = b.number("to", range.number("out", try core.duration(project: project)))
         let fps = b.number("fps", p.number("fps", 30))
-        guard from.isFinite && to.isFinite && to > from && fps.isFinite && fps > 0 && fps <= 240 else { throw ReelRenderingError("invalid export range or frame rate") }
-        let frames = max(1, Int(((to - from) * fps).rounded()))
+        guard from.isFinite && to.isFinite && from >= 0 && to > from && to - from <= 3600 && fps.isFinite && fps > 0 && fps <= 240 else { throw ReelRenderingError("invalid export range or frame rate") }
+        let rawFrames = ((to - from) * fps).rounded()
+        guard rawFrames.isFinite && rawFrames >= 0 && rawFrames <= 864_000 else { throw ReelRenderingError("invalid export range or frame rate") }
+        let frames = max(1, Int(rawFrames))
         var paths = Set<String>()
         if !b.string("preset", "h264-high").hasPrefix("audio-"), projectHasLUT(p) {
             if frames <= 240 {
@@ -71,7 +73,7 @@ extension ReelMetalRenderer {
         let preset = b.string("preset", "h264-high"), range = b.object("range").isEmpty ? p.object("range") : b.object("range")
         let from = b.number("from", range.number("in")), to = b.number("to", range.number("out", try core.duration(project: project)))
         let fps = b.number("fps", p.number("fps", 30)), width = b.int("width", p.int("width", 1920))
-        guard from.isFinite && to.isFinite && to > from && fps.isFinite && fps > 0 && fps <= 240 && width >= 2 && width <= 16384 else { throw ReelRenderingError("invalid export range, frame rate or width") }
+        guard from.isFinite && to.isFinite && from >= 0 && to > from && to - from <= 3600 && fps.isFinite && fps > 0 && fps <= 240 && width >= 2 && width <= 8192 else { throw ReelRenderingError("invalid export range, frame rate or width") }
         let hdr = try NativeHDR.transfer(b)
         let hdrPeak = b.number("maxLuminance", 1000)
         if hdr != nil {
@@ -98,13 +100,17 @@ extension ReelMetalRenderer {
         defer { publication.cleanup() }
         let sources = try NativeExportSources.capture(project: project, folder: folder)
         let part = publication.part
-        let frames = max(1, Int(((to - from) * fps).rounded()))
+        let rawFrames = ((to - from) * fps).rounded()
+        guard rawFrames.isFinite && rawFrames >= 0 && rawFrames <= 864_000 else { throw ReelRenderingError("invalid export range or frame rate") }
+        let frames = max(1, Int(rawFrames))
         if preset == "png-seq" {
             try FileManager.default.createDirectory(at: folder.output(part.path), withIntermediateDirectories: true)
             for i in 0..<frames {
                 try Task.checkCancellation()
                 let frame = try await render(project: project, at: from + Double(i) / fps, width: width)
-                try writeImage(frame.cgImage(), to: part.appendingPathComponent(String(format: "frame_%05d.png", i + 1)), type: UTType.png.identifier)
+                try autoreleasepool {
+                    try writeImage(frame.cgImage(), to: part.appendingPathComponent(String(format: "frame_%05d.png", i + 1)), type: UTType.png.identifier)
+                }
                 progress(Double(i + 1) / Double(frames))
             }
         } else if preset == "gif" {
@@ -113,7 +119,9 @@ extension ReelMetalRenderer {
             for i in 0..<frames {
                 try Task.checkCancellation()
                 let frame = try await render(project: project, at: from + Double(i) / fps, width: width)
-                CGImageDestinationAddImage(destination, try frame.cgImage(), [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 1 / fps, kCGImagePropertyGIFUnclampedDelayTime: 1 / fps]] as CFDictionary)
+                try autoreleasepool {
+                    CGImageDestinationAddImage(destination, try frame.cgImage(), [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 1 / fps, kCGImagePropertyGIFUnclampedDelayTime: 1 / fps]] as CFDictionary)
+                }
                 progress(Double(i + 1) / Double(frames))
             }
             _ = try folder.output(part.path)
@@ -129,14 +137,24 @@ extension ReelMetalRenderer {
                 let pWidth = p.number("width", 1920), pHeight = p.number("height", 1080)
                 guard pWidth.isFinite, pHeight.isFinite, pWidth > 0, pHeight > 0 else { throw ReelRenderingError("invalid project dimensions") }
                 let expectedHeight = Double(width) * pHeight / pWidth
-                let height = b.int("height", max(2, Int((expectedHeight / 2).rounded()) * 2))
-                guard height >= 2 && height <= 16384 else { throw ReelRenderingError("invalid export height") }
+                guard expectedHeight.isFinite, expectedHeight >= 2, expectedHeight <= 8192 else { throw ReelRenderingError("invalid export height") }
+                let defaultHeight = max(2, min(8192, Int((expectedHeight / 2).rounded()) * 2))
+                let height = b.int("height", defaultHeight)
+                guard height >= 2 && height <= 8192 else { throw ReelRenderingError("invalid export height") }
                 if b["height"] != nil, abs(Double(height) - expectedHeight) > 1.5 {
                     throw ReelRenderingError("custom export height must match the project aspect ratio")
                 }
                 exportHeight = height
                 var settings: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: width, AVVideoHeightKey: height, AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]]
-                if !preset.hasPrefix("prores") { settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: b.int("bitrate", max(1_000_000, width * height * (preset == "h264-web" ? 4 : 8))), AVVideoExpectedSourceFrameRateKey: fps, AVVideoMaxKeyFrameIntervalKey: max(1, Int(fps * 2))] }
+                if !preset.hasPrefix("prores") {
+                    let defaultBitrate = min(500_000_000, max(1_000_000, width * height * (preset == "h264-web" ? 4 : 8)))
+                    let requestedBitrate = b["bitrate"] != nil ? b.number("bitrate", Double(defaultBitrate)) : Double(defaultBitrate)
+                    guard requestedBitrate.isFinite, requestedBitrate >= 100_000, requestedBitrate <= 500_000_000 else {
+                        throw ReelRenderingError("invalid export bitrate")
+                    }
+                    let bitrate = Int(requestedBitrate.rounded())
+                    settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: bitrate, AVVideoExpectedSourceFrameRateKey: fps, AVVideoMaxKeyFrameIntervalKey: max(1, Int((fps * 2).rounded()))]
+                }
                 if let hdr { settings = try NativeHDR.settings(settings, transfer: hdr, body: b) }
                 guard writer.canApply(outputSettings: settings, forMediaType: .video) else { throw ReelRenderingError("\(preset) encoding is unavailable on this device") }
                 let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings); input.expectsMediaDataInRealTime = false
@@ -189,8 +207,10 @@ extension ReelMetalRenderer {
                                 try await Task.sleep(nanoseconds: 1_000_000)
                             }
                             if let audioError = audioFailure.error { throw audioError }
-                            let buffer = try hdr.map { try NativeHDR.encode(frame.pixelBuffer, transfer: $0, maximum: hdrMaximum, context: hdrContext, alpha: preset == "prores-4444") } ?? frame.pixelBuffer
-                            guard adaptor.append(buffer, withPresentationTime: CMTime(seconds: Double(i) / fps, preferredTimescale: 600000)) else { throw audioFailure.error ?? writer.error ?? ReelRenderingError("native encoder rejected frame \(i)") }
+                            try autoreleasepool {
+                                let buffer = try hdr.map { try NativeHDR.encode(frame.pixelBuffer, transfer: $0, maximum: hdrMaximum, context: hdrContext, alpha: preset == "prores-4444", pool: adaptor.pixelBufferPool) } ?? frame.pixelBuffer
+                                guard adaptor.append(buffer, withPresentationTime: CMTime(seconds: Double(i) / fps, preferredTimescale: 600000)) else { throw audioFailure.error ?? writer.error ?? ReelRenderingError("native encoder rejected frame \(i)") }
+                            }
                             progress(Double(i + 1) / Double(frames))
                         }
                         video.markAsFinished()

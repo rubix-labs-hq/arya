@@ -62,11 +62,36 @@ final class AssistantHistoryBackendTests: XCTestCase {
         try Data(JSON.object([("version", 1), ("messages", .array(rows))]).text.utf8).write(to: folder.dotDir.appendingPathComponent("assistant-chat.json"))
         let backend = try ReelBackend(folder: folder, coreScript: Support.core()) { _, _ in }
         try await backend.start()
-        let project = parse(try await backend.handleAssistant(method: "GET", path: "/api/project", body: nil).text)
-        let visible = project["chat"] as? [[String: Any]] ?? []
-        XCTAssertEqual(visible.count, 100); XCTAssertEqual(visible.first?["text"] as? String, "Message 100")
+        let local = parse(try await backend.handle(method: "GET", path: "/api/project", body: nil).text)
+        let localVisible = local["chat"] as? [[String: Any]] ?? []
+        XCTAssertEqual(localVisible.count, 100); XCTAssertEqual(localVisible.first?["text"] as? String, "Message 100")
+        let assistant = parse(try await backend.handleAssistant(method: "GET", path: "/api/project", body: nil).text)
+        let assistantVisible = assistant["chat"] as? [[String: Any]] ?? []
+        XCTAssertEqual(assistantVisible.count, 12); XCTAssertEqual(assistantVisible.first?["text"] as? String, "Message 188")
+        XCTAssertEqual(assistant["chatEarlier"] as? Int, 188)
         let retained = parse(try await backend.assistantHistorySnapshot().text)
         XCTAssertEqual((retained["messages"] as? [Any])?.count, 200)
+        await backend.stop()
+    }
+
+    func testAssistantProjectReadTruncatesLongChatMessagesBelowToolCap() async throws {
+        let root = try Support.tempFolder("assistant-history-truncate")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = ProjectFolder(root: root)
+        let longText = String(repeating: "x", count: 5000)
+        let rows: [JSON] = (0..<50).map { .object([("role", "user"), ("text", .string(longText)), ("at", .int($0))]) }
+        try FileManager.default.createDirectory(at: folder.dotDir, withIntermediateDirectories: true)
+        try Data(JSON.object([("version", 1), ("messages", .array(rows))]).text.utf8).write(to: folder.dotDir.appendingPathComponent("assistant-chat.json"))
+        let backend = try ReelBackend(folder: folder, coreScript: Support.core()) { _, _ in }
+        try await backend.start()
+        let response = try await backend.handleAssistant(method: "GET", path: "/api/project", body: nil)
+        XCTAssertLessThan(response.text.utf8.count, 64 * 1024)
+        let fields = parse(response.text)
+        let chat = fields["chat"] as? [[String: Any]] ?? []
+        XCTAssertEqual(chat.count, 12)
+        XCTAssertEqual(fields["chatEarlier"] as? Int, 38)
+        XCTAssertEqual((chat.first?["text"] as? String)?.count, 1500)
+        XCTAssertEqual(chat.first?["more"] as? Int, 3500)
         await backend.stop()
     }
 

@@ -82,6 +82,7 @@ public actor ReelBackend {
     private var version = 0
     private var projectGeneration = UUID()
     private var recoveryStore: NativeProjectRecovery.Store?
+    private var foreignPublisher: NativeProjectRecovery.ForeignPublisher?
     private var restorationRootIdentity: (device: Int32, inode: UInt64)?
     private var lastText = ""
     private var projectFileLoaded = false
@@ -99,7 +100,16 @@ public actor ReelBackend {
     private var subscribed = false
     private var watcher: DispatchSourceTimer?
     private var lastStat: (Date?, Int64) = (nil, -1)
-    private var uploads: [String: URL] = [:]
+    private struct StagedUpload {
+        let stage: URL
+        let targetName: String
+        var bytes: Int64
+        let device: dev_t
+        let inode: ino_t
+    }
+    private static let defaultUploadByteLimit: Int64 = 64 * 1024 * 1024 * 1024
+    private var uploadByteLimit: Int64 = defaultUploadByteLimit
+    private var uploads: [String: StagedUpload] = [:]
     private struct DirectExportWrite {
         let generation: UUID
         let version: Int
@@ -191,6 +201,8 @@ public actor ReelBackend {
         for cancel in directProcessingCancellations.values { cancel() }
         // Worker epilogues retain ownership and release admission after actual exit.
         directExportWrites.removeAll()
+        for staged in uploads.values { removeStagedUpload(staged) }
+        uploads.removeAll()
         for job in jobs where job.state == "running" || job.state == "queued" {
             fail(job, "the project was closed")
         }
@@ -962,11 +974,16 @@ public actor ReelBackend {
         try requireWritableProject()
         try validateCurrentProcessing()
         let text = try core.fileText(project: next)
-        let store = try recoveryStorage()
+        let publisher: any NativeProjectPublisher
+        do {
+            publisher = try recoveryStorage()
+        } catch is NativeProjectRecovery.ForeignFolder {
+            publisher = try foreignPublicationStorage()
+        }
         let expected = projectFilePresent ? Data(lastText.utf8) : nil
-        let expectedIdentity = try store.currentRead()
+        let expectedIdentity = try publisher.currentRead()
         guard expectedIdentity?.data == expected else { throw APIError("The project changed before saving. Refresh or reopen it.") }
-        let warnings = try NativeProjectPersistence.replace(Data(text.utf8), store: store, expected: expected, expectedIdentity: expectedIdentity, preserveOriginal: false, fileAccess: projectFileAccess,
+        let warnings = try NativeProjectPersistence.replace(Data(text.utf8), store: publisher, expected: expected, expectedIdentity: expectedIdentity, preserveOriginal: false, fileAccess: projectFileAccess,
             admission: { try self.requireRecoveryWriteAdmission(); try admission?() }, validate: core.validateRecoveryProject)
         if let project, history {
             rememberProject(project)
@@ -993,6 +1010,12 @@ public actor ReelBackend {
         let store = try NativeProjectRecovery.Store(folder: folder)
         recoveryStore = store
         return store
+    }
+    private func foreignPublicationStorage() throws -> NativeProjectRecovery.ForeignPublisher {
+        if let foreignPublisher { try foreignPublisher.requireIdentity(); return foreignPublisher }
+        let publisher = try NativeProjectRecovery.ForeignPublisher(folder: folder)
+        foreignPublisher = publisher
+        return publisher
     }
     private func requireRecoveryWriteAdmission() throws {
         try requireOpen(); try writeAdmission()
@@ -1077,9 +1100,44 @@ public actor ReelBackend {
             let local = try await handle(method: method, path: path, body: body)
             guard case .object(let pairs) = local else { throw APIError("Project context is unavailable.") }
             let visible = jobs.filter { !$0.assistantLocalOnly }.suffix(20).map(\.json)
-            value = .object(pairs.map { $0.0 == "jobs" ? ("jobs", .array(visible)) : $0 })
+            let allChat = assistantChatHistory?.messages ?? []
+            let chatLimit = 12
+            let charLimit = 1500
+            let recentChat = allChat.suffix(chatLimit).map { Self.truncateAssistantChatMessage($0, maxChars: charLimit) }
+            let chatEarlier = max(0, allChat.count - chatLimit)
+            var projected = pairs.map { key, item -> (String, JSON) in
+                if key == "jobs" { return ("jobs", .array(visible)) }
+                if key == "chat" { return ("chat", .array(recentChat)) }
+                return (key, item)
+            }
+            projected.append(("chatEarlier", .int(chatEarlier)))
+            value = .object(projected)
         } else { value = try await handle(method: method, path: path, body: body) }
         return try AssistantToolOutput.project(value, path: path)
+    }
+
+    private nonisolated static func truncateAssistantChatMessage(_ message: JSON, maxChars: Int) -> JSON {
+        let resolved: JSON
+        if case .raw(let raw) = message, let parsed = try? JSON.parse(raw) {
+            resolved = JSON(any: parsed)
+        } else {
+            resolved = message
+        }
+        guard case .object(let pairs) = resolved else { return resolved }
+        var changed = false
+        var out: [(String, JSON)] = []
+        var moreCount: Int?
+        for (key, item) in pairs {
+            if key == "text", case .string(let text) = item, text.count > maxChars {
+                out.append((key, .string(String(text.prefix(maxChars)))))
+                moreCount = text.count - maxChars
+                changed = true
+            } else {
+                out.append((key, item))
+            }
+        }
+        if let moreCount { out.append(("more", .int(moreCount))) }
+        return changed ? .object(out) : message
     }
 
     /// Answers one API call. `path` may carry a query string; `body` is the JSON text of a POST.
@@ -2299,6 +2357,7 @@ public actor ReelBackend {
         let capture = try queued ?? captureAudioCleanup(body)
         try validateProcessing(capture)
         let source = try folder.resolve(capture.src)
+        _ = try await NativeAudioProcessing.validateSourceMemory(source)
         let pcm = try await NativeAudioProcessing.decode(source)
         try request.options.validate(duration: pcm.duration)
         let cleaned = try await NativeAudioProcessing.cancellableTask { try NativeAudioProcessing.clean(pcm, mode: request.mode, options: request.options) }
@@ -2794,13 +2853,13 @@ public actor ReelBackend {
         let file = try folder.resolve(path)
         guard file.pathExtension.lowercased() == "cube" else { throw APIError("Choose a standalone .cube LUT.") }
         let stamp = try NativeTranscriptStore.fingerprint(file.path, folder: folder)
-        let size = (try file.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0
-        guard size > 0, size <= byteLimit else { throw APIError("The CUBE file exceeds this action's byte limit.") }
-        let handle = try FileHandle(forReadingFrom: file); defer { try? handle.close() }
-        var bytes = Data()
-        while let chunk = try handle.read(upToCount: min(64 * 1024, byteLimit - bytes.count + 1)), !chunk.isEmpty {
-            bytes.append(chunk)
-            guard bytes.count <= byteLimit else { throw APIError("The CUBE file exceeds this action's byte limit.") }
+        let bytes: Data
+        do {
+            bytes = try ProjectFolder.readRegularFile(file, maxBytes: byteLimit, allowEmpty: false)
+        } catch ProjectFolder.RegularFileReadError.tooLarge, ProjectFolder.RegularFileReadError.emptyFile {
+            throw APIError("The CUBE file exceeds this action's byte limit.")
+        } catch ProjectFolder.RegularFileReadError.notRegularFile {
+            throw APIError("Choose a regular standalone .cube LUT file.")
         }
         guard let source = try? NativeLUTSource(data: bytes) else { throw APIError("Choose a UTF-8 CUBE file of at most 128 MiB.") }
         let hash = source.sourceHash
@@ -2917,9 +2976,9 @@ public actor ReelBackend {
         let allowed = query["kind"] == "captions" ? captions : query["kind"] == "timeline" ? timeline : captions.union(timeline)
         var entries: [(String, Bool, JSON)] = []
         for name in try FileManager.default.contentsOfDirectory(atPath: dir.path) where !name.hasPrefix(".") && name != "node_modules" {
-            let file = try folder.resolve(folder.relative(dir.appendingPathComponent(name)))
+            guard let file = try? folder.resolve(folder.relative(dir.appendingPathComponent(name))) else { continue }
             var isDir: ObjCBool = false
-            FileManager.default.fileExists(atPath: file.path, isDirectory: &isDir)
+            guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDir) else { continue }
             let directory = isDir.boolValue && file.pathExtension.lowercased() != "fcpxmld"
             guard directory || allowed.contains(file.pathExtension.lowercased()) else { continue }
             entries.append((name, directory, .object([("name", .string(name)), ("dir", .bool(directory)), ("path", .string(folder.relative(file)))])))
@@ -2961,9 +3020,21 @@ public actor ReelBackend {
         var format = file.pathExtension.lowercased()
         if format == "fcpxmld" { file = try folder.resolve(folder.relative(file.appendingPathComponent("Info.fcpxml"))); format = "fcpxml" }
         guard ["fcpxml", "otio", "srt", "vtt", "xml"].contains(format) else { throw APIError("Arya reads .fcpxml, .fcpxmld, .otio, .srt and .vtt") }
-        let size = ((try FileManager.default.attributesOfItem(atPath: file.path))[.size] as? NSNumber)?.int64Value ?? 0
-        guard size <= 64 * 1024 * 1024 else { throw APIError("\(rel) is larger than 64 MB") }
-        let text = try String(contentsOf: file, encoding: .utf8)
+        func readInterchangeText(_ target: URL) throws -> String {
+            let bytes: Data
+            do {
+                bytes = try ProjectFolder.readRegularFile(target, maxBytes: 64 * 1024 * 1024)
+            } catch ProjectFolder.RegularFileReadError.tooLarge {
+                throw APIError("\(rel) is larger than 64 MB")
+            } catch ProjectFolder.RegularFileReadError.notRegularFile {
+                throw APIError("\(rel) must be a regular file")
+            }
+            guard let text = String(data: bytes, encoding: .utf8) else {
+                throw APIError("\(rel) must be UTF-8 text")
+            }
+            return text
+        }
+        let text = try readInterchangeText(file)
         let sourceHash = Self.interchangeHash(text)
         if applying, let supplied = b["expectedInputHash"] {
             guard let hash = supplied as? String, hash == sourceHash else { throw APIError("The interchange input changed. Preview it again before applying.") }
@@ -2972,9 +3043,8 @@ public actor ReelBackend {
         func validateInput() throws {
             var latest = try folder.resolve(rel)
             if latest.pathExtension.lowercased() == "fcpxmld" { latest = try folder.resolve(folder.relative(latest.appendingPathComponent("Info.fcpxml"))) }
-            let size = ((try FileManager.default.attributesOfItem(atPath: latest.path))[.size] as? NSNumber)?.int64Value ?? 0
-            guard latest.path == inputFile.path, size <= 64 * 1024 * 1024,
-                  Self.interchangeHash(try String(contentsOf: latest, encoding: .utf8)) == sourceHash else { throw APIError("The interchange input changed. Preview it again before applying.") }
+            guard latest.path == inputFile.path,
+                  Self.interchangeHash(try readInterchangeText(latest)) == sourceHash else { throw APIError("The interchange input changed. Preview it again before applying.") }
         }
         if ["xml", "fcpxml"].contains(format), text.range(of: "<fcpxml[\\s>]", options: .regularExpression) == nil { throw APIError("\(rel) is not FCPXML") }
         var result = (try JSON.parse(core.importInterchange(text: text, format: format, root: folder.root.path)) as? [String: Any]) ?? [:]
@@ -3674,27 +3744,138 @@ public actor ReelBackend {
 
     // MARK: uploads and saved files
 
+    private func removeStagedUpload(_ staged: StagedUpload) {
+        var info = Darwin.stat()
+        guard staged.stage.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_dev == staged.device, info.st_ino == staged.inode else { return }
+        _ = staged.stage.path.withCString { Darwin.unlink($0) }
+    }
+
+    #if DEBUG
+    func setUploadByteLimitForTesting(_ limit: Int64) { uploadByteLimit = limit }
+    #endif
+
     /// Bytes from the page (`upload` message): a whole file, or chunks sharing an `id`.
-    /// The file lands in media/ under a free name; answers `{ path }` when done.
+    /// Staged in `.reel/cache/` with `O_CREAT | O_EXCL | O_NOFOLLOW` and atomically published into `media/` when done.
     public func upload(name: String, data: Data, id: String?, done: Bool) throws -> JSON {
         try requireOpen()
         try requireWritableProject()
-        let url: URL
-        if let id, let existing = uploads[id] {
-            url = try folder.output(existing.path)
-            let handle = try FileHandle(forWritingTo: url)
-            try handle.seekToEnd()
-            try handle.write(contentsOf: data)
-            try handle.close()
+        var entry: StagedUpload
+        if let id, var existing = uploads[id] {
+            let stagedURL = try folder.output(existing.stage.path)
+            let nextBytes = existing.bytes.addingReportingOverflow(Int64(data.count))
+            guard !nextBytes.overflow, nextBytes.partialValue <= uploadByteLimit else {
+                uploads[id] = nil
+                removeStagedUpload(existing)
+                throw APIError("The upload exceeds the project media size limit.")
+            }
+            let fd = stagedURL.path.withCString { Darwin.open($0, O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
+            guard fd >= 0 else {
+                uploads[id] = nil
+                removeStagedUpload(existing)
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            defer { try? handle.close() }
+            var info = Darwin.stat()
+            guard Darwin.fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+                  info.st_nlink == 1, info.st_dev == existing.device, info.st_ino == existing.inode else {
+                uploads[id] = nil
+                throw APIError("The staged upload changed before completion.")
+            }
+            do {
+                try handle.write(contentsOf: data)
+            } catch {
+                uploads[id] = nil
+                removeStagedUpload(existing)
+                throw error
+            }
+            existing.bytes = nextBytes.partialValue
+            entry = existing
+            if !done { uploads[id] = entry }
         } else {
-            let media = try folder.output(folder.mediaDir.path)
-            try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
-            url = try folder.output(ProjectFolder.freeName(in: media, for: ProjectFolder.cleanFileName(name)).path)
-            try data.write(to: url)
-            if let id, !done { uploads[id] = url }
+            guard id != nil || done else { throw APIError("Chunked uploads require an upload id.") }
+            guard id == nil || uploads.count < 64 else { throw APIError("Too many uploads are already in progress.") }
+            guard Int64(data.count) <= uploadByteLimit else { throw APIError("The upload exceeds the project media size limit.") }
+            let cache = try folder.output(folder.cacheDir.path)
+            try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+            let stagedURL = try folder.output(cache.appendingPathComponent("upload-\(UUID().uuidString.lowercased()).part").path)
+            let fd = stagedURL.path.withCString { Darwin.open($0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600) }
+            guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            var created: StagedUpload?
+            var retained = false
+            defer {
+                try? handle.close()
+                if !retained, let created { removeStagedUpload(created) }
+            }
+            var info = Darwin.stat()
+            guard Darwin.fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1 else {
+                throw APIError("Could not initialize upload staging.")
+            }
+            let staged = StagedUpload(
+                stage: stagedURL,
+                targetName: ProjectFolder.cleanFileName(name),
+                bytes: Int64(data.count),
+                device: info.st_dev,
+                inode: info.st_ino
+            )
+            created = staged
+            try handle.write(contentsOf: data)
+            retained = true
+            entry = staged
+            if let id, !done { uploads[id] = entry }
         }
-        if done, let id { uploads[id] = nil }
-        return done ? .object([("path", .string(folder.relative(url)))]) : .object([("ok", true)])
+        guard done else { return .object([("ok", true)]) }
+        if let id { uploads[id] = nil }
+        var published = false
+        defer { if !published { removeStagedUpload(entry) } }
+        let media = try folder.output(folder.mediaDir.path)
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        let cache = try folder.output(folder.cacheDir.path)
+        var stagedInfo = Darwin.stat()
+        guard entry.stage.path.withCString({ Darwin.lstat($0, &stagedInfo) }) == 0,
+              (stagedInfo.st_mode & S_IFMT) == S_IFREG, stagedInfo.st_nlink == 1,
+              stagedInfo.st_dev == entry.device, stagedInfo.st_ino == entry.inode else {
+            throw APIError("The staged upload changed before publication.")
+        }
+        let cacheFD = cache.path.withCString { Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
+        guard cacheFD >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { Darwin.close(cacheFD) }
+        let mediaFD = media.path.withCString { Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
+        guard mediaFD >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { Darwin.close(mediaFD) }
+        let base = (entry.targetName as NSString).deletingPathExtension
+        let ext = (entry.targetName as NSString).pathExtension
+        var first = ProjectFolder.freeName(in: media, for: entry.targetName)
+        var publishedURL: URL?
+        for attempt in 0..<1000 {
+            let candidateURL: URL
+            if attempt == 0 {
+                candidateURL = try folder.output(first.path)
+            } else {
+                let candidateName = ext.isEmpty ? "\(base)-\(attempt)" : "\(base)-\(attempt).\(ext)"
+                candidateURL = try folder.output(media.appendingPathComponent(candidateName).path)
+            }
+            do {
+                try NativeExportOutput.publishExclusive(
+                    stageFD: cacheFD,
+                    source: entry.stage.lastPathComponent,
+                    parentFD: mediaFD,
+                    destination: candidateURL.lastPathComponent,
+                    isDirectory: false
+                )
+                publishedURL = candidateURL
+                break
+            } catch let error as APIError where error.message.contains("appeared during export") {
+                first = ProjectFolder.freeName(in: media, for: entry.targetName)
+                continue
+            }
+        }
+        guard let finalURL = publishedURL else { throw APIError("There are too many uploads with this name.") }
+        published = true
+        return .object([("path", .string(folder.relative(finalURL)))])
     }
 
     /// Bytes for an export job's file at `position` (`saveExport` message with a job), or a

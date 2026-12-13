@@ -92,7 +92,7 @@ check('AppStore.sync()' in support, 'Restore syncs with the App Store')
 check('AppStore.canMakePayments' in support, 'Respects purchase restrictions')
 check('case .pending: return .pending' in support and 'case .userCancelled: return .userCancelled' in support, 'Pending and cancel are mapped')
 check('@unknown default' in support, 'Future purchase results fail safely')
-check('let first = handled.insert(transaction.id).inserted' in core, 'Each transaction is finished once')
+check('let first = handled.insert(HandledTransaction(id: transaction.id, revoked: transaction.revoked)).inserted' in core, 'Each transaction state is finished once')
 check('guard !isBusy else { return false }' in core, 'Duplicate taps are refused')
 check('app.environment == .production' in support, 'Early-supporter access needs a production App Store install')
 launch = app.split('    init() {', 1)[1].split('\n    }', 1)[0] if '    init() {' in app else ''
@@ -108,7 +108,7 @@ check('height: max(height, renderedHeight)' in backend, 'GIF and PNG exports are
 check('access = fresh\n        appliedGeneration = generation\n        onAccessChange?(fresh)' in core, 'Every applied entitlement read updates the export gate')
 check('guard generation == refreshGeneration else {' in core and 'refreshWaiters.append' in core, 'An older entitlement read that finishes late cannot relock Pro, and waits for the newest')
 check('preset: "png", hdr: nil) else { throw APIError(ProExportRule.lockedMessage) }' in backend, 'Saved frames above 1080p need Pro too')
-check('guard let result = try? await AppTransaction.shared else { return (defaults.bool(forKey: key), false) }' in support, 'The signed AppTransaction decides early-supporter access')
+check('guard let result = try? await AppTransaction.shared else {' in support and 'defaults.bool(forKey: productionKey)' in support, 'The signed AppTransaction decides early-supporter access and production environment')
 
 # The direct-download Mac app never enforces the rule.
 check('ProExportGate' not in mac_app and 'NativeProStore' not in mac_app, 'Direct Mac app has no Pro gate')
@@ -134,6 +134,8 @@ check('case .support:' in app and 'NativeProView(store: .shared)' in app, 'Mobil
 check('Button("Arya Pro") { presentation.presentSheet(.support) }' in app, 'Web editor menu entry')
 check('openSupport: { presentation.presentSheet(.support) }' in app and 'welcome.pro' in welcome, 'Welcome entry')
 check('settings.pro' in settings and 'NativeProView(store: proStore)' in settings, 'Native Settings entry')
+check('editor.menu.pro' in settings, 'Workspace menu has direct Arya Pro entry')
+check('ReviewPromptSession()' in app and 'NativeReviewPromptLedger.appDidBecomeActive()' in app and 'NativeReviewPromptLedger.appWillLeaveForeground()' in app, 'Review prompt session rotates across foreground resumes')
 check(settings.index('#if os(iOS)\n            Button { supportVisible = true }') < settings.index('settings.pro'), 'Settings entry is iOS-only')
 check('needsPro ? showPro() : export()' in deliver and 'ProExportRule.requiresPro(' in deliver, 'Deliver explains the lock and opens Arya Pro')
 check('deliver.size.4k' in deliver, 'Deliver has a one-tap 4K size')

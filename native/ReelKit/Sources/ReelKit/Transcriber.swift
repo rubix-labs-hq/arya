@@ -130,15 +130,23 @@ public enum Transcriber {
     static func transcribeWindows(file: URL, duration: Double, locale: String, onDevice: Bool, progress: @escaping @Sendable (Double) -> Void = { _ in }, recognize: WindowRecognizer) async throws -> JSON {
         let ranges = try windows(duration: duration)
         var words: [JSON] = [], warnings: [String] = [], completed = 0
+        var previousStart = 0.0
         for window in ranges {
             try Task.checkCancellation()
             do {
                 let segment = try await recognize(file, window.from, window.to-window.from)
                 try Task.checkCancellation()
                 for w in segment.words {
-                    let t = window.from+w.t, end = min(duration,window.from+w.end), mid = (t+end)/2
-                    guard mid >= window.keepFrom, mid < window.keepTo, end > t else { continue }
-                    words.append(.object([("t", .number((t*1000).rounded()/1000)), ("end", .number((end*1000).rounded()/1000)), ("text", .string(w.text)), ("confidence", .number(w.confidence))]))
+                    let text = w.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty, text.count <= 1000, w.t.isFinite, w.end.isFinite else { continue }
+                    let rawT = window.from + w.t, rawEnd = min(duration, window.from + w.end), mid = (rawT + rawEnd) / 2
+                    guard mid >= window.keepFrom, mid < window.keepTo else { continue }
+                    let roundedT = max(previousStart, max(0, (rawT * 1000).rounded() / 1000))
+                    let roundedEnd = (rawEnd * 1000).rounded() / 1000
+                    guard roundedEnd > roundedT else { continue }
+                    let confidence = w.confidence.isFinite ? min(1, max(0, w.confidence)) : 1
+                    previousStart = roundedT
+                    words.append(.object([("t", .number(roundedT)), ("end", .number(roundedEnd)), ("text", .string(text)), ("confidence", .number(confidence))]))
                 }
                 guard words.count <= 100_000 else { throw Failed(message: "The transcript exceeds 100000 words.") }
                 completed += 1
@@ -179,7 +187,14 @@ public enum Transcriber {
                     let request = SFSpeechAudioBufferRecognitionRequest()
                     request.shouldReportPartialResults = true; request.requiresOnDeviceRecognition = onDevice; request.taskHint = .dictation
                     let task = recognizer.recognitionTask(with: request) { result, error in
-                        if let result { gate.setWords(result.bestTranscription.segments.filter { !$0.substring.isEmpty }.map { .init(t: $0.timestamp, end: $0.timestamp+$0.duration, text: $0.substring, confidence: Double($0.confidence)) }) }
+                        if let result {
+                            let parsed: [Transcriber.Word] = result.bestTranscription.segments.compactMap { segment in
+                                let trimmed = segment.substring.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !trimmed.isEmpty else { return nil }
+                                return .init(t: segment.timestamp, end: segment.timestamp + segment.duration, text: trimmed, confidence: Double(segment.confidence))
+                            }
+                            gate.setWords(parsed)
+                        }
                         if let error {
                             let ns = error as NSError
                             if ns.domain == "kAFAssistantErrorDomain", ns.code == 1110 { gate.complete(.success(.init(words: []))) }
@@ -264,10 +279,23 @@ final class SpeechCompletion: @unchecked Sendable {
     }
     func cancel() { complete(.failure(CancellationError())) }
     /// Speech cancellation is a request. Keep the OS task alive and hold admission
-    /// until its terminal state, including after final words or timeout callbacks.
-    func waitUntilStopped() async {
+    /// until its terminal state, bounded by a finite timeout so a wedged speechd cannot deadlock admission.
+    static func waitForStop(timeoutSeconds: Double = 10, stopped: @escaping @Sendable () -> Bool) async {
+        let limit = max(0.01, timeoutSeconds.isFinite ? timeoutSeconds : 10)
+        let deadline = ContinuousClock.now + .milliseconds(Int((limit * 1000).rounded()))
+        let worker = Task.detached(priority: .utility) {
+            while !stopped() && ContinuousClock.now < deadline {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        await worker.value
+    }
+
+    func waitUntilStopped(timeoutSeconds: Double = 10) async {
         let active = retainedTask()
-        if let active { await NativeWorkerDrain.untilStopped { active.state == .completed } }
+        if let active {
+            await Self.waitForStop(timeoutSeconds: timeoutSeconds) { active.state == .completed }
+        }
         releaseTask()
     }
     private func releaseTask() { lock.lock(); task = nil; lock.unlock() }

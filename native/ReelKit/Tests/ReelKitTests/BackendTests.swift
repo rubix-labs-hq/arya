@@ -646,6 +646,67 @@ final class BackendTests: XCTestCase {
         XCTAssertEqual(ui["page"] as? String, "color")
         XCTAssertEqual((ui["selection"] as? [Any])?.count, 0)
     }
+
+    func testFreeNameSkipsDanglingSymlinkAndInterchangeSkipsExternalSymlink() async throws {
+        _ = try await call("POST", "/api/new", "{\"name\":\"Links\"}")
+        let media = root.appendingPathComponent("media")
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        let dangling = media.appendingPathComponent("dangling.mp4")
+        try FileManager.default.createSymbolicLink(atPath: dangling.path, withDestinationPath: "/nonexistent/target.mp4")
+        let free = ProjectFolder.freeName(in: media, for: "dangling.mp4")
+        XCTAssertEqual(free.lastPathComponent, "dangling-1.mp4")
+
+        // External symlink in project root must be skipped by GET /api/interchange/files.
+        let outside = try Support.tempFolder("outside-interchange")
+        defer { try? FileManager.default.removeItem(at: outside.deletingLastPathComponent()) }
+        let extSRT = outside.appendingPathComponent("secret.srt")
+        try Data("1\n00:00:00,000 --> 00:00:01,000\nHi\n".utf8).write(to: extSRT)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("external.srt"), withDestinationURL: extSRT)
+        try Data("1\n00:00:00,000 --> 00:00:01,000\nLocal\n".utf8).write(to: root.appendingPathComponent("local.srt"))
+        let listed = try await call("GET", "/api/interchange/files")
+        let entries = listed["entries"] as? [[String: Any]] ?? []
+        let files = entries.filter { ($0["dir"] as? Bool) != true }.compactMap { $0["name"] as? String }
+        XCTAssertEqual(files, ["local.srt"])
+    }
+
+    func testFIFOInterchangeAndLUTRejectPromptlyWithoutBlocking() async throws {
+        _ = try await call("POST", "/api/new", "{\"name\":\"FIFO\"}")
+        let srtFIFO = root.appendingPathComponent("pipe.srt")
+        XCTAssertEqual(Darwin.mkfifo(srtFIFO.path, 0o600), 0)
+        let lutFIFO = root.appendingPathComponent("pipe.cube")
+        XCTAssertEqual(Darwin.mkfifo(lutFIFO.path, 0o600), 0)
+        let clock = ContinuousClock(), start = clock.now
+        do {
+            _ = try await call("POST", "/api/interchange/import", "{\"path\":\"pipe.srt\"}")
+            XCTFail("FIFO interchange must reject")
+        } catch {}
+        do {
+            _ = try await call("POST", "/api/luts/inspect", "{\"path\":\"pipe.cube\"}")
+            XCTFail("FIFO LUT must reject")
+        } catch {}
+        XCTAssertThrowsError(try NativeLUTSource.read(lutFIFO))
+        XCTAssertLessThan(start.duration(to: clock.now), .seconds(1))
+    }
+
+    func testStagedUploadEnforcesSizeLimitAndCleansUpOnStop() async throws {
+        _ = try await call("POST", "/api/new", "{\"name\":\"Uploads\"}")
+        await backend.setUploadByteLimitForTesting(8)
+        _ = try await backend.upload(name: "clip.bin", data: Data("1234".utf8), id: "u-limit", done: false)
+        // Partial staged file must not appear in media/ before completion.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("media/clip.bin").path))
+        do {
+            _ = try await backend.upload(name: "clip.bin", data: Data("56789".utf8), id: "u-limit", done: true)
+            XCTFail("Oversized upload must be rejected")
+        } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("media/clip.bin").path))
+
+        // Unfinished upload staged in .reel/cache is cleaned up when backend stops.
+        _ = try await backend.upload(name: "unfinished.bin", data: Data("abc".utf8), id: "u-open", done: false)
+        let cacheDir = root.appendingPathComponent(".reel/cache")
+        XCTAssertTrue((try FileManager.default.contentsOfDirectory(atPath: cacheDir.path)).contains { $0.hasPrefix("upload-") })
+        await backend.stop()
+        XCTAssertFalse((try FileManager.default.contentsOfDirectory(atPath: cacheDir.path)).contains { $0.hasPrefix("upload-") })
+    }
 }
 
 /// These waits have a limit. Without one, an import that never reaches its probe, or never

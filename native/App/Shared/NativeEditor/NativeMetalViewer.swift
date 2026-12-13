@@ -10,6 +10,7 @@ enum NativePresentationDiagnostics {
     static var inactiveDraws = 0
     static var unavailableDrawables = 0
     static var error: String?
+    static var pipelineCompilations = 0
 }
 #endif
 
@@ -32,6 +33,10 @@ private struct MetalSurface {
         return view
     }
     func update(_ view: MTKView, coordinator: MetalPresenter) {
+        if view.device !== texture.device {
+            view.device = texture.device
+            coordinator.use(device: texture.device)
+        }
         coordinator.texture = texture
         #if os(iOS)
         view.setNeedsDisplay()
@@ -53,40 +58,91 @@ extension MetalSurface: NSViewRepresentable {
 }
 #endif
 
-private final class MetalPresenter: NSObject, MTKViewDelegate {
-    var texture: MTLTexture?
-    private let queue: MTLCommandQueue?
-    private let pipeline: MTLRenderPipelineState?
-    init(device: MTLDevice) {
-        queue = device.makeCommandQueue()
-        let source = """
-        #include <metal_stdlib>
-        using namespace metal;
-        struct Vertex { float4 position [[position]]; float2 uv; };
-        vertex Vertex reelPresentVertex(uint id [[vertex_id]], constant float2 &scale [[buffer(0)]]) {
-            const float2 positions[] = {float2(-1,1),float2(-1,-1),float2(1,1),float2(1,-1)};
-            const float2 coords[] = {float2(0,0),float2(0,1),float2(1,0),float2(1,1)};
-            return {float4(positions[id]*scale,0,1),coords[id]};
+/// Caches the compiled presentation pipeline and command queue per Metal device so
+/// remounting NativeMetalViewer never recompiles shaders on the main thread.
+private final class MetalPresenterCache {
+    struct Resources {
+        let queue: MTLCommandQueue?
+        let pipeline: MTLRenderPipelineState?
+        let error: String?
+    }
+
+    private struct DeviceKey: Hashable {
+        let registryID: UInt64
+        let objectID: ObjectIdentifier?
+        init(_ device: MTLDevice) {
+            registryID = device.registryID
+            objectID = registryID == 0 ? ObjectIdentifier(device) : nil
         }
-        fragment float4 reelPresentFragment(Vertex input [[stage_in]], texture2d<float> image [[texture(0)]]) {
-            constexpr sampler linear(filter::linear,address::clamp_to_edge);
-            return image.sample(linear,input.uv);
+    }
+
+    private static let lock = NSLock()
+    private static var entries: [DeviceKey: Resources] = [:]
+
+    private static let shaderSource = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct Vertex { float4 position [[position]]; float2 uv; };
+    vertex Vertex reelPresentVertex(uint id [[vertex_id]], constant float2 &scale [[buffer(0)]]) {
+        const float2 positions[] = {float2(-1,1),float2(-1,-1),float2(1,1),float2(1,-1)};
+        const float2 coords[] = {float2(0,0),float2(0,1),float2(1,0),float2(1,1)};
+        return {float4(positions[id]*scale,0,1),coords[id]};
+    }
+    fragment float4 reelPresentFragment(Vertex input [[stage_in]], texture2d<float> image [[texture(0)]]) {
+        constexpr sampler linear(filter::linear,address::clamp_to_edge);
+        return image.sample(linear,input.uv);
+    }
+    """
+
+    static func resources(for device: MTLDevice) -> Resources {
+        let key = DeviceKey(device)
+        if let cached = lock.withLock({ entries[key] }) {
+            return cached
         }
-        """
+        let queue = device.makeCommandQueue()
+        let pipeline: MTLRenderPipelineState?
+        let compileError: String?
         do {
-            let library = try device.makeLibrary(source: source, options: nil)
+            let library = try device.makeLibrary(source: shaderSource, options: nil)
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = library.makeFunction(name: "reelPresentVertex")
             descriptor.fragmentFunction = library.makeFunction(name: "reelPresentFragment")
             descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
             pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+            compileError = nil
         } catch {
             pipeline = nil
-            #if DEBUG
-            NativePresentationDiagnostics.error = error.localizedDescription
-            #endif
+            compileError = error.localizedDescription
         }
+        let built = Resources(queue: queue, pipeline: pipeline, error: compileError)
+        return lock.withLock {
+            if let existing = entries[key] { return existing }
+            if built.pipeline != nil, built.queue != nil {
+                entries[key] = built
+                #if DEBUG
+                NativePresentationDiagnostics.pipelineCompilations += 1
+                #endif
+            }
+            return built
+        }
+    }
+}
+
+private final class MetalPresenter: NSObject, MTKViewDelegate {
+    var texture: MTLTexture?
+    private var queue: MTLCommandQueue?
+    private var pipeline: MTLRenderPipelineState?
+    init(device: MTLDevice) {
         super.init()
+        use(device: device)
+    }
+    func use(device: MTLDevice) {
+        let resources = MetalPresenterCache.resources(for: device)
+        queue = resources.queue
+        pipeline = resources.pipeline
+        #if DEBUG
+        if let error = resources.error { NativePresentationDiagnostics.error = error }
+        #endif
     }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { view.draw() }
     func draw(in view: MTKView) {
@@ -98,7 +154,8 @@ private final class MetalPresenter: NSObject, MTKViewDelegate {
             return
         }
         #endif
-        guard view.drawableSize.width > 0, view.drawableSize.height > 0, let texture, let pipeline,
+        guard view.drawableSize.width > 0, view.drawableSize.height > 0,
+              let texture, texture.width > 0, texture.height > 0, let pipeline,
               let drawable = view.currentDrawable, let pass = view.currentRenderPassDescriptor,
               let command = queue?.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
             #if DEBUG

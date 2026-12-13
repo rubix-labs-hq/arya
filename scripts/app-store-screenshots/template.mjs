@@ -356,6 +356,178 @@ function renderIosSlide(slot, spec, root) {
 </html>`;
 }
 
+function renderIpadSlide(slot, spec, root) {
+  const fontUri = toDataUri('site/assets/fonts/manrope.ttf', root);
+  const markUri = toDataUri('site/assets/brand/mark.svg', root);
+  const padX = 112;
+  const padTop = 92;
+  const deviceW = 1660;
+  const deviceH = 2040;
+
+  let screenInner = '';
+  if (slot.layout === 'ipad-deliver-composite') {
+    const posterUri = toDataUri(slot.previewCapture, root);
+    const deliverUri = toDataUri(slot.capture, root);
+    screenInner = `
+      <div class="ipad-composite">
+        <div class="ipad-export-preview">
+          <img src="${posterUri}" alt="Exported 1080p frame from After the Tide" />
+          <div class="ipad-export-badge">
+            <span class="dot"></span>
+            <span>Export.mp4 · 1080p · No watermark</span>
+          </div>
+        </div>
+        <div class="ipad-deliver-sheet">
+          <img src="${deliverUri}" alt="${escapeHtml(slot.captureAlt)}" />
+        </div>
+      </div>
+    `;
+  } else {
+    const captureUri = toDataUri(slot.capture, root);
+    screenInner = `<img class="ipad-screen-img" src="${captureUri}" alt="${escapeHtml(slot.captureAlt)}" style="object-position: ${slot.cropPosition || '50% 0%'}" />`;
+  }
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(`${spec.id} ${slot.id}`)}</title>
+<style>
+  ${baseStyles(fontUri, spec.width, spec.height)}
+  .header {
+    position: relative;
+    z-index: 2;
+    padding: ${padTop}px ${padX}px 36px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 26px;
+  }
+  .eyebrow {
+    font-size: ${spec.eyebrowPx}px;
+    padding: 16px 32px;
+  }
+  .headline {
+    font-size: ${spec.headlinePx}px;
+  }
+  .proof-row {
+    font-size: ${spec.proofPx}px;
+    justify-content: center;
+    gap: 22px;
+  }
+  .stage {
+    position: relative;
+    z-index: 2;
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 16px 64px 0;
+  }
+  .device {
+    position: relative;
+    width: ${deviceW}px;
+    height: ${deviceH}px;
+    padding: 28px;
+    border-radius: 76px;
+    background: linear-gradient(160deg, #3c3f39 0%, #1d1f1c 32%, #131512 100%);
+    box-shadow:
+      0 0 0 3px rgba(242, 240, 233, 0.18),
+      0 48px 130px rgba(0, 0, 0, 0.78);
+  }
+  .screen {
+    width: 100%;
+    height: 100%;
+    border-radius: 52px;
+    overflow: hidden;
+    background: #141513;
+    border: 2px solid rgba(255, 255, 255, 0.08);
+  }
+  .ipad-screen-img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #151615;
+  }
+  .ipad-composite {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    padding: 36px;
+    gap: 28px;
+    background: #171816;
+  }
+  .ipad-export-preview {
+    position: relative;
+    border-radius: 30px;
+    overflow: hidden;
+    border: 2px solid rgba(239, 188, 104, 0.35);
+    aspect-ratio: 16 / 9;
+    flex: none;
+  }
+  .ipad-export-preview img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .ipad-export-badge {
+    position: absolute;
+    left: 28px;
+    bottom: 24px;
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    padding: 14px 26px;
+    border-radius: 999px;
+    background: rgba(19, 21, 18, 0.88);
+    border: 1.5px solid rgba(239, 188, 104, 0.52);
+    font-size: 32px;
+    font-weight: 700;
+    color: #f2f0e9;
+  }
+  .ipad-export-badge .dot {
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: #77d48c;
+  }
+  .ipad-deliver-sheet {
+    flex: 1;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+  }
+  .ipad-deliver-sheet img {
+    display: block;
+    height: 100%;
+    width: auto;
+    max-width: 100%;
+    object-fit: contain;
+    border-radius: 26px;
+  }
+</style>
+</head>
+<body>
+  <main class="canvas">
+    <header class="header">
+      <div class="eyebrow"><img src="${markUri}" alt="" /><span>${escapeHtml(slot.eyebrow)}</span></div>
+      <h1 class="headline">${renderHeadline(slot, false)}</h1>
+      <div class="proof-row">${renderProof(slot.proof)}</div>
+    </header>
+    <section class="stage">
+      <div class="device">
+        <div class="screen">${screenInner}</div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>`;
+}
+
 function renderMacSlide(slot, spec, root) {
   const fontUri = toDataUri('site/assets/fonts/manrope.ttf', root);
   const markUri = toDataUri('site/assets/brand/mark.svg', root);
@@ -377,21 +549,21 @@ function renderMacSlide(slot, spec, root) {
   .header {
     position: relative;
     z-index: 2;
-    padding: 52px 124px 28px;
+    padding: 36px 96px 18px;
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
-    gap: 48px;
+    gap: 44px;
   }
   .header-left {
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 14px;
     min-width: 0;
   }
   .eyebrow {
     font-size: ${spec.eyebrowPx}px;
-    padding: 12px 24px;
+    padding: 13px 26px;
   }
   .headline {
     font-size: ${spec.headlinePx}px;
@@ -408,10 +580,10 @@ function renderMacSlide(slot, spec, root) {
   }
   .proof-row {
     font-size: ${spec.proofPx}px;
-    padding: 18px 28px;
-    border-radius: 18px;
-    background: rgba(32, 35, 30, 0.86);
-    border: 1.5px solid rgba(242, 240, 233, 0.14);
+    padding: 20px 32px;
+    border-radius: 20px;
+    background: rgba(32, 35, 30, 0.88);
+    border: 1.5px solid rgba(242, 240, 233, 0.16);
     white-space: nowrap;
   }
   .stage {
@@ -419,7 +591,7 @@ function renderMacSlide(slot, spec, root) {
     z-index: 2;
     flex: 1;
     min-height: 0;
-    padding: 0 110px 36px;
+    padding: 0 96px 24px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -427,8 +599,8 @@ function renderMacSlide(slot, spec, root) {
   .stage::before {
     content: '';
     position: absolute;
-    width: 2100px;
-    height: 920px;
+    width: 2280px;
+    height: 980px;
     top: -40px;
     left: 50%;
     transform: translateX(-50%);
@@ -437,8 +609,10 @@ function renderMacSlide(slot, spec, root) {
   }
   .mac-window {
     position: relative;
-    width: 2112px;
-    height: 1320px;
+    width: 2208px;
+    height: 1380px;
+    max-width: 100%;
+    max-height: 100%;
     border-radius: 26px;
     overflow: hidden;
     background: #151615;
@@ -476,7 +650,9 @@ function renderMacSlide(slot, spec, root) {
 }
 
 export function renderSlideHtml(slot, spec, root = REPO_ROOT) {
-  return spec.platform === 'ios' ? renderIosSlide(slot, spec, root) : renderMacSlide(slot, spec, root);
+  if (spec.platform === 'ios') return renderIosSlide(slot, spec, root);
+  if (spec.platform === 'ipad') return renderIpadSlide(slot, spec, root);
+  return renderMacSlide(slot, spec, root);
 }
 
 // Renders an App Store Search Tile contact sheet showing Slots 1-3 at realistic iOS (~116px wide)
@@ -634,7 +810,7 @@ export function renderSearchTilePreviewHtml({ iosDataUris, macDataUris }, root =
         <img src="${iconUri}" alt="Arya app icon" />
         <div class="store-meta">
           <h2>Arya Video Editor</h2>
-          <p>Timeline, Color Scopes & Ask Arya AI</p>
+          <p>No Watermark, Color &amp; AI</p>
         </div>
         <div class="get-pill">GET</div>
       </div>

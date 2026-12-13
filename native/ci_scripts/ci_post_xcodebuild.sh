@@ -24,7 +24,7 @@ if [ -z "$APP" ] && [ -n "$IPA" ]; then
   APP=$(find "$WORK/Payload" -maxdepth 1 -name '*.app' -type d | head -1)
 elif [ -z "$APP" ] && [ -n "$PKG" ]; then
   pkgutil --expand-full "$PKG" "$WORK/pkg"
-  APP=$(find "$WORK/pkg" -maxdepth 4 -name '*.app' -type d | head -1)
+  APP=$(find "$WORK/pkg" -maxdepth 6 -name '*.app' -type d | head -1)
 fi
 [ -n "$APP" ] || { echo "error: no .app, .ipa or .pkg in $SIGNED" >&2; ls -la "$SIGNED" >&2; exit 1; }
 

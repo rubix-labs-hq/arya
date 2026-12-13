@@ -88,6 +88,7 @@ final class ChatGPTAccountTests: XCTestCase {
         var refreshSubject: String?
         var jwksStatus = 200
         var revokeStatuses: [Int] = []
+        var modelStatuses: [Int] = []
         var models: [[String: Any]] = [["slug": "gpt-test", "display_name": "GPT Test", "visibility": "list"], ["slug": "hidden-model", "display_name": "Hidden", "visibility": "hide"], ["slug": "bad slug", "visibility": "list"]]
         init(signer: Signer, clock: Clock, published: [String]) { self.signer = signer; self.clock = clock; self.published = published }
 
@@ -119,7 +120,10 @@ final class ChatGPTAccountTests: XCTestCase {
                     if status == 0 { throw URLError(.notConnectedToInternet) }
                     return json([:], status)
                 }
-                if url.hasSuffix("/models") { return json(["models": get { $0.models }]) }
+                if url.hasSuffix("/models") {
+                    let status = get { $0.modelStatuses.isEmpty ? 200 : $0.modelStatuses.removeFirst() }
+                    return status == 200 ? json(["models": get { $0.models }]) : json(["error": ["code": "invalid_token"]], status)
+                }
                 if form["grant_type"] == "authorization_code" {
                     let client = form["client_id"]!
                     let scope = ChatGPTAccountService.scopes.filter { get { $0.grantPlan } || $0 != ChatGPTAccountService.planScope }.joined(separator: " ")
@@ -792,5 +796,43 @@ final class ChatGPTAccountTests: XCTestCase {
         catch { XCTAssertEqual((error as? ChatGPTAccountError)?.code, "chatgpt_sign_in_required") }
         let result = await service.signOut()
         XCTAssertFalse(result.signedOut)
+    }
+
+    func testUnreadableVaultReloadsOnUserInitiatedCheckAndCopyIsDeviceNeutral() async throws {
+        store.data = Data("{bad json".utf8)
+        let service = service()
+        let unreadable = await service.load(userInitiated: false)
+        XCTAssertEqual(unreadable.storage, .unreadable)
+
+        // Repair storage externally; a passive load stays unreadable, an explicit check reloads it.
+        let seeded = self.service()
+        _ = try await signIn(seeded)
+        let stillUnreadable = await service.load(userInitiated: false)
+        XCTAssertEqual(stillUnreadable.storage, .unreadable)
+        let recovered = await service.load(userInitiated: true)
+        XCTAssertEqual(recovered.storage, .ready)
+        XCTAssertTrue(recovered.signedIn)
+
+        // Device-neutral unlock wording on failed sign-out storage write.
+        store.failWrite = true
+        _ = await service.signOut()
+        let warning = await service.status().warning ?? ""
+        XCTAssertTrue(warning.contains("Unlock this device"))
+        XCTAssertFalse(warning.contains("Unlock your Mac"))
+    }
+
+    func testForcedRefreshAndModelsRetryOnceOn401() async throws {
+        let service = service()
+        _ = try await signIn(service)
+        let identity = await service.status().identity
+        let forced = try await service.credential(expecting: identity, forceRefresh: true)
+        XCTAssertEqual(forced.accessToken, "at-r2")
+        XCTAssertEqual(openai.forms("/oauth/token").filter { $0["grant_type"] == "refresh_token" }.count, 1)
+
+        openai.set { $0.modelStatuses = [401, 200] }
+        let models = try await service.models()
+        XCTAssertEqual(models, [ChatGPTModel(slug: "gpt-test", displayName: "GPT Test")])
+        XCTAssertEqual(openai.count("/models"), 2)
+        XCTAssertEqual(openai.forms("/oauth/token").filter { $0["grant_type"] == "refresh_token" }.count, 2)
     }
 }

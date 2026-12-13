@@ -113,3 +113,37 @@ test('signed events of another type or purpose are acknowledged and never logged
     assert.equal(logs.length, 0);
   });
 });
+
+test('trims webhook secret, sets nosniff and rejects empty or oversized signatures before reading the body', async () => {
+  await fixture(async url => {
+    const res = await send(url, event());
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  }, { secret: `  ${secret}\n` });
+
+  await fixture(async url => {
+    const res = await send(url, event());
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  }, { secret: '   \n' });
+
+  for (const badSig of ['', '   ', 't=1,v1=' + 'a'.repeat(1024)]) {
+    let bodyRead = false;
+    const reply = {};
+    const req = {
+      method: 'POST',
+      headers: { 'stripe-signature': badSig },
+      async *[Symbol.asyncIterator]() { bodyRead = true; yield '{}'; },
+    };
+    const res = {
+      setHeader() {},
+      writeHead(status, headers) { reply.status = status; reply.headers = headers; },
+      end(body) { reply.body = JSON.parse(body); },
+    };
+    await createHandler({ secret, liveMode: true, log: () => {} })(req, res);
+    assert.equal(reply.status, 400);
+    assert.deepEqual(reply.body, { error: 'invalid_signature' });
+    assert.equal(reply.headers['X-Content-Type-Options'], 'nosniff');
+    assert.equal(bodyRead, false, 'body must not be read when signature header is empty or oversized');
+  }
+});

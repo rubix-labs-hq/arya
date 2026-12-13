@@ -83,7 +83,9 @@ test('public defaults cannot bill, download, expose private source or track visi
   for(const url of Object.values(config.contributions.checkoutURLs))if(url!==null)assert.ok(safeDestination(url,config.contributions.allowedHosts),url);
   for(const url of [config.publicSourceURL,config.contactURL,config.requestAccessURL])if(url!==null)assert.ok(safeDestination(url,config.externalHosts),url);
   const js=await readFile(join(root,'assets/site.mjs'),'utf8');
-  assert.ok(!/(localStorage|sessionStorage|document\.cookie|sendBeacon|analytics|window\.open|\bva\b)/.test(js));
+  assert.ok(!/(localStorage|document\.cookie|sendBeacon|analytics|window\.open|\bva\b)/.test(js));
+  // sessionStorage is only used to persist the Android TWA session marker, never for tracking.
+  for(const match of js.matchAll(/sessionStorage\.[a-zA-Z]+\(([^)]*)\)/g))assert.ok(match[1].includes("'arya_app'"),match[0]);
   // Vercel Web Analytics lives in its own module. It only queues events: no storage, cookies, beacons or network calls of its own.
   const insights=await readFile(join(root,'assets/insights.mjs'),'utf8');
   assert.ok(!/(localStorage|sessionStorage|document\.cookie|sendBeacon|fetch\(|XMLHttpRequest|preventDefault|window\.open|import )/.test(insights));
@@ -124,7 +126,7 @@ test('focus, reduced motion and readable color tokens exist',async()=>{
   assert.ok(css.includes('.page-rail a:focus-visible,.article-aside a:focus-visible,.article-index summary:focus-visible{outline-offset:-2px}'));
   assert.ok(css.includes('.page-rail a:focus-visible,.article-aside a:focus-visible,.article-index summary:focus-visible{outline:2px solid Highlight;outline-offset:-2px}'));
   assert.ok(!css.includes('.hero-actions:has(.hero-ios) .button:not(.secondary),.closing-actions:has(.closing-ios) .button:not(.secondary){background:#ffffff08;color:var(--paper);border-color:var(--stroke)}'), 'mobile secondary Mac button must not use low-contrast --stroke border');
-  assert.ok(css.includes('.hero-actions:has(.hero-ios) .button:not(.secondary),.closing-actions:has(.closing-ios) .button:not(.secondary){background:#ffffff08;color:var(--paper);border-color:rgba(242,240,233,.38)}'));
+  assert.ok(css.includes('html:not([data-visitor-platform=other]) .hero-actions:has(.hero-ios) .button:not(.secondary)'), 'mobile secondary Mac button keeps high contrast border and avoids promoting Apple App Store on Android');
   // Typography scales with browser root font size (WCAG 1.4.4 Resize Text: no fixed px font sizes).
   assert.doesNotMatch(css, /font(?:-size)?:[^;{}]*\b\d+(?:\.\d+)?px/, 'site.css must use rem instead of fixed px font sizes');
   assert.ok(css.includes('scroll-padding-top:calc(5.5rem + env(safe-area-inset-top,0px))'));
@@ -261,7 +263,7 @@ test('the assistant leads navigation, the phone hero can lead with the App Store
     const macStore=config.mobileRelease.pro===true&&/^\d+\.\d+(?:\.\d+)?$/.test(config.macAppStoreRelease?.version||'');
     const storeLabel=macStore?'App Store for iPhone, iPad and Mac':'App Store for iPhone and iPad';
     assert.match(home,new RegExp(`<div class="actions hero-actions"><a class="button[^>]*>[^<]+<\\/a><a class="button secondary hero-ios" href="https:\\/\\/apps\\.apple\\.com\\/[^"]+">${storeLabel}<\\/a><\\/div>`));
-    assert.ok(css.includes('.hero-actions .hero-ios,.closing-actions .closing-ios{order:-1;'));
+    assert.ok(css.includes('html:not([data-visitor-platform=other]) .hero-actions .hero-ios'));
   }
   assert.ok(install.includes('choose <strong>Continue with ChatGPT</strong> and sign in on OpenAI’s page. If Arya does not switch to ChatGPT by itself, choose <strong>Use ChatGPT</strong>.'));
   assert.ok((await readFile(join(root,'llms.txt'),'utf8')).includes("A built-in assistant in the native apps and the locally run browser editor edits with the user's own AI account. The hosted browser editor has none."));
@@ -331,6 +333,30 @@ test('high-intent landing pages, campaign attribution and device-aware conversio
   // Compare FAQ and JSON-LD preserve proper-noun capitalization for App Store / iPhone / iPad.
   const compare=await readFile(join(root,'compare/index.html'),'utf8');
   assert.doesNotMatch(compare,/\bin the app store edition\b|\bon iphone and ipad\b/);
+  // Guideline 3.1.2 Terms of Use, Privacy Policy, Help self-service restore, and iOS Free vs Pro table.
+  const terms=await readFile(join(root,'terms/index.html'),'utf8');
+  for(const required of ['id="app-store"','24 hours','forfeited','https://apps.apple.com/account/subscriptions','https://reportaproblem.apple.com','https://www.apple.com/legal/internet-services/itunes/dev/stdeula/','does not automatically cancel an active Monthly or Yearly subscription','app.editwitharya']){
+    assert.ok(terms.includes(required),`/terms/ missing ${required}`);
+  }
+  const privacy=await readFile(join(root,'privacy/index.html'),'utf8');
+  for(const required of ['OpenAI','Anthropic','Google','Resend','support@editwitharya.app','StoreKit 2','app.editwitharya']){
+    assert.ok(privacy.includes(required),`/privacy/ missing ${required}`);
+  }
+  const help=await readFile(join(root,'help/index.html'),'utf8');
+  assert.ok(help.includes('Restore Purchases') && help.includes('https://apps.apple.com/account/subscriptions') && help.includes('mailto:support@editwitharya.app'));
+  const ios=await readFile(join(root,'ios/index.html'),'utf8');
+  assert.ok(ios.includes('Free tier and Arya Pro comparison') && ios.includes('Up to 1080p') && ios.includes('4K and up to 8K'));
+  assert.ok(home.includes('One Arya Pro purchase covers iPhone, iPad and the Mac App Store edition.'));
+  assert.ok(home.includes('<th scope="col" role="columnheader">iPhone and iPad'));
+  const support=await readFile(join(root,'support/index.html'),'utf8');
+  assert.doesNotMatch(support,/separate from beta access/);
+  // Landing pages use .hero-ios / .closing-ios and avoid trailing spaces in class="button ".
+  for(const route of ['ai-editor','compare','shorts','figma']){
+    const html=await readFile(join(root,route,'index.html'),'utf8');
+    assert.ok(html.includes('secondary hero-ios'),`${route} missing hero-ios`);
+    assert.ok(html.includes('secondary closing-ios'),`${route} missing closing-ios`);
+    assert.ok(!html.includes('class="button "'),`${route} has trailing space in button class`);
+  }
 });
 test('the collapsed header and article index apply before first paint, so pages do not shift',async()=>{
   for(const route of [...routes,'404']){

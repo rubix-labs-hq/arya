@@ -311,6 +311,7 @@ struct NativeEditorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
     @ObservedObject private var reviewExport = NativeMobileExport.shared
+    @ObservedObject private var proStore = NativeProStore.shared
     @Environment(\.requestReview) private var requestReview
     #elseif os(macOS)
     @Environment(\.openSettings) private var openSettings
@@ -337,6 +338,9 @@ struct NativeEditorView: View {
     @State private var libraryVisible = false
     @State private var settingsVisible = false
     @State private var feedbackVisible = false
+    #if os(iOS)
+    @State private var proSheetVisible = false
+    #endif
     /// Set by the Ask Arya entry so the opened assistant focuses its draft once.
     @State private var assistantFocusRequest = false
     /// The compact assistant came from the wide layout's open pane, not from a request made in
@@ -448,6 +452,7 @@ struct NativeEditorView: View {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 guard !Task.isCancelled, idleReviewDeadline == deadline, ContinuousClock.now <= deadline,
                       Self.reviewWindowIsClear else { return }
+                model.cancelReviewOpportunity()
                 NativeReviewPromptLedger.requestIfEligible { requestReview() }
             }
             #endif
@@ -502,6 +507,15 @@ struct NativeEditorView: View {
                 NativeFeedbackSheet()
                     .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
             }
+            #if os(iOS)
+            .sheet(isPresented: $proSheetVisible) {
+                NavigationStack {
+                    NativeProView(store: proStore)
+                        .toolbar { Button("Done") { proSheetVisible = false } }
+                }
+                .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
+            }
+            #endif
             .onChange(of: model.mobilePanel) { _, next in
                 // Other panels open and replace the compact assistant directly, so the carried
                 // mark is dropped wherever the panel stops being the assistant.
@@ -620,13 +634,18 @@ struct NativeEditorView: View {
             if note.object as? String == "settings" { settingsVisible = true }
         }
         #endif
-        .onChange(of: scenePhase) { _, phase in if phase == .active { model.requestFrame() } else { model.releasePreview() } }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { model.requestFrame() } else if phase == .background { model.releasePreview() } else { model.pause(); model.pauseSource() } }
         .onChange(of: session.projectReadOnlyReason) { old, next in if old != nil && next == nil { model.projectWritable() } }
         .onDisappear { model.discardRenderPreview(); model.pause(); model.pauseSource() }
         #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in model.releasePreview(redraw: scenePhase == .active) }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in model.pause() }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in model.pause() }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in model.pause(); model.pauseSource() }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
+            if let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+               AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable {
+                model.pause(); model.pauseSource()
+            }
+        }
         #endif
     }
 
@@ -699,7 +718,7 @@ struct NativeEditorView: View {
     private var idleReviewDeadline: ContinuousClock.Instant? {
         guard scenePhase == .active, session.error == nil, model.calmForReview,
               !reviewExport.starting, !reviewExport.running, !reviewExport.pending,
-              !libraryVisible, !settingsVisible, !feedbackVisible else { return nil }
+              !libraryVisible, !settingsVisible, !feedbackVisible, !proSheetVisible else { return nil }
         return model.reviewDeadline
     }
 
@@ -1426,6 +1445,12 @@ struct NativeEditorView: View {
                 Button("Figma") { select(.figma, compact: compact) }
                 Button("Transcript") { select(.transcript, compact: compact) }
                 if compact { Button("Settings") { settingsVisible = true }.keyboardShortcut(",", modifiers: [.command]) }
+                #if os(iOS)
+                Button { proSheetVisible = true } label: {
+                    Label(proStore.isProOrCachedPro ? "Arya Pro" : "Upgrade to Arya Pro", systemImage: "film.stack")
+                }
+                .accessibilityIdentifier("editor.menu.pro")
+                #endif
                 Button("Send feedback") { feedbackVisible = true }
                     .accessibilityIdentifier("editor.menu.feedback")
             }
@@ -1881,7 +1906,11 @@ private struct NativeEditorPreferences: View {
                 HStack {
                     Label("Arya Pro", systemImage: "film.stack")
                     Spacer()
-                    Text(proStore.access.isPro ? proStore.access.summary : "4K · ProRes · HDR").font(.footnote).foregroundStyle(NativeEditorStyle.muted)
+                    if proStore.subscriptionStatus?.hasBillingIssue == true {
+                        Text("Billing issue").font(.footnote.weight(.semibold)).foregroundStyle(NativeEditorStyle.warning)
+                    } else {
+                        Text(proStore.isProOrCachedPro ? (proStore.access.isPro ? proStore.access.summary : "Arya Pro active") : "4K · ProRes · HDR").font(.footnote).foregroundStyle(NativeEditorStyle.muted)
+                    }
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(NativeEditorStyle.muted)
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

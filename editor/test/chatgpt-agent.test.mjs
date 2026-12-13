@@ -237,3 +237,34 @@ test('the bridge accepts only the ChatGPT agent’s three record shapes', () => 
   assert.deepEqual(outputEvent('chatgpt', JSON.stringify({ type: 'error', message: 'Odd', code: 'other code' })), { type: 'error', message: 'Odd' })
   for (const line of ['{"type":"tool","path":"/api/ops"}', '{"type":"result","result":"x"}', '{"type":"assistant","message":{"content":[{"type":"text","text":"x"}]}}', 'plain text', '{"type":"text","text":5}']) assert.equal(outputEvent('chatgpt', line), null)
 })
+
+test('ChatGPT agent redacts fetched access tokens across split deltas and bare JWTs', async t => {
+  const { fake, account, bridge } = await setup(t)
+  const current = await account.accessToken()
+  const mid = Math.floor(current.accessToken.length / 2)
+  const jwt = ['eyJhbGciOiJSUzI1NiJ9', 'eyJzdWIiOiJ1c2VyMTIzIn0', 'c2lnbmF0dXJlMTIz'].join('.')
+  fake.responses.push(() => [
+    { type: 'response.output_text.delta', delta: `Token ${current.accessToken.slice(0, mid)}` },
+    { type: 'response.output_text.delta', delta: `${current.accessToken.slice(mid)} and ${jwt} done.` },
+    completed(),
+  ])
+  const result = await run(bridge)
+  assert.equal(result.final.type, 'done', result.final.message)
+  assert.equal(result.text.includes(current.accessToken), false)
+  assert.equal(result.text.includes(jwt), false)
+  assert.match(result.text, /\[redacted\].*\[redacted\]/)
+})
+
+test('ChatGPT agent forces one refresh on HTTP 401 and retries once on 429', async t => {
+  const { fake, bridge } = await setup(t)
+  fake.access.clear()
+  fake.responses.push(
+    () => ({ status: 429, body: { error: { code: 'rate_limit_exceeded', message: 'slow down' } } }),
+    () => [{ type: 'response.output_text.delta', delta: 'Recovered.' }, completed()],
+  )
+  const result = await run(bridge, { model: DOC_MODEL })
+  assert.equal(result.final.type, 'done', result.final.message)
+  assert.equal(result.text, 'Recovered.')
+  assert.equal(fake.refreshGrants, 1)
+  assert.equal(fake.responseBodies.length, 2)
+})

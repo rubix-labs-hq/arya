@@ -28,6 +28,18 @@ public struct ReviewPromptState: Codable, Equatable, Sendable {
 
 public enum ReviewPromptPolicy {
     public static let minimumGap: TimeInterval = 90 * 24 * 60 * 60
+    /// Minimum time away before resuming a suspended app starts a new review-prompt session.
+    public static let sessionRotationGap: TimeInterval = 4 * 60 * 60
+
+    /// True when resuming at `now` after `lastActive` should start a new review-prompt session:
+    /// either at least 4 hours have passed, or a new calendar day has begun. Backwards clock
+    /// adjustments never trigger rotation.
+    public static func shouldRotateSession(since lastActive: Date, now: Date, calendar: Calendar = .current) -> Bool {
+        let elapsed = now.timeIntervalSince(lastActive)
+        guard elapsed >= 0 else { return false }
+        if elapsed >= sessionRotationGap { return true }
+        return calendar.startOfDay(for: now) > calendar.startOfDay(for: lastActive)
+    }
 
     public static func suppressed(arguments: [String], environment: [String: String]) -> Bool {
         environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
@@ -66,5 +78,37 @@ public enum ReviewPromptPolicy {
     public static func decode(_ data: Data?) -> ReviewPromptState {
         guard let data, let state = try? JSONDecoder().decode(ReviewPromptState.self, from: data) else { return .init() }
         return state
+    }
+}
+
+/// Tracks the active session identifier across iOS suspend/resume cycles so long-lived
+/// suspended processes rotate to a new session after 4 hours away or on a new calendar day.
+public struct ReviewPromptSession: Equatable, Sendable {
+    public private(set) var id: String
+    public private(set) var lastActive: Date
+
+    public init(id: String = UUID().uuidString, now: Date = Date()) {
+        self.id = id
+        self.lastActive = now
+    }
+
+    /// Record foreground activity or the moment the app resigns active / enters background.
+    public mutating func noteActivity(at now: Date = Date()) {
+        lastActive = now
+    }
+
+    /// Call when the app returns to the foreground. Rotates `id` and returns `true` when at
+    /// least `ReviewPromptPolicy.sessionRotationGap` (4 hours) has elapsed or a new calendar
+    /// day has begun since `lastActive`.
+    @discardableResult
+    public mutating func rotateIfNeeded(now: Date = Date(),
+                                        calendar: Calendar = .current,
+                                        makeID: () -> String = { UUID().uuidString }) -> Bool {
+        let rotated = ReviewPromptPolicy.shouldRotateSession(since: lastActive, now: now, calendar: calendar)
+        if rotated {
+            id = makeID()
+        }
+        lastActive = now
+        return rotated
     }
 }

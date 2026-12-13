@@ -257,6 +257,69 @@ final class FigmaTests: XCTestCase {
         XCTAssertFalse(requests.contains { $0.url?.host == "127.0.0.1" })
     }
 
+    func testMCPImageDownloadEnforcesHostAllowlistOnInitialAndRedirectHops() async throws {
+        let image = try Data(contentsOf: Support.fixture("still.png"))
+        // Allowed hosts succeed.
+        for allowed in [
+            "https://figma.com/img.png",
+            "https://cdn.figma.com/img.png",
+            "https://figma-alpha-api.s3.us-west-2.amazonaws.com/img.png",
+            "http://127.0.0.1:3845/img.png",
+            "http://localhost:3845/img.png",
+        ] {
+            let folder = ProjectFolder(root: try Support.tempFolder("figma-mcp-allow"))
+            defer { try? FileManager.default.removeItem(at: folder.root.deletingLastPathComponent()) }
+            let provider = FigmaProvider([.init(data: image)])
+            let client = try make(FigmaStore(), provider)
+            let body: JSON = .object([("nodes", JSON(any: frame)), ("assets", .object([("photo", .string(allowed))]))])
+            let prepared = try await client.prepareImport(body: body, folder: folder, mcp: true)
+            XCTAssertTrue(prepared.warnings.isEmpty, "Expected \(allowed) to be allowed, got: \(prepared.warnings)")
+            let requests = await provider.requests
+            XCTAssertEqual(requests.count, 1, allowed)
+        }
+
+        // Disallowed initial hosts/ports never hit transport.
+        for blocked in [
+            "https://evil.example/img.png",
+            "https://figma.com.evil.example/img.png",
+            "http://127.0.0.1:4870/api/project",
+            "http://localhost:8080/secret.png",
+            "http://169.254.169.254/latest/meta-data",
+            "http://figma.com/img.png",
+        ] {
+            let folder = ProjectFolder(root: try Support.tempFolder("figma-mcp-block"))
+            defer { try? FileManager.default.removeItem(at: folder.root.deletingLastPathComponent()) }
+            let provider = FigmaProvider([.init(data: image)])
+            let client = try make(FigmaStore(), provider)
+            let body: JSON = .object([("nodes", JSON(any: frame)), ("assets", .object([("photo", .string(blocked))]))])
+            let prepared = try await client.prepareImport(body: body, folder: folder, mcp: true)
+            XCTAssertFalse(prepared.warnings.isEmpty, "Expected \(blocked) to be blocked")
+            let count = await provider.requests.count
+            XCTAssertEqual(count, 0, "Disallowed MCP URL \(blocked) must not contact transport")
+        }
+
+        // Redirect from allowed MCP host to disallowed host/port is refused before following.
+        for (start, redirect) in [
+            ("http://127.0.0.1:3845/start.png", "http://127.0.0.1:4870/api/project"),
+            ("http://127.0.0.1:3845/start.png", "https://evil.example/img.png"),
+            ("https://cdn.figma.com/start.png", "http://127.0.0.1:3845/local.png"),
+            ("https://cdn.figma.com/start.png", "https://evil.example/img.png"),
+        ] {
+            let folder = ProjectFolder(root: try Support.tempFolder("figma-mcp-redir"))
+            defer { try? FileManager.default.removeItem(at: folder.root.deletingLastPathComponent()) }
+            let provider = FigmaProvider([
+                .init(data: Data(), status: 302, headers: ["location": redirect]),
+                .init(data: image),
+            ])
+            let client = try make(FigmaStore(), provider)
+            let body: JSON = .object([("nodes", JSON(any: frame)), ("assets", .object([("photo", .string(start))]))])
+            let prepared = try await client.prepareImport(body: body, folder: folder, mcp: true)
+            XCTAssertFalse(prepared.warnings.isEmpty, "Redirect \(start) -> \(redirect) must be refused")
+            let requests = await provider.requests
+            XCTAssertEqual(requests.count, 1, "Redirect target \(redirect) must never be fetched")
+        }
+    }
+
     private var frame: [String: Any] {
         ["id": "1:1", "type": "FRAME", "name": "Frame", "absoluteBoundingBox": ["x": 0, "y": 0, "width": 320, "height": 180], "fills": [["type": "SOLID", "color": ["r": 0.2, "g": 0.1, "b": 0.5]]], "children": [
             ["id": "2:1", "type": "TEXT", "name": "Heading", "characters": "Editable heading", "absoluteBoundingBox": ["x": 20, "y": 20, "width": 200, "height": 40], "style": ["fontFamily": "Inter", "fontWeight": 800, "fontSize": 24], "fills": [["type": "SOLID", "color": ["r": 1, "g": 1, "b": 1]]]],

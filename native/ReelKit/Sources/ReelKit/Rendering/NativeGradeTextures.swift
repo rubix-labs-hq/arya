@@ -65,7 +65,8 @@ extension ReelMetalRenderer {
             for ch in 0..<3 {
                 let sample = channels[ch](m.isFinite ? m : Double(i) / 255)
                 let scaled = sample.isFinite ? (sample * 255).rounded() : Double(i)
-                bytes[i * 4 + ch] = UInt8(max(0, min(255, Int(scaled))))
+                let clamped = min(255.0, max(0.0, scaled))
+                bytes[i * 4 + ch] = UInt8(Int(clamped))
             }
         }
         let out = try texture(256, 1, format: .rgba8Unorm)
@@ -200,12 +201,13 @@ struct NativeLUTSource {
     }
 
     static func read(_ url: URL) throws -> NativeLUTSource {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var data = Data()
-        while let chunk = try handle.read(upToCount: min(1024 * 1024, maximumBytes - data.count + 1)), !chunk.isEmpty {
-            data.append(chunk)
-            guard data.count <= maximumBytes else { throw ReelRenderingError("CUBE file exceeds 128 MiB") }
+        let data: Data
+        do {
+            data = try ProjectFolder.readRegularFile(url, maxBytes: maximumBytes)
+        } catch ProjectFolder.RegularFileReadError.tooLarge {
+            throw ReelRenderingError("CUBE file exceeds 128 MiB")
+        } catch ProjectFolder.RegularFileReadError.notRegularFile {
+            throw ReelRenderingError("CUBE LUT must be a regular file")
         }
         return try NativeLUTSource(data: data)
     }

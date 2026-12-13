@@ -21,6 +21,7 @@ export class Player {
     this.scrubbing = false
     this.displayedTime = null
     this.raf = 0
+    this.wallClock = false
   }
 
   get project() {
@@ -158,6 +159,17 @@ export class Player {
     this.onState({ playing: true, rate })
     const token = ++this.exactToken
     const identity = this.getProjectIdentity()
+    this.wallClock = false
+    // Initialize and resume the AudioContext synchronously inside the user-gesture turn
+    // (before any await) so iOS Safari and strict mobile Chrome allow playback audio.
+    if (rate > 0 && typeof this.audio?.context === 'function') {
+      try {
+        const ctx = this.audio.context()
+        if (ctx && ctx.state !== 'running' && typeof ctx.resume === 'function') {
+          Promise.resolve(ctx.resume()).catch(() => {})
+        }
+      } catch {}
+    }
     let prepared
     try { prepared = this.prepareFrame ? await this.prepareFrame(p, this.t, { playback: rate > 0, to: this.range()?.out ?? this.end() }) : null }
     catch (error) { if (token === this.exactToken) this.pause(); throw error }
@@ -172,10 +184,19 @@ export class Player {
       if (token !== this.exactToken || identity !== this.getProjectIdentity()) return
       const when = await this.audio.play(p, this.t, rate)
       if (token !== this.exactToken) return
-      this.c0 = when
+      const ctx = this.audio?.ctx
+      const audioRunning = Boolean(ctx) && (!ctx.state || ctx.state === 'running')
+      if (audioRunning) {
+        this.wallClock = false
+        this.c0 = when
+      } else {
+        this.wallClock = true
+        this.c0 = performance.now() / 1000
+      }
       this.t0 = this.t
     } else {
       this.audio.stop()
+      this.wallClock = true
       this.c0 = performance.now() / 1000
       this.t0 = this.t
     }
@@ -192,7 +213,16 @@ export class Player {
   }
 
   clock() {
-    if (this.rate > 0) return this.t0 + Math.max(0, this.audio.ctx.currentTime - this.c0) * this.rate
+    if (this.rate > 0 && !this.wallClock) {
+      const ctx = this.audio?.ctx
+      if (ctx && (!ctx.state || ctx.state === 'running')) {
+        return this.t0 + Math.max(0, ctx.currentTime - this.c0) * this.rate
+      }
+      // AudioContext stayed or became suspended/interrupted; re-anchor on wall clock so playback advances.
+      this.t0 = this.t
+      this.c0 = performance.now() / 1000
+      this.wallClock = true
+    }
 
     return this.t0 + (performance.now() / 1000 - this.c0) * this.rate
   }

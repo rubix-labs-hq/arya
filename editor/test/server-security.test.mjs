@@ -19,9 +19,9 @@ import { redact } from '../agent/protocol.mjs'
 async function unusedPort() { const l = net.createServer(); l.listen(0, '127.0.0.1'); await once(l, 'listening'); const { port } = l.address(); await new Promise(r => l.close(r)); return port }
 const pause = ms => new Promise(r => setTimeout(r, ms))
 
-async function server(t, root) {
+async function server(t, root, env = {}) {
   const port = await unusedPort(), base = `http://127.0.0.1:${port}`
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../server.mjs', import.meta.url)), '--root', root, '--port', String(port)], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../server.mjs', import.meta.url)), '--root', root, '--port', String(port)], { cwd: root, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''; child.stdout.on('data', d => { output += d }); child.stderr.on('data', d => { output += d })
   const ended = new Promise(r => child.once('exit', r))
   t.after(async () => { if (child.exitCode === null) { child.kill('SIGTERM'); await Promise.race([ended, pause(3000)]) } })
@@ -177,12 +177,13 @@ test('a Figma asset redirect cannot move to another host', { skip: process.platf
   target.listen(0, '127.0.0.1'); await once(target, 'listening'); t.after(() => target.close())
   const hop = http.createServer((req, res) => { res.writeHead(302, { location: `http://${req.url === '/port.png' ? '127.0.0.1' : 'localhost'}:${target.address().port}/image.png` }); res.end() })
   hop.listen(0, '127.0.0.1'); await once(hop, 'listening'); t.after(() => hop.close())
-  const s = await server(t, root)
-  const response = await s.request('/api/figma/import-mcp', { method: 'POST', body: { xml: '<frame id="1:1" name="Frame" width="10" height="10" />', assets: { '1:2': `http://127.0.0.1:${hop.address().port}/asset.png`, '1:3': `http://127.0.0.1:${hop.address().port}/port.png` } } })
+  const s = await server(t, root, { REEL_FIGMA_API_BASE: `http://127.0.0.1:${hop.address().port}` })
+  const response = await s.request('/api/figma/import-mcp', { method: 'POST', body: { xml: '<frame id="1:1" name="Frame" width="10" height="10" />', assets: { '1:2': `http://127.0.0.1:${hop.address().port}/asset.png`, '1:3': `http://127.0.0.1:${hop.address().port}/port.png`, '1:4': `http://127.0.0.1:${target.address().port}/direct.png` } } })
   const body = JSON.stringify(await response.json())
   assert.equal(reached, 0, 'no redirect target was contacted')
   assert.match(body, /refusing a redirect from 127\.0\.0\.1:\d+ to localhost:\d+/)
   assert.match(body, /refusing a redirect from 127\.0\.0\.1:\d+ to 127\.0\.0\.1:\d+/, 'another port on the same host is refused too')
+  assert.match(body, /refusing to download from 127\.0\.0\.1:\d+/, 'unapproved loopback ports are refused before connecting')
 })
 
 test('server refuses invalid port arguments before binding', async t => {

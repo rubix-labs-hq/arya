@@ -234,7 +234,7 @@ public actor Figma {
         for (id, url, scale) in downloads {
             try Task.checkCancellation()
             do {
-                let path = try await saveImage(url, folder: folder, directory: "media/figma/\(key)", name: id)
+                let path = try await saveImage(url, folder: folder, directory: "media/figma/\(key)", name: id, enforceMCPHostAllowlist: mcp)
                 let metadata = try await MediaProbe.probe(folder.resolve(path))
                 let asset = try Self.object(metadata.text)
                 guard (asset["width"] as? Double ?? 0) > 0, (asset["height"] as? Double ?? 0) > 0 else { throw Failure("Downloaded asset has no image.") }
@@ -333,14 +333,38 @@ public actor Figma {
         throw Failure("Figma rate limit reached. Try again later.")
     }
 
-    private func saveImage(_ source: String, folder: ProjectFolder, directory: String, name: String) async throws -> String {
+    private static func isAllowedMCPImageURL(_ url: URL) -> Bool {
+        guard url.user == nil, url.password == nil,
+              let scheme = url.scheme?.lowercased(),
+              let rawHost = url.host?.lowercased(), !rawHost.isEmpty else { return false }
+        let host = rawHost.hasSuffix(".") ? String(rawHost.dropLast()) : rawHost
+        let isLoopback = ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host)
+        if isLoopback {
+            return (scheme == "http" || scheme == "https") && url.port == 3845
+        }
+        guard scheme == "https", url.port == nil || url.port == 443 else { return false }
+        if host == "figma.com" || (host.hasSuffix(".figma.com") && host.count > ".figma.com".count) {
+            return true
+        }
+        return host == "figma-alpha-api.s3.us-west-2.amazonaws.com"
+    }
+
+    private func saveImage(_ source: String, folder: ProjectFolder, directory: String, name: String, enforceMCPHostAllowlist: Bool = false) async throws -> String {
         let data: Data
         if source.hasPrefix("data:") {
             guard let comma = source.firstIndex(of: ","), source[..<comma].hasSuffix(";base64"), let value = Data(base64Encoded: String(source[source.index(after: comma)...])), value.count <= Self.maxImage else { throw Failure("The image data URL is invalid or too large.") }
             data = value
         } else if let initial = URL(string: source),
                   let initialScheme = initial.scheme?.lowercased(),
-                  initialScheme == "https" || (initialScheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(initial.host?.lowercased() ?? "")) {
+                  initialScheme == "https" || initialScheme == "http" {
+            let initialHost = initial.host?.lowercased() ?? ""
+            let initialIsLoopback = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(initialHost)
+            guard initialScheme == "https" || initialIsLoopback else {
+                throw Failure("The image URL uses an unsupported connection.")
+            }
+            if enforceMCPHostAllowlist, !Self.isAllowedMCPImageURL(initial) {
+                throw Failure("The MCP image URL host is not in the Figma allowlist.")
+            }
             let initialIsHTTPS = initialScheme == "https"
             var url = initial, value: Data?
             for hop in 0...4 {
@@ -349,6 +373,9 @@ public actor Figma {
                 let isLoopback = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
                 let allowedScheme = initialIsHTTPS ? (scheme == "https" && !isLoopback) : (scheme == "https" || (scheme == "http" && isLoopback))
                 guard url.user == nil, url.password == nil, allowedScheme else { throw Failure("The image URL uses an unsupported connection.") }
+                if enforceMCPHostAllowlist, !Self.isAllowedMCPImageURL(url) {
+                    throw Failure("The MCP image URL host is not in the Figma allowlist.")
+                }
                 let response = try await send(URLRequest(url: url), limit: Self.maxImage)
                 if (300..<400).contains(response.status), let location = response.headers["location"], let next = URL(string: location, relativeTo: url)?.absoluteURL, hop < 4 { url = next; continue }
                 guard (200..<300).contains(response.status) else { throw Failure("Figma image download failed.") }

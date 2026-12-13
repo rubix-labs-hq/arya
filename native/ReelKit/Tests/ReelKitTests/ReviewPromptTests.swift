@@ -91,4 +91,48 @@ final class ReviewPromptTests: XCTestCase {
         }
         XCTAssertFalse(ReviewPromptPolicy.suppressed(arguments: ["Arya"], environment: [:]))
     }
+
+    func testSessionRotatesAfterFourHoursOrNewCalendarDay() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let day1Morning = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 10, minute: 0)))
+        var next = 1
+        let makeID: () -> String = { next += 1; return "s\(next)" }
+
+        var session = ReviewPromptSession(id: "s1", now: day1Morning)
+        // Same day under 4 hours does not rotate.
+        XCTAssertFalse(session.rotateIfNeeded(now: day1Morning.addingTimeInterval(4 * 60 * 60 - 1), calendar: calendar, makeID: makeID))
+        XCTAssertEqual(session.id, "s1")
+
+        // Exact 4-hour gap rotates.
+        let fourHoursLater = session.lastActive.addingTimeInterval(ReviewPromptPolicy.sessionRotationGap)
+        XCTAssertTrue(session.rotateIfNeeded(now: fourHoursLater, calendar: calendar, makeID: makeID))
+        XCTAssertEqual(session.id, "s2")
+
+        // Overnight across midnight rotates even when elapsed time is only 15 minutes.
+        let lateNight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 23, minute: 50)))
+        let afterMidnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 11, hour: 0, minute: 5)))
+        session.noteActivity(at: lateNight)
+        XCTAssertTrue(session.rotateIfNeeded(now: afterMidnight, calendar: calendar, makeID: makeID))
+        XCTAssertEqual(session.id, "s3")
+
+        // Backwards clock adjustment never rotates, and recovers cleanly once 4 hours pass.
+        let rolledBack = afterMidnight.addingTimeInterval(-3600)
+        XCTAssertFalse(session.rotateIfNeeded(now: rolledBack, calendar: calendar, makeID: makeID))
+        XCTAssertEqual(session.id, "s3")
+        XCTAssertTrue(session.rotateIfNeeded(now: rolledBack.addingTimeInterval(ReviewPromptPolicy.sessionRotationGap), calendar: calendar, makeID: makeID))
+        XCTAssertEqual(session.id, "s4")
+    }
+
+    func testRotatedSessionQualifiesTwoExportsWithoutRelaunch() {
+        var state = ReviewPromptState()
+        var session = ReviewPromptSession(id: "launch-1", now: start)
+        export(&state, session: session.id)
+        XCTAssertFalse(can(state, session: session.id, at: start))
+
+        session.noteActivity(at: start + 60)
+        XCTAssertTrue(session.rotateIfNeeded(now: start + 60 + ReviewPromptPolicy.sessionRotationGap, makeID: { "resumed-2" }))
+        export(&state, session: session.id)
+        XCTAssertTrue(can(state, session: session.id, at: start + 60 + ReviewPromptPolicy.sessionRotationGap))
+    }
 }

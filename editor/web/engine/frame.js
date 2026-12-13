@@ -405,9 +405,12 @@ function runNodes(ctx, view, c, src, local, depth, key) {
         const tmp = comp.pooled(`nodeTmp${depth}`, sw, sh)
         let total = 0
         ins.forEach((inp, i) => {
-          const w = n.weights?.[i] ?? 1
+          const raw = n.weights?.[i] ?? 1
+          const w = Number.isFinite(raw) ? raw : 0
+          if (!(w > 0)) return
+          const first = total === 0
           total += w
-          comp.blendOnto(target, tmp, inp, 'normal', i === 0 ? 1 : w / total)
+          comp.blendOnto(target, tmp, inp, 'normal', first ? 1 : w / total)
           comp.copyInto(tmp, target)
         })
         break

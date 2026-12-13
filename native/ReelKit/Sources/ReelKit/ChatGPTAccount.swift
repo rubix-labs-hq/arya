@@ -225,7 +225,7 @@ public actor ChatGPTAccountService {
     /// Reads the saved vault once per process. A passive read never prompts; failures leave the
     /// state unknown so nothing is overwritten. After a successful read this actor is authoritative.
     @discardableResult public func load(userInitiated: Bool) -> ChatGPTStatus {
-        guard storage != .ready, storage != .unreadable else { return currentStatus() }
+        guard storage != .ready, userInitiated || storage != .unreadable else { return currentStatus() }
         do {
             if let data = try store.read(userInitiated: userInitiated) {
                 if let decoded = Self.decode(data) { vault = decoded; storage = .ready } else { vault = nil; storage = .unreadable }
@@ -257,10 +257,10 @@ public actor ChatGPTAccountService {
     /// Returns whether the system browser opened.
     @discardableResult
     public func signIn(account selected: String? = nil, newAccount: Bool = false, enablePlan: Bool = false) async throws -> Bool {
-        guard pendingSignOuts.isEmpty else { throw ChatGPTAccountError("Finish signing out after unlocking your Mac before connecting another ChatGPT account.", code: "chatgpt_storage") }
+        guard pendingSignOuts.isEmpty else { throw ChatGPTAccountError("Finish signing out after unlocking this device before connecting another ChatGPT account.", code: "chatgpt_storage") }
         if storage == .unchecked || storage == .unavailable { load(userInitiated: true) }
         guard storage == .ready || storage == .unreadable else {
-            throw ChatGPTAccountError("Keychain could not be read. Unlock your Mac and try again; your saved ChatGPT connection was not changed.", code: "chatgpt_storage")
+            throw ChatGPTAccountError("Keychain could not be read. Unlock this device and try again; your saved ChatGPT connection was not changed.", code: "chatgpt_storage")
         }
         finishAttempt(.cancelled, "Replaced by a newer sign-in.", close: true)
         var saved = vault ?? .empty
@@ -276,7 +276,7 @@ public actor ChatGPTAccountService {
             // The host ID names this installation and is persisted before its first sign-in.
             saved.hostID = "urn:uuid:" + UUID().uuidString.lowercased()
             do { try persist(saved) } catch {
-                throw ChatGPTAccountError("Keychain could not save Arya's sign-in identifier. Unlock your Mac and try again.", code: "chatgpt_storage")
+                throw ChatGPTAccountError("Keychain could not save Arya's sign-in identifier. Unlock this device and try again.", code: "chatgpt_storage")
             }
         }
         let host = saved.hostID!
@@ -432,7 +432,7 @@ public actor ChatGPTAccountService {
         saved.active = clientID
         do { try persist(saved) } catch {
             if let refresh = tokens.refreshToken { let client = clientID; Task { _ = await self.revoke(refresh, client: client) } }
-            throw ChatGPTAccountError("Keychain could not save the ChatGPT sign-in. Unlock your Mac and try again.", code: "chatgpt_storage")
+            throw ChatGPTAccountError("Keychain could not save the ChatGPT sign-in. Unlock this device and try again.", code: "chatgpt_storage")
         }
         generation += 1
         refreshing = nil
@@ -481,7 +481,7 @@ public actor ChatGPTAccountService {
             } catch {
                 vault = latest
                 pendingSignOuts[clientID] = pending
-                warning = "Keychain could not remove the saved ChatGPT tokens. Arya stopped using them. Unlock your Mac, then choose Finish signing out."
+                warning = "Keychain could not remove the saved ChatGPT tokens. Arya stopped using them. Unlock this device, then choose Finish signing out."
             }
         }
         generation += 1
@@ -531,7 +531,7 @@ public actor ChatGPTAccountService {
     /// A current access token for the active account. `identity` pins the run to the account that
     /// started it. One renewal runs at a time; it is not cancelled with the request that awaited it,
     /// so a rotated refresh token is always saved.
-    public func credential(expecting identity: String?) async throws -> ChatGPTCredential {
+    public func credential(expecting identity: String?, forceRefresh: Bool = false) async throws -> ChatGPTCredential {
         if let task = refreshing {
             let value = try await task.value
             if let identity, value.identity != identity { throw ChatGPTAccountError("The ChatGPT account changed during this request. Send it again to use the current account.", code: "chatgpt_account_changed") }
@@ -540,8 +540,8 @@ public actor ChatGPTAccountService {
         guard storage == .ready, let saved = vault, let record = saved.accounts.first(where: { $0.clientID == saved.active }), hasSession(record) else { throw Self.signInRequired() }
         if let identity, Self.identity(record) != identity { throw ChatGPTAccountError("The ChatGPT account changed during this request. Send it again to use the current account.", code: "chatgpt_account_changed") }
         guard record.scopes.contains(Self.planScope) else { throw ChatGPTAccountError("ChatGPT plan usage is off for this sign-in. Turn it on in Assistant settings.", code: "chatgpt_plan_disabled") }
-        if fresh(record) { return credential(record) }
-        let task = Task { try await self.renew() }
+        if !forceRefresh && fresh(record) { return credential(record) }
+        let task = Task { try await self.renew(forceRefresh: forceRefresh) }
         refreshing = task
         let result = await task.result
         if refreshing == task { refreshing = nil }
@@ -550,12 +550,12 @@ public actor ChatGPTAccountService {
         return value
     }
 
-    private func renew() async throws -> ChatGPTCredential {
+    private func renew(forceRefresh: Bool = false) async throws -> ChatGPTCredential {
         let started = generation
         guard let saved = vault, let record = saved.accounts.first(where: { $0.clientID == saved.active }), hasSession(record) else { throw Self.signInRequired() }
-        if fresh(record) { return credential(record) }
+        if !forceRefresh && fresh(record) { return credential(record) }
         let clientID = record.clientID
-        let stillValid = (record.expiresAt ?? 0) - now().timeIntervalSince1970 > 60
+        let stillValid = !forceRefresh && (record.expiresAt ?? 0) - now().timeIntervalSince1970 > 60
         guard let refresh = record.refreshToken else {
             if stillValid { return credential(record) }
             clearAndSave(clientID, keepHint: true)
@@ -703,26 +703,33 @@ public actor ChatGPTAccountService {
     // MARK: Models
 
     public func models() async throws -> [ChatGPTModel] {
-        let current = try await credential(expecting: nil)
-        var request = URLRequest(url: current.api.appendingPathComponent("models"))
-        request.setValue("Bearer \(current.accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.timeoutInterval = 15
-        let response: ChatGPTHTTPResponse
-        do { response = try await http(request) } catch { throw ChatGPTAccountError("Arya could not reach OpenAI to list ChatGPT models.", code: "chatgpt_network") }
-        let body = Self.object(response.data, limit: 2 * 1024 * 1024)
-        guard (200..<300).contains(response.status) else {
-            let code = Self.safeCode((body["error"] as? [String: Any])?["code"]) ?? String(response.status)
-            throw ChatGPTAccountError("OpenAI did not list ChatGPT models (\(code)).", code: response.status == 401 ? "chatgpt_not_authorized" : "chatgpt_models")
+        var forced = false
+        while true {
+            let current = try await credential(expecting: nil, forceRefresh: forced)
+            var request = URLRequest(url: current.api.appendingPathComponent("models"))
+            request.setValue("Bearer \(current.accessToken)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.timeoutInterval = 15
+            let response: ChatGPTHTTPResponse
+            do { response = try await http(request) } catch { throw ChatGPTAccountError("Arya could not reach OpenAI to list ChatGPT models.", code: "chatgpt_network") }
+            if response.status == 401, !forced {
+                forced = true
+                continue
+            }
+            let body = Self.object(response.data, limit: 2 * 1024 * 1024)
+            guard (200..<300).contains(response.status) else {
+                let code = Self.safeCode((body["error"] as? [String: Any])?["code"]) ?? String(response.status)
+                throw ChatGPTAccountError("OpenAI did not list ChatGPT models (\(code)).", code: response.status == 401 ? "chatgpt_not_authorized" : "chatgpt_models")
+            }
+            guard let rows = body["models"] as? [Any] else { throw ChatGPTAccountError("OpenAI returned an unreadable model list.", code: "chatgpt_models") }
+            // Keep display models in the server's order. Show display_name; send slug.
+            return Array(rows.compactMap { $0 as? [String: Any] }.filter { $0["visibility"] as? String == "list" && Self.validSlug($0["slug"] as? String ?? "") }
+                .prefix(256).map { item in
+                    let slug = item["slug"] as! String
+                    let name = (item["display_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    return ChatGPTModel(slug: slug, displayName: name.isEmpty ? slug : String(name.prefix(160)))
+                })
         }
-        guard let rows = body["models"] as? [Any] else { throw ChatGPTAccountError("OpenAI returned an unreadable model list.", code: "chatgpt_models") }
-        // Keep display models in the server's order. Show display_name; send slug.
-        return Array(rows.compactMap { $0 as? [String: Any] }.filter { $0["visibility"] as? String == "list" && Self.validSlug($0["slug"] as? String ?? "") }
-            .prefix(256).map { item in
-                let slug = item["slug"] as! String
-                let name = (item["display_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                return ChatGPTModel(slug: slug, displayName: name.isEmpty ? slug : String(name.prefix(160)))
-            })
     }
 
     // MARK: ID token

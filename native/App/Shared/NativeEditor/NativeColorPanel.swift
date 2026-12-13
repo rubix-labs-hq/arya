@@ -2108,9 +2108,9 @@ private struct NativeColorCurveEditor: View {
                 // a point, and only a drag that starts on a point and travels moves it.
                 .gesture(SpatialTapGesture().onEnded { tapGraph(at: $0.location, size: geometry.size) })
                 .overlay(alignment: .topLeading) {
-                    ForEach(Array(values.enumerated()), id: \.offset) { index, _ in
+                    ForEach(Array(values.enumerated()), id: \.offset) { index, point in
                         Color.clear.frame(width: NativeCurveHit.handleSize, height: NativeCurveHit.handleSize).contentShape(Rectangle())
-                            .position(NativeCurveHit.position(values[index], size: geometry.size))
+                            .position(NativeCurveHit.position(point, size: geometry.size))
                             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(curveSpace)).onChanged { gesture in
                                 if dragging == nil {
                                     guard !gestureAttempted, NativeCurveHit.dragStarts(gesture.translation) else { return }
@@ -2173,7 +2173,7 @@ private struct NativeColorCurveEditor: View {
     }
 
     private func finishCurveGesture() {
-        guard let dragging, let draft, let context = gestureContext else { clearCurveGesture(); return }
+        guard let dragging, let draft, draft.indices.contains(dragging), let context = gestureContext else { clearCurveGesture(); return }
         let moved = draft[dragging]
         var unique: [[Double]] = []
         for point in draft.sorted(by: { $0[0] < $1[0] }) where unique.last.map({ point[0] - $0[0] > 0.001 }) ?? true { unique.append(point) }
@@ -2203,22 +2203,28 @@ private struct NativeColorCurveEditor: View {
     }
 
     private func interpolate(_ input: [[Double]], at x: Double) -> Double {
-        var points = input.sorted { $0[0] < $1[0] }
-        guard !points.isEmpty else { return x }
-        if points[0][0] > 0 { points.insert([0, 0], at: 0) }
-        if points.last![0] < 1 { points.append([1, 1]) }
-        guard points.count > 1 else { return points[0][1] }
+        guard x.isFinite else { return 0 }
+        var points = input
+            .filter { $0.count >= 2 && $0[0].isFinite && $0[1].isFinite }
+            .sorted { $0[0] < $1[0] }
+        guard let first = points.first else { return x }
+        if first[0] > 0 { points.insert([0, 0], at: 0) }
+        if let last = points.last, last[0] < 1 { points.append([1, 1]) }
+        guard points.count > 1, let startPoint = points.first, let endPoint = points.last else {
+            return points.first?[1] ?? x
+        }
         let slopes: [Double] = (0..<(points.count - 1)).map { i -> Double in
             let rise: Double = points[i + 1][1] - points[i][1]
             let interval: Double = max(1e-6, points[i + 1][0] - points[i][0])
             return rise / interval
         }
-        var tangents: [Double] = [slopes[0]]
+        guard let firstSlope = slopes.first, let lastSlope = slopes.last else { return startPoint[1] }
+        var tangents: [Double] = [firstSlope]
         if points.count > 2 { for i in 1..<(points.count - 1) { tangents.append(slopes[i - 1] * slopes[i] <= 0 ? 0 : (slopes[i - 1] + slopes[i]) / 2) } }
-        tangents.append(slopes.last!)
-        if x <= points[0][0] { return points[0][1] }
-        if x >= points.last![0] { return points.last![1] }
-        var i = 0; while x > points[i + 1][0] { i += 1 }
+        tangents.append(lastSlope)
+        if x <= startPoint[0] { return startPoint[1] }
+        if x >= endPoint[0] { return endPoint[1] }
+        var i = 0; while i + 1 < points.count - 1 && x > points[i + 1][0] { i += 1 }
         let h: Double = points[i + 1][0] - points[i][0]
         let t: Double = (x - points[i][0]) / max(1e-6, h)
         let t2: Double = t * t

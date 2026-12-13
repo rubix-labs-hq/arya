@@ -5,7 +5,7 @@
 // process keeps refresh and storage. Arya's two tools run through the bridge's /calls route.
 // Request rules follow OpenAI's Sign in with ChatGPT docs: store:false, stream:true, input as
 // an array, rules in instructions, tools in a namespace, success only on response.completed.
-import { TOOLS, UUID, validateCall } from './protocol.mjs'
+import { TOOLS, UUID, validateCall, redact } from './protocol.mjs'
 
 const PRODUCTION_API = 'https://api.openai.com/v1'
 const NAMESPACE = 'arya'
@@ -27,17 +27,51 @@ class AgentError extends Error {
   constructor(message, code) { super(message); this.code = code }
 }
 
-const write = record => process.stdout.write(`${JSON.stringify(record)}\n`)
+const seenSecrets = new Set([token])
+const sanitize = value => redact(String(value ?? ''), [...seenSecrets])
+const write = record => {
+  const safe = { ...record }
+  if (typeof safe.text === 'string') safe.text = sanitize(safe.text)
+  if (typeof safe.message === 'string') safe.message = sanitize(safe.message)
+  process.stdout.write(`${JSON.stringify(safe)}\n`)
+}
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
-const clean = value => String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 240)
+const clean = value => sanitize(value).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 240)
 const requestNote = id => id ? ` Request ID: ${id}.` : ''
 
+function retryDelay(header, fallback, nowMs = Date.now()) {
+  if (typeof header !== 'string' || !header.trim()) return fallback
+  const trimmed = header.trim()
+  const seconds = Number(trimmed)
+  if (Number.isFinite(seconds)) return Math.min(30000, Math.max(0, Math.round(seconds * 1000)))
+  const dateMs = Date.parse(trimmed)
+  if (Number.isFinite(dateMs)) return Math.min(30000, Math.max(0, dateMs - nowMs))
+  return fallback
+}
+
 // Text is batched so a long reply stays well inside the bridge's event limit.
+// Hold back any trailing prefix of a tracked secret across delta boundaries so a split token never leaks.
 let pendingText = '', flushTimer = null, textRecords = 0, wroteText = false, breakBeforeText = false
-function flushText() {
+function splitForFlush(text, force) {
+  const redacted = sanitize(text)
+  if (force || !redacted) return [redacted, '']
+  let hold = 0
+  for (const secret of seenSecrets) {
+    if (!secret || secret.length <= 1) continue
+    const maxCheck = Math.min(secret.length - 1, redacted.length)
+    for (let length = maxCheck; length > hold; length--) {
+      if (secret.startsWith(redacted.slice(-length))) { hold = length; break }
+    }
+  }
+  return hold ? [redacted.slice(0, -hold), redacted.slice(-hold)] : [redacted, '']
+}
+function flushText(force = false) {
   clearTimeout(flushTimer); flushTimer = null
   if (!pendingText) return
-  write({ type: 'text', text: pendingText }); pendingText = ''; textRecords++
+  const [emit, keep] = splitForFlush(pendingText, force)
+  pendingText = keep
+  if (!emit) return
+  write({ type: 'text', text: emit }); textRecords++
 }
 function addText(text) {
   if (!text) return
@@ -45,8 +79,8 @@ function addText(text) {
   breakBeforeText = false; wroteText = true
   pendingText += text
   const many = textRecords > 1000
-  if (pendingText.length >= (many ? 8192 : 2048)) flushText()
-  else if (!flushTimer && !many) flushTimer = setTimeout(flushText, 150)
+  if (pendingText.length >= (many ? 8192 : 2048)) flushText(false)
+  else if (!flushTimer && !many) flushTimer = setTimeout(() => flushText(false), 150)
 }
 
 async function bridge(method, path, body) {
@@ -59,9 +93,9 @@ async function bridge(method, path, body) {
   return value
 }
 
-async function credential() {
+async function credential({ forceRefresh = false } = {}) {
   let value
-  try { value = await bridge('POST', `/v1/runs/${runID}/credential`, {}) }
+  try { value = await bridge('POST', `/v1/runs/${runID}/credential`, forceRefresh ? { forceRefresh: true } : {}) }
   catch (error) {
     if (error.status === 410) throw new AgentError('The request was stopped.', 'chatgpt_failed')
     throw new AgentError(clean(error.message) || 'Sign in with ChatGPT again in Assistant settings.', /^chatgpt_[a-z_]{1,48}$/.test(error.code ?? '') ? error.code : 'chatgpt_sign_in_required')
@@ -70,6 +104,7 @@ async function credential() {
   const local = api && api.protocol === 'http:' && api.hostname === '127.0.0.1' && api.port && api.pathname === '/v1'
   if (!api || !(api.href === `${PRODUCTION_API}` || local) || api.search || api.hash || api.username || api.password) throw new AgentError('Arya received an unexpected ChatGPT endpoint.', 'chatgpt_failed')
   if (typeof value.accessToken !== 'string' || !/^[\x21-\x7e]{16,8192}$/.test(value.accessToken)) throw new AgentError('Sign in with ChatGPT again in Assistant settings.', 'chatgpt_sign_in_required')
+  seenSecrets.add(value.accessToken)
   return { accessToken: value.accessToken, api: api.href.replace(/\/$/, '') }
 }
 
@@ -118,23 +153,35 @@ async function* events(response, controller) {
 
 // One model turn. Returns the output items once response.completed arrives.
 async function turn(body) {
-  for (let attempt = 0; ; attempt++) {
-    const { accessToken, api } = await credential()
+  let attempt = 0, refreshedAuth = false, forceRefreshNext = false
+  for (;;) {
+    const { accessToken, api } = await credential({ forceRefresh: forceRefreshNext })
+    forceRefreshNext = false
     const controller = new AbortController()
     let response
     const connecting = setTimeout(() => controller.abort(), IDLE_MS)
     try {
       response = await fetch(`${api}/responses`, { method: 'POST', headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json', accept: 'text/event-stream' }, body: JSON.stringify(body), redirect: 'error', signal: controller.signal })
     } catch {
-      if (attempt < RETRY_DELAYS.length) { await delay(RETRY_DELAYS[attempt]); continue }
+      if (attempt < RETRY_DELAYS.length) { await delay(RETRY_DELAYS[attempt++]); continue }
       throw new AgentError('Arya could not reach OpenAI. Check your internet connection and try again.', 'chatgpt_network')
     } finally { clearTimeout(connecting) }
     const requestID = /^[A-Za-z0-9_-]{1,128}$/.test(response.headers.get('x-request-id') ?? '') ? response.headers.get('x-request-id') : null
     if (!response.ok) {
       let parsed = null
       try { const text = await response.text(); parsed = text.length <= 65536 ? JSON.parse(text) : null } catch {}
+      if (response.status === 401 && !refreshedAuth) {
+        refreshedAuth = true
+        forceRefreshNext = true
+        continue
+      }
       const error = planError(response.status, parsed?.error ?? (typeof parsed?.detail === 'string' ? { detail: parsed.detail } : null), requestID)
-      if (error.retry && attempt < RETRY_DELAYS.length) { await delay(RETRY_DELAYS[attempt]); continue }
+      if (error.retry && attempt < RETRY_DELAYS.length) {
+        const waitMs = response.status === 429 ? retryDelay(response.headers.get('retry-after'), RETRY_DELAYS[attempt]) : RETRY_DELAYS[attempt]
+        attempt++
+        await delay(waitMs)
+        continue
+      }
       throw error
     }
     const items = []
@@ -160,16 +207,19 @@ async function turn(body) {
 
 async function chooseModel() {
   if (requestedModel) return requestedModel
-  const { accessToken, api } = await credential()
-  let response
-  try { response = await fetch(`${api}/models`, { headers: { authorization: `Bearer ${accessToken}` }, redirect: 'error', signal: AbortSignal.timeout(20000) }) }
-  catch { throw new AgentError('Arya could not reach OpenAI. Check your internet connection and try again.', 'chatgpt_network') }
-  let value = null
-  try { value = await response.json() } catch {}
-  if (!response.ok) throw planError(response.status, value?.error ?? (typeof value?.detail === 'string' ? { detail: value.detail } : null), null)
-  const slug = (Array.isArray(value?.models) ? value.models : []).find(item => item?.visibility === 'list' && /^[A-Za-z0-9._:-]{1,128}$/.test(item.slug ?? ''))?.slug
-  if (!slug) throw new AgentError('OpenAI lists no ChatGPT models for this account.', 'chatgpt_unsupported')
-  return slug
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { accessToken, api } = await credential({ forceRefresh: attempt > 0 })
+    let response
+    try { response = await fetch(`${api}/models`, { headers: { authorization: `Bearer ${accessToken}` }, redirect: 'error', signal: AbortSignal.timeout(20000) }) }
+    catch { throw new AgentError('Arya could not reach OpenAI. Check your internet connection and try again.', 'chatgpt_network') }
+    let value = null
+    try { value = await response.json() } catch {}
+    if (response.status === 401 && attempt === 0) continue
+    if (!response.ok) throw planError(response.status, value?.error ?? (typeof value?.detail === 'string' ? { detail: value.detail } : null), null)
+    const slug = (Array.isArray(value?.models) ? value.models : []).find(item => item?.visibility === 'list' && /^[A-Za-z0-9._:-]{1,128}$/.test(item.slug ?? ''))?.slug
+    if (!slug) throw new AgentError('OpenAI lists no ChatGPT models for this account.', 'chatgpt_unsupported')
+    return slug
+  }
 }
 
 // Replayed output keeps every model item in order. Item IDs and status are dropped because
@@ -242,7 +292,7 @@ async function main() {
   for (let turns = 0; turns < MAX_TURNS; turns++) {
     fit(body)
     const output = await turn(body)
-    flushText()
+    flushText(true)
     breakBeforeText = true
     for (const item of output) { const replay = replayable(item); if (replay) body.input.push(replay) }
     const calls = output.filter(item => item?.type === 'function_call' && typeof item.call_id === 'string' && item.call_id)
@@ -258,7 +308,7 @@ async function main() {
 // Exit once stdout has flushed; idle keep-alive sockets must not hold the run open.
 const exit = code => process.stdout.write('', () => process.exit(code))
 main().then(exit, error => {
-  flushText()
+  flushText(true)
   const known = error instanceof AgentError
   write({ type: 'error', message: known ? error.message : 'The ChatGPT agent stopped unexpectedly. Try again.', code: known ? error.code : 'chatgpt_failed' })
   if (!known) process.stderr.write(`${clean(error?.message)}\n`)

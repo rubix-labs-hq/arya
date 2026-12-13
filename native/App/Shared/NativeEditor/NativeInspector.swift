@@ -507,7 +507,8 @@ enum NativeTitleAppearance {
                     let path = property.split(separator: ".").dropFirst().map(String.init)
                     var nested: Any = number!
                     for key in path.reversed() { nested = [key: nested] }
-                    patch = nested as! [String: Any]
+                    guard let resolved = nested as? [String: Any] else { throw Failure("Unsupported title appearance field.") }
+                    patch = resolved
                 } else {
                     switch action {
                     case .color:
@@ -618,6 +619,17 @@ private struct NativeTitleAppearanceControls: View {
 
 struct NativeInspector: View {
     @ObservedObject var model: NativeEditorModel
+    #if os(iOS)
+    @ObservedObject private var proStore = NativeProStore.shared
+    #endif
+
+    private var uhdProHint: String {
+        #if os(iOS)
+        return proStore.isProOrCachedPro ? "" : " · Pro export"
+        #else
+        return ""
+        #endif
+    }
 
     var body: some View {
         #if os(macOS)
@@ -885,9 +897,9 @@ struct NativeInspector: View {
                     if dimensions.count == 2 { updateCanvas(["width": dimensions[0], "height": dimensions[1]]) }
                 })) {
                     Text("16:9 HD").tag("1920x1080")
-                    Text("16:9 UHD").tag("3840x2160")
+                    Text("16:9 UHD" + uhdProHint).tag("3840x2160")
                     Text("9:16 Portrait").tag("1080x1920")
-                    Text("9:16 UHD").tag("2160x3840")
+                    Text("9:16 UHD" + uhdProHint).tag("2160x3840")
                     Text("1:1 Square").tag("1080x1080")
                     if !["1920x1080", "3840x2160", "1080x1920", "2160x3840", "1080x1080"].contains("\(Int(model.width))x\(Int(model.height))") {
                         Text("Custom").tag("\(Int(model.width))x\(Int(model.height))")

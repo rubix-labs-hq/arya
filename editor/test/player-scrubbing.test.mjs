@@ -101,3 +101,44 @@ test('seeking during reverse shuttle moves the playhead instead of snapping back
   assert.ok(Math.abs(player.t - 4) < 0.05, `playhead stayed at ${player.t}`)
   player.pause()
 })
+
+test('play() initializes and resumes AudioContext synchronously before the first await and handles suspended contexts', async () => {
+  globalThis.requestAnimationFrame ??= () => 0
+  globalThis.cancelAnimationFrame ??= () => {}
+  const events = []
+  let ctxState = 'suspended'
+  const ctx = { get state() { return ctxState }, currentTime: 0, resume() { events.push('resume'); return Promise.resolve() } }
+  let releaseSeek
+  const media = { videos: new Map(), seek: () => { events.push('seek'); return new Promise(resolve => { releaseSeek = resolve }) }, cancelSeeks() {} }
+  const audio = {
+    ctx,
+    context() { events.push('context'); return ctx },
+    async play() { events.push('audio.play'); return ctx.currentTime },
+    stop() {},
+  }
+  const proj = { tracks: [], duration: 20, fps: 30 }
+  const player = new Player({ comp: { frames: [] }, media, audio, getProject: () => proj })
+  const playing = player.play(1)
+  // Must happen synchronously before awaiting seek so mobile Safari user-gesture activation succeeds.
+  assert.deepEqual(events.slice(0, 2), ['context', 'resume'])
+  releaseSeek()
+  await playing
+  assert.equal(player.wallClock, true, 'falls back to wall clock when AudioContext stays suspended')
+  player.pause()
+
+  // When resume transitions the context to running, playback uses the AudioContext clock.
+  ctxState = 'running'
+  ctx.currentTime = 1.5
+  const playing2 = player.play(1)
+  releaseSeek()
+  await playing2
+  assert.equal(player.wallClock, false)
+  ctx.currentTime = 2.5
+  assert.ok(Math.abs(player.clock() - 1) < 1e-6)
+  // Mid-playback suspension re-anchors cleanly on the wall clock instead of freezing.
+  player.t = 1
+  ctxState = 'interrupted'
+  assert.ok(player.clock() >= 1)
+  assert.equal(player.wallClock, true)
+  player.pause()
+})

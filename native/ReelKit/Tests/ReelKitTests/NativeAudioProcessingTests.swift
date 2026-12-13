@@ -234,6 +234,64 @@ final class NativeAudioProcessingTests: XCTestCase {
         }
     }
 
+    func testDSPGuardsRejectInvalidInputsAndPreventNaNAndPositiveGateExplosion() async throws {
+        // silence / beats reject zero rate, empty channels, unequal channels.
+        XCTAssertThrowsError(try NativeAudioProcessing.silence(.init(channels: [[0.1]], rate: 0)))
+        XCTAssertThrowsError(try NativeAudioProcessing.silence(.init(channels: [], rate: 48000)))
+        XCTAssertThrowsError(try NativeAudioProcessing.silence(.init(channels: [[0.1, 0.2], [0.1]], rate: 48000)))
+        XCTAssertThrowsError(try NativeAudioProcessing.beats(.init(channels: [[0.1]], rate: 0)))
+        XCTAssertThrowsError(try NativeAudioProcessing.beats(.init(channels: [], rate: 48000)))
+        XCTAssertThrowsError(try NativeAudioProcessing.beats(.init(channels: [[0.1, 0.2], [0.1]], rate: 48000)))
+
+        // Biquad.make clamps extreme gains and zero sample rate without NaN/Inf.
+        let zeroFS = Biquad.make("peaking", fs: 0, freq: 1000, gain: 20)
+        XCTAssertEqual(zeroFS.b0, 1)
+        var hugeGain = Biquad.make("peaking", fs: 48000, freq: 1000, gain: 10000, q: 1)
+        let y = hugeGain.next(0.5)
+        XCTAssertTrue(y.isFinite)
+
+        // Gate with positive range (e.g. +60 meaning 60 dB reduction) must start attenuated, not +60 dB boosted.
+        // De-esser with hi < lo and extreme EQ/gain curves must stay finite.
+        // Reversed clip starting at exact source end (p == Double(source.count)) reads source[count - 1].
+        let folder = ProjectFolder(root: try Support.tempFolder("audio-dsp-guards"))
+        defer { try? FileManager.default.removeItem(at: folder.root.deletingLastPathComponent()) }
+        let rate = 8000
+        let samples = (0..<800).map { Float($0 + 1) / 1000 }
+        try NativeAudioProcessing.write(.init(channels: [samples, samples], rate: rate), to: folder.root.appendingPathComponent("ramp.wav"))
+
+        let gatePlan = JSON(any: [
+            "from": 0, "to": 0.05, "rate": rate,
+            "buses": [[
+                "items": [[
+                    "src": "ramp.wav", "sourceIn": 0, "from": 0, "to": 0.05, "speed": 1,
+                    "chain": [
+                        ["type": "gate", "params": ["threshold": 0, "range": 60, "attack": 5, "release": 50, "hold": 1_000_000_000]],
+                        ["type": "deesser", "params": ["lo": 6000, "hi": 2000, "threshold": -20]],
+                        ["type": "gain", "params": ["gain": 500]],
+                    ],
+                ]],
+            ]],
+            "master": ["gain": 1],
+        ])
+        let gated = try await NativeAudioMixer.render(plan: gatePlan, folder: folder)
+        XCTAssertTrue(gated.channels[0].allSatisfy(\.isFinite))
+        // Gate starts at -60 dB; sample 0 before gain was 0.001 -> after -60 dB is 1e-6 -> after clamped +60 dB gain is ~0.001, NOT 1000!
+        XCTAssertLessThan(abs(gated.channels[0][0]), 0.1)
+
+        // Reversed clip at exact end boundary (sourceIn == 0.1 == 800 / 8000) reads last sample instead of 0.
+        let revPlan = JSON(any: [
+            "from": 0, "to": 0.05, "rate": rate,
+            "buses": [[
+                "items": [[
+                    "src": "ramp.wav", "sourceIn": 0.1, "from": 0, "to": 0.05, "speed": 1, "reverse": true,
+                ]],
+            ]],
+            "master": ["gain": 1],
+        ])
+        let rev = try await NativeAudioMixer.render(plan: revPlan, folder: folder)
+        XCTAssertEqual(rev.channels[0][0], samples.last!, accuracy: 1e-3)
+    }
+
 }
 
 private final class AnalysisCompletionFlag: @unchecked Sendable {

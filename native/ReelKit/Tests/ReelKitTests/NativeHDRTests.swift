@@ -195,10 +195,11 @@ final class NativeHDRTests: XCTestCase {
         }
     }
 
-    private func makePQFixture(_ url: URL) async throws {
+    private func makePQFixture(_ url: URL, transform: CGAffineTransform = .identity) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let settings: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: 192, AVVideoHeightKey: 128, AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020, AVVideoTransferFunctionKey: AVVideoTransferFunction_SMPTE_ST_2084_PQ, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020], AVVideoCompressionPropertiesKey: [AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel, AVVideoAverageBitRateKey: 4_000_000]]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.transform = transform
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelBufferWidthKey as String: 192, kCVPixelBufferHeightKey as String: 128])
         writer.add(input); XCTAssertTrue(writer.startWriting()); writer.startSession(atSourceTime: .zero)
         for index in 0..<3 {
@@ -226,6 +227,87 @@ final class NativeHDRTests: XCTestCase {
         }
         input.markAsFinished(); writer.endSession(atSourceTime: CMTime(value: 3, timescale: 10)); await writer.finishWriting()
         XCTAssertEqual(writer.status, .completed, writer.error?.localizedDescription ?? "")
+    }
+
+    func testHDRCurvesLUTsBlendsAndInvertPreserveHighlightHeadroomAndAvoidNegatives() async throws {
+        let root = try Support.tempFolder("hdr-shader-headroom"), folder = ProjectFolder(root: root)
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: folder.mediaDir, withIntermediateDirectories: true)
+        let source = folder.mediaDir.appendingPathComponent("pq.mp4")
+        try await makePQFixture(source)
+        let lutDir = folder.root.appendingPathComponent("luts")
+        try FileManager.default.createDirectory(at: lutDir, withIntermediateDirectories: true)
+        let lutText = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n"
+        try Data(lutText.utf8).write(to: lutDir.appendingPathComponent("id.cube"))
+        let core = try ReelCore(scriptURL: Support.core())
+        let baseProject = try core.newProject(name: "HDR shaders", options: #"{"width":192,"height":128,"fps":10}"#)
+        let imported = try core.applyOps(project: baseProject, ops: #"[{"op":"import","assets":{"media/pq.mp4":{"hasVideo":true,"duration":0.3,"width":192,"height":128,"fps":10}}},{"op":"append","src":"media/pq.mp4","audio":false}]"#).project
+        let renderer = try ReelMetalRenderer(folder: folder, coreScriptURL: Support.core())
+
+        // 1. Curves: identity curve must extrapolate > 1.0 highlights linearly instead of crushing to 1.0.
+        let curved = try core.applyOps(project: imported, ops: #"[{"op":"update","id":"c1","set":{"grade":{"curves":{"master":[[0,0],[0.5,0.5],[1,1]]}}}}]"#).project
+        let curvedFrame = try await renderer.renderHDR(project: curved, at: 0)
+        XCTAssertGreaterThan(halfPixel(curvedFrame.pixelBuffer, x: 160, y: 64)[0], 1.7)
+
+        // 2. LUTs (both srgb and working space): identity 3D LUT must preserve > 1.0 highlight headroom.
+        for space in ["srgb", "working"] {
+            let luted = try core.applyOps(project: imported, ops: JSON(any: [["op": "update", "id": "c1", "set": ["grade": ["lut": "luts/id.cube", "lutMix": 1, "lutSpace": space]]]]).text).project
+            let lutFrame = try await renderer.renderHDR(project: luted, at: 0)
+            XCTAssertGreaterThan(halfPixel(lutFrame.pixelBuffer, x: 160, y: 64)[0], 1.7, "HDR LUT headroom crushed for \(space)")
+        }
+
+        // 3. HDR blend modes on two >1.0 HDR layers must never turn negative or black.
+        for mode in ["screen", "overlay", "softLight", "colorDodge"] {
+            let blended = try core.applyOps(project: imported, ops: JSON(any: [["op": "add_clip", "track": "V2", "src": "media/pq.mp4", "start": 0, "dur": 0.3, "set": ["blend": mode]]]).text).project
+            let frame = try await renderer.renderHDR(project: blended, at: 0)
+            let hi = halfPixel(frame.pixelBuffer, x: 160, y: 64)
+            for ch in 0..<3 {
+                XCTAssertTrue(hi[ch].isFinite, "\(mode) produced non-finite pixel")
+                XCTAssertGreaterThan(hi[ch], 1.5, "\(mode) crushed or inverted HDR highlight: \(hi)")
+            }
+        }
+
+        // 4. Invert on >1.0 HDR pixels must stay finite and non-negative.
+        let inverted = try core.applyOps(project: imported, ops: #"[{"op":"update","id":"c1","set":{"effects":[{"type":"invert"}]}}]"#).project
+        let invFrame = try await renderer.renderHDR(project: inverted, at: 0)
+        let invHi = halfPixel(invFrame.pixelBuffer, x: 160, y: 64)
+        for ch in 0..<3 {
+            XCTAssertTrue(invHi[ch].isFinite)
+            XCTAssertGreaterThanOrEqual(invHi[ch], 0, "invert produced negative HDR pixel: \(invHi)")
+        }
+    }
+
+    func testLandscapeAndPortraitHDRVideoDecodeConsistentlyOnSDRTimeline() async throws {
+        let root = try Support.tempFolder("hdr-sdr-landscape"), folder = ProjectFolder(root: root)
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: folder.mediaDir, withIntermediateDirectories: true)
+        let landscape = folder.mediaDir.appendingPathComponent("landscape.mp4")
+        let rotated = folder.mediaDir.appendingPathComponent("rotated.mp4")
+        try await makePQFixture(landscape, transform: .identity)
+        try await makePQFixture(rotated, transform: CGAffineTransform(rotationAngle: .pi))
+
+        let decLandscape = try await NativeVideoDecoder.make(url: landscape)
+        let decRotated = try await NativeVideoDecoder.make(url: rotated)
+        XCTAssertTrue(decLandscape.needsColorManagement)
+        XCTAssertTrue(decRotated.needsColorManagement)
+
+        let core = try ReelCore(scriptURL: Support.core())
+        let renderer = try ReelMetalRenderer(folder: folder, coreScriptURL: Support.core())
+        let base = try core.newProject(name: "SDR tone map", options: #"{"width":192,"height":128,"fps":10}"#)
+        let pLandscape = try core.applyOps(project: base, ops: #"[{"op":"import","assets":{"media/landscape.mp4":{"hasVideo":true,"duration":0.3,"width":192,"height":128,"fps":10}}},{"op":"append","src":"media/landscape.mp4","audio":false}]"#).project
+        let pRotated = try core.applyOps(project: base, ops: #"[{"op":"import","assets":{"media/rotated.mp4":{"hasVideo":true,"duration":0.3,"width":192,"height":128,"fps":10}}},{"op":"append","src":"media/rotated.mp4","audio":false}]"#).project
+
+        let fLandscape = try await renderer.render(project: pLandscape, at: 0)
+        let fRotated = try await renderer.render(project: pRotated, at: 0)
+        // Rotated by 180 deg maps (32, 64) -> (159, 63) and (160, 64) -> (31, 63).
+        let landMid = pixel(fLandscape.pixelBuffer, 32, 64)
+        let rotMid = pixel(fRotated.pixelBuffer, 159, 63)
+        let landHi = pixel(fLandscape.pixelBuffer, 160, 64)
+        let rotHi = pixel(fRotated.pixelBuffer, 31, 63)
+        for ch in 0..<3 {
+            XCTAssertLessThanOrEqual(abs(Int(landMid[ch]) - Int(rotMid[ch])), 6, "landscape vs rotated SDR midtone mismatch: \(landMid) vs \(rotMid)")
+            XCTAssertLessThanOrEqual(abs(Int(landHi[ch]) - Int(rotHi[ch])), 6, "landscape vs rotated SDR highlight mismatch: \(landHi) vs \(rotHi)")
+        }
     }
     private func pq(_ nits: Double) -> Double {
         let p = pow(nits / 10000, 2610.0 / 16384)

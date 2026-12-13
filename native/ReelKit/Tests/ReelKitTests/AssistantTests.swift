@@ -236,6 +236,80 @@ final class AssistantTests: XCTestCase {
         XCTAssertEqual(requests.count, 1)
     }
 
+    func testHistoryStripsStillImagesAndEvictsOldestImageBeforePayloadLimit() async throws {
+        let frameUse = toolUse("f1", name: "reel_frame", input: .object([("at", 1)]))
+        let frameUse2 = toolUse("f2", name: "reel_frame", input: .object([("at", 2)]))
+        let image = Data(repeating: 0x41, count: 3_500_000)
+        let provider = FakeProvider([
+            response([frameUse], stop: "tool_use"),
+            response([frameUse2], stop: "tool_use"),
+            reply("Checked both frames."),
+            reply("Follow-up without prior base64."),
+        ])
+        let assistant = Assistant(configuration: .init(model: "test-model"), apiKey: { "fake-key" },
+                                  tool: { _, _, _ in .object([("outline", "timeline")]) },
+                                  still: { _ in Assistant.Image(data: image, mediaType: "image/png") },
+                                  transport: { await provider.next($0) }, retryDelays: [0, 0])
+        let first = try await assistant.run("Inspect two large frames.", sharing: try sharing(), authorize: {})
+        XCTAssertEqual(first.text, "Checked both frames.")
+        // On turn 1 request 3, combined raw base64 (> 9 MB) exceeded 8 MB so the oldest image was evicted instead of failing.
+        let turn1Requests = await provider.requests
+        XCTAssertEqual(turn1Requests.count, 3)
+        let thirdBody = String(decoding: turn1Requests[2].httpBody!, as: UTF8.self)
+        XCTAssertTrue(thirdBody.contains("An earlier frame image was removed"))
+        XCTAssertLessThanOrEqual(turn1Requests[2].httpBody!.count, 8 * 1024 * 1024)
+
+        let second = try await assistant.run("What did you see?", sharing: try sharing(), authorize: {})
+        XCTAssertEqual(second.text, "Follow-up without prior base64.")
+        let allRequests = await provider.requests
+        let followUpBody = String(decoding: allRequests[3].httpBody!, as: UTF8.self)
+        XCTAssertFalse(followUpBody.contains(image.base64EncodedString()))
+        XCTAssertTrue(followUpBody.contains("An earlier frame image is not kept between requests."))
+    }
+
+    func testRetries429And529HonoringRetryAfterAndSurfacesSafeErrorTypes() async throws {
+        let provider = FakeProvider([
+            .init(data: Data(#"{"error":{"type":"rate_limit_error","message":"secret-body"}}"#.utf8), status: 429, headers: ["retry-after": "0"]),
+            .init(data: Data(#"{"error":{"type":"overloaded_error","message":"secret-body"}}"#.utf8), status: 529),
+            reply("Recovered after backoff."),
+        ])
+        let assistant = Assistant(configuration: .init(model: "test-model"), apiKey: { self.key },
+                                  tool: { _, _, _ in .object([("outline", "timeline")]) },
+                                  transport: { await provider.next($0) }, retryDelays: [0, 0])
+        let reply = try await assistant.run("Retry transient errors.", sharing: try sharing(), authorize: {})
+        XCTAssertEqual(reply.text, "Recovered after backoff.")
+        let count = await provider.requests.count
+        XCTAssertEqual(count, 3)
+
+        XCTAssertEqual(Assistant.retryDelay(headers: ["retry-after": "120"], fallback: 1.0), 30.0)
+        XCTAssertEqual(Assistant.retryDelay(headers: ["retry-after": "-5"], fallback: 1.0), 0.0)
+        XCTAssertEqual(Assistant.retryDelay(headers: ["retry-after": "not-a-date"], fallback: 2.5), 2.5)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        let headerDate = formatter.string(from: now.addingTimeInterval(12))
+        XCTAssertEqual(Assistant.retryDelay(headers: ["retry-after": headerDate], fallback: 1.0, now: now), 12.0, accuracy: 1.0)
+
+        let secret = key
+        let typedProvider = FakeProvider([.init(data: Data(#"{"error":{"type":"not_found_error","message":"\#(secret)"}}"#.utf8), status: 404)])
+        do { _ = try await make(typedProvider).run("Bad model.", sharing: try sharing(), authorize: {}); XCTFail() }
+        catch let error as Assistant.Failure {
+            XCTAssertEqual(error, .providerTyped(404, "not_found_error"))
+            XCTAssertTrue(error.localizedDescription.contains("could not find the selected model"))
+            XCTAssertFalse(error.localizedDescription.contains(secret))
+        }
+    }
+
+    func testEmptyTextAfterCompletedToolCallsReturnsFallbackSummary() async throws {
+        let use = toolUse("t1", name: "reel_api", input: .object([("method", "POST"), ("path", "/api/ops"), ("body", .object([("ops", .array([]))]))]))
+        let provider = FakeProvider([response([use], stop: "tool_use"), response([], stop: "end_turn")])
+        let result = try await make(provider).run("Trim clip.", sharing: try sharing(), authorize: {})
+        XCTAssertEqual(result.toolCalls, 1)
+        XCTAssertEqual(result.text, "Claude finished without a written summary. Review the project for its edits.")
+    }
+
     private func sharing(_ model: String = "test-model") throws -> AssistantSharingScope {
         try .init(models: [.init(provider: "anthropic", model: model)], companion: URL(string: "https://api.anthropic.com/")!)
     }

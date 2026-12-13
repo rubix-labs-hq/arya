@@ -12,6 +12,14 @@ public struct NativeProjectRecoveryOffer: Sendable {
     public let choices: [NativeProjectRecoveryChoice]
 }
 
+protocol NativeProjectPublisher {
+    var folder: ProjectFolder { get }
+    func currentRead() throws -> NativeProjectRecovery.Read?
+    func replace(_ data: Data, expected: Data?, expectedIdentity: NativeProjectRecovery.Read?, preserveOriginal: Bool,
+                 admission: () throws -> Void, validate: (String) throws -> Void,
+                 preparePublication: (Int32) throws -> () -> Void) throws -> [String]
+}
+
 /// Recovery files belong to one folder identity. Only verified published pairs can be pruned.
 enum NativeProjectRecovery {
     struct ForeignFolder: Error, LocalizedError {
@@ -229,7 +237,141 @@ enum NativeProjectRecovery {
         }
     }
 
-    final class Store {
+    static func publishReplacing(
+        rootFD: Int32,
+        data: Data,
+        expected: Data?,
+        expectedIdentity: Read?,
+        lock: PublicationLock,
+        requireIdentity: () throws -> Void,
+        currentRead: () throws -> Read?,
+        admission: () throws -> Void,
+        validate: (String) throws -> Void,
+        preparePublication: (Int32) throws -> () -> Void,
+        beforeStage: () throws -> Void = {},
+        afterPublish: () throws -> Void = {}
+    ) throws -> [String] {
+        guard data.count <= maximumBytes, let text = String(data: data, encoding: .utf8) else {
+            throw error("The new project must be UTF-8 within the recovery byte limit.")
+        }
+        try validate(text)
+        try admission(); try Task.checkCancellation(); try requireIdentity()
+        let observed = try currentRead()
+        guard observed?.data == expected, expectedIdentity == nil || observed?.sameIdentity(as: expectedIdentity!) == true else {
+            throw error("The project bytes or file identity changed after recovery or save was prepared. Refresh and try again.")
+        }
+        try beforeStage()
+        let temporary = ".reel-project-" + UUID().uuidString.lowercased() + ".tmp"
+        let temporaryInfo = try put(data, directory: rootFD, name: temporary)
+        var owned = Read(data: Data(), info: temporaryInfo)
+        defer {
+            var named = Darwin.stat()
+            if fstatat(rootFD, temporary, &named, AT_SYMLINK_NOFOLLOW) == 0, named.st_dev == temporaryInfo.st_dev, named.st_ino == temporaryInfo.st_ino { _ = unlinkat(rootFD, temporary, 0) }
+        }
+        let stagedFD = openat(rootFD, temporary, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard stagedFD >= 0 else { throw posix() }
+        defer { close(stagedFD) }
+        var stagedInfo = Darwin.stat()
+        guard fstat(stagedFD, &stagedInfo) == 0, owned.matches(stagedInfo), stagedInfo.st_nlink == 1 else {
+            throw error("The staged project changed before metadata preservation.")
+        }
+        let metadata = try expected.map { try MetadataSource(rootFD: rootFD, stagedFD: stagedFD, expected: $0) }
+        guard fstat(stagedFD, &stagedInfo) == 0, stagedInfo.st_mode & S_IFMT == S_IFREG, stagedInfo.st_nlink == 1, stagedInfo.st_size == Int64(data.count) else {
+            throw error("The staged project changed during metadata preservation.")
+        }
+        owned = Read(data: Data(), info: stagedInfo)
+        try verifyBytes(stagedFD, expected: data)
+        try metadata?.verify(stagedFD: stagedFD)
+        try sync(stagedFD)
+        guard fstat(stagedFD, &stagedInfo) == 0, owned.matches(stagedInfo), stagedInfo.st_nlink == 1 else {
+            throw error("The staged project changed during verification.")
+        }
+        let published = try preparePublication(stagedFD)
+        return try withExtendedLifetime(metadata) {
+            try admission(); try Task.checkCancellation(); try requireIdentity()
+            let final = try currentRead()
+            guard final?.data == expected, expectedIdentity == nil || final?.sameIdentity(as: expectedIdentity!) == true else {
+                throw error("The project bytes or file identity changed before publication. Its original bytes were preserved.")
+            }
+            try metadata?.requireIdentity()
+            var named = Darwin.stat(), held = Darwin.stat()
+            guard fstat(stagedFD, &held) == 0, owned.matches(held), fstatat(rootFD, temporary, &named, AT_SYMLINK_NOFOLLOW) == 0, owned.matches(named), named.st_nlink == 1 else {
+                throw error("The staged project changed before publication.")
+            }
+            try lock.requireIdentity()
+            guard renameat(rootFD, temporary, rootFD, "reel.project.json") == 0 else {
+                throw posix("publish staged project", file: "reel.project.json")
+            }
+            published()
+            // Publication already happened. Later sync/snapshot failure must not leave memory stale.
+            var warnings: [String] = []
+            do { try sync(rootFD) } catch { warnings.append("The project was saved, but folder sync failed: \(error.localizedDescription)") }
+            do { try afterPublish() } catch { warnings.append("The project was saved, but its new recovery snapshot failed: \(error.localizedDescription)") }
+            return warnings
+        }
+    }
+
+    /// Safe locked, metadata-preserving save path for copied/duplicated/iCloud-synced folders
+    /// whose `.reel/recovery` belongs to another folder identity. Never writes inside `.reel/recovery`.
+    final class ForeignPublisher: NativeProjectPublisher {
+        let folder: ProjectFolder, rootFD: Int32, dotFD: Int32, identity: RootIdentity
+        init(folder: ProjectFolder) throws {
+            self.folder = folder
+            let root = open(folder.root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard root >= 0 else { throw NativeProjectRecovery.posix("open project folder for saving") }
+            var keepRoot = false, keepDot = false
+            defer { if !keepRoot { close(root) } }
+            var info = Darwin.stat(); guard fstat(root, &info) == 0 else { throw NativeProjectRecovery.posix() }
+            let identity = RootIdentity(info)
+            let dot = openat(root, ".reel", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard dot >= 0 else { throw NativeProjectRecovery.posix("open project metadata directory", file: ".reel") }
+            defer { if !keepDot { close(dot) } }
+            // Confirm this folder actually carries a foreign recovery family (read-only) before bypassing Store.
+            let recovery = openat(dot, "recovery", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard recovery >= 0 else { throw NativeProjectRecovery.posix("inspect foreign recovery directory", file: "recovery") }
+            defer { close(recovery) }
+            guard let recorded = try NativeProjectRecovery.read(recovery, "project-identity.json", limit: 4096, exclusive: true) else {
+                throw NativeProjectRecovery.error("Recovery identity is unavailable.")
+            }
+            let family = try JSONDecoder().decode(Family.self, from: recorded.data)
+            guard family.protocolVersion == 1, UUID(uuidString: family.familyID) != nil, family.rootIdentity != identity else {
+                throw NativeProjectRecovery.error("Recovery identity does not match a copied project folder.")
+            }
+            self.rootFD = root; self.dotFD = dot; self.identity = identity
+            keepRoot = true; keepDot = true
+        }
+        deinit { close(dotFD); close(rootFD) }
+        func requireIdentity() throws {
+            let current = open(folder.root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard current >= 0 else { throw NativeProjectRecovery.posix() }; defer { close(current) }
+            var info = Darwin.stat(); guard fstat(current, &info) == 0, RootIdentity(info) == identity else {
+                throw NativeProjectRecovery.error("The project folder changed. Reopen it before saving.")
+            }
+            let dot = openat(rootFD, ".reel", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard dot >= 0 else { throw NativeProjectRecovery.posix() }; defer { close(dot) }
+            var held = Darwin.stat(), live = Darwin.stat()
+            guard fstat(dot, &live) == 0, fstat(dotFD, &held) == 0, live.st_dev == held.st_dev, live.st_ino == held.st_ino else {
+                throw NativeProjectRecovery.error("The project metadata folder changed. Reopen the project before saving.")
+            }
+        }
+        func currentRead() throws -> Read? { try requireIdentity(); return try NativeProjectRecovery.read(rootFD, "reel.project.json", missing: true) }
+        func replace(_ data: Data, expected: Data?, expectedIdentity: Read? = nil, preserveOriginal: Bool,
+                     admission: () throws -> Void, validate: (String) throws -> Void,
+                     preparePublication: (Int32) throws -> () -> Void = { _ in {} }) throws -> [String] {
+            try requireIdentity()
+            let lock = try PublicationLock(directory: dotFD)
+            try requireIdentity(); try lock.requireIdentity()
+            return try withExtendedLifetime(lock) {
+                try NativeProjectRecovery.publishReplacing(
+                    rootFD: rootFD, data: data, expected: expected, expectedIdentity: expectedIdentity, lock: lock,
+                    requireIdentity: requireIdentity, currentRead: currentRead,
+                    admission: admission, validate: validate, preparePublication: preparePublication
+                )
+            }
+        }
+    }
+
+    final class Store: NativeProjectPublisher {
         let folder: ProjectFolder, rootFD: Int32, directoryFD: Int32, identity: RootIdentity, family: Family
         init(folder: ProjectFolder, create: Bool = true) throws {
             self.folder = folder
@@ -391,52 +533,19 @@ enum NativeProjectRecovery {
             }
         }
         private func replaceLocked(_ data: Data, expected: Data?, expectedIdentity: Read?, preserveOriginal: Bool, lock: PublicationLock, admission: () throws -> Void, validate: (String) throws -> Void, preparePublication: (Int32) throws -> () -> Void) throws -> [String] {
-            guard data.count <= maximumBytes, let text = String(data: data, encoding: .utf8) else { throw NativeProjectRecovery.error("The new project must be UTF-8 within the recovery byte limit.") }
-            try validate(text)
-            try admission(); try Task.checkCancellation(); try requireIdentity()
-            let observed = try currentRead()
-            guard observed?.data == expected, expectedIdentity == nil || observed?.sameIdentity(as: expectedIdentity!) == true else {
-                throw NativeProjectRecovery.error("The project bytes or file identity changed after recovery or save was prepared. Refresh and try again.")
-            }
-            if let expected { try snapshotLocked(expected, phase: preserveOriginal ? "preserved-original" : "published", source: expected, lock: lock, validate: validate) }
-            let temporary = ".reel-project-" + UUID().uuidString.lowercased() + ".tmp"
-            let temporaryInfo = try NativeProjectRecovery.put(data, directory: rootFD, name: temporary)
-            var owned = Read(data: Data(), info: temporaryInfo)
-            defer {
-                var named = Darwin.stat()
-                if fstatat(rootFD, temporary, &named, AT_SYMLINK_NOFOLLOW) == 0, named.st_dev == temporaryInfo.st_dev, named.st_ino == temporaryInfo.st_ino { _ = unlinkat(rootFD, temporary, 0) }
-            }
-            let stagedFD = openat(rootFD, temporary, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            guard stagedFD >= 0 else { throw NativeProjectRecovery.posix() }
-            defer { close(stagedFD) }
-            var stagedInfo = Darwin.stat()
-            guard fstat(stagedFD, &stagedInfo) == 0, owned.matches(stagedInfo), stagedInfo.st_nlink == 1 else { throw NativeProjectRecovery.error("The staged project changed before metadata preservation.") }
-            let metadata = try expected.map { try MetadataSource(rootFD: rootFD, stagedFD: stagedFD, expected: $0) }
-            guard fstat(stagedFD, &stagedInfo) == 0, stagedInfo.st_mode & S_IFMT == S_IFREG, stagedInfo.st_nlink == 1, stagedInfo.st_size == Int64(data.count) else { throw NativeProjectRecovery.error("The staged project changed during metadata preservation.") }
-            owned = Read(data: Data(), info: stagedInfo)
-            try NativeProjectRecovery.verifyBytes(stagedFD, expected: data)
-            try metadata?.verify(stagedFD: stagedFD)
-            try NativeProjectRecovery.sync(stagedFD)
-            guard fstat(stagedFD, &stagedInfo) == 0, owned.matches(stagedInfo), stagedInfo.st_nlink == 1 else { throw NativeProjectRecovery.error("The staged project changed during verification.") }
-            let published = try preparePublication(stagedFD)
-            return try withExtendedLifetime(metadata) {
-                try admission(); try Task.checkCancellation(); try requireIdentity()
-                let final = try currentRead()
-                guard final?.data == expected, expectedIdentity == nil || final?.sameIdentity(as: expectedIdentity!) == true else {
-                    throw NativeProjectRecovery.error("The project bytes or file identity changed before publication. Its original bytes were preserved.")
+            try NativeProjectRecovery.publishReplacing(
+                rootFD: rootFD, data: data, expected: expected, expectedIdentity: expectedIdentity, lock: lock,
+                requireIdentity: requireIdentity, currentRead: currentRead,
+                admission: admission, validate: validate, preparePublication: preparePublication,
+                beforeStage: {
+                    if let expected {
+                        try self.snapshotLocked(expected, phase: preserveOriginal ? "preserved-original" : "published", source: expected, lock: lock, validate: validate)
+                    }
+                },
+                afterPublish: {
+                    try self.snapshotLocked(data, source: expected, lock: lock, validate: validate)
                 }
-                try metadata?.requireIdentity()
-                var named = Darwin.stat(), held = Darwin.stat()
-                guard fstat(stagedFD, &held) == 0, owned.matches(held), fstatat(rootFD, temporary, &named, AT_SYMLINK_NOFOLLOW) == 0, owned.matches(named), named.st_nlink == 1 else { throw NativeProjectRecovery.error("The staged project changed before publication.") }
-                try lock.requireIdentity()
-                guard renameat(rootFD, temporary, rootFD, "reel.project.json") == 0 else { throw NativeProjectRecovery.posix("publish staged project", file: "reel.project.json") }
-                published()
-                // Publication already happened. Later sync/snapshot failure must not leave memory stale.
-                var warnings: [String] = []
-                do { try NativeProjectRecovery.sync(rootFD) } catch { warnings.append("The project was saved, but folder sync failed: \(error.localizedDescription)") }
-                do { try snapshotLocked(data, source: expected, lock: lock, validate: validate) } catch { warnings.append("The project was saved, but its new recovery snapshot failed: \(error.localizedDescription)") }
-                return warnings
-            }
+            )
         }
     }
 }

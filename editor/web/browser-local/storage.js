@@ -1,13 +1,24 @@
 const DB = 'arya-browser-projects-v1'
 const exportKey = key => /^export-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key)
 const clone = value => structuredClone(value)
-function result(request) { return new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error) }) }
-function complete(tx) { return new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('Browser storage transaction was interrupted.')) }) }
+const QUOTA_MESSAGE = 'Browser storage is full (QuotaExceededError). Open Projects & backups to discard unused copies, release temporary backups, or download a .arya backup and free space.'
+export function mapStorageError(error) {
+  if (error?.name === 'QuotaExceededError' || /QuotaExceededError/i.test(String(error?.message ?? ''))) {
+    return new Error(QUOTA_MESSAGE, { cause: error })
+  }
+  return error
+}
+export function supportsWritableOPFS() {
+  return typeof globalThis.FileSystemFileHandle?.prototype?.createWritable === 'function'
+}
+function result(request) { return new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(mapStorageError(request.error)) }) }
+function complete(tx) { return new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(mapStorageError(tx.error ?? new Error('Browser storage transaction was interrupted.'))) }) }
 
 /** Project acknowledgments follow a committed IndexedDB transaction. Media lives in OPFS. */
 export class BrowserStorage {
   async open() {
-    if (!globalThis.isSecureContext || !navigator.storage?.getDirectory || !globalThis.indexedDB) throw new Error('This browser cannot store Arya projects. Use a current Safari, Chrome or Edge browser over HTTPS.')
+    if (!globalThis.isSecureContext || !navigator.storage?.getDirectory || !globalThis.indexedDB) throw new Error('This browser cannot store Arya projects. Use a current Chrome or Edge browser over HTTPS.')
+    if (!supportsWritableOPFS()) throw new Error('This browser does not support writable local project storage. Update your browser or use a current Chrome or Edge browser.')
     const request = indexedDB.open(DB, 1)
     request.onupgradeneeded = () => {
       request.result.createObjectStore('projects', { keyPath: 'id' })
@@ -16,12 +27,13 @@ export class BrowserStorage {
     }
     this.db = await result(request)
     this.db.onversionchange = () => { this.db.close(); this.closed = true }
+    this.db.onclose = () => { this.closed = true }
     this.directory = await (await navigator.storage.getDirectory()).getDirectoryHandle('arya-v1', { create: true })
     await this.recoverExports()
     return this
   }
   transaction(stores, mode = 'readonly') {
-    if (this.closed) throw new Error('Browser storage changed in another tab. Reload Arya before editing.')
+    if (this.closed || !this.db) throw new Error('Browser storage was closed or changed in another tab. Reload Arya before editing.')
     return this.db.transaction(stores, mode)
   }
   async project(id) { return result(this.transaction(['projects']).objectStore('projects').get(id)) }
@@ -51,7 +63,7 @@ export class BrowserStorage {
   async read(record) {
     const handle = await (await this.folder(record.project)).getFileHandle(record.key)
     const file = await handle.getFile()
-    if (file.size !== record.size || file.lastModified !== record.modified) throw new Error(`Stored media changed: ${record.name}. Reimport the original.`)
+    if (file.size !== record.size) throw new Error(`Stored media changed: ${record.name}. Reimport the original.`)
     return new File([file], record.name, { type: record.type, lastModified: file.lastModified })
   }
   async copy(project, file, { signal, progress = () => {}, current = () => true, path, staging = false } = {}) {
@@ -78,7 +90,7 @@ export class BrowserStorage {
       await writer.abort().catch(() => {})
       // Incomplete temporary copies are ours. Originals are never modified.
       await directory.removeEntry(key).catch(() => {})
-      throw error
+      throw mapStorageError(error)
     } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
   }
   /**
@@ -137,8 +149,8 @@ export class BrowserStorage {
           }
         } finally { await unlock() }
       }
-      return { write: (bytes, position) => stream.write({ type: 'write', position, data: bytes }), close: () => stream.close(), abort: () => stream.abort(), file: () => handle.getFile(), dispose, release: unlock }
-    } catch (error) { await unlock(); throw error }
+      return { write: (bytes, position) => stream.write({ type: 'write', position, data: bytes }).catch(error => { throw mapStorageError(error) }), close: () => stream.close().catch(error => { throw mapStorageError(error) }), abort: () => stream.abort(), file: () => handle.getFile(), dispose, release: unlock }
+    } catch (error) { await unlock(); throw mapStorageError(error) }
   }
   async recoverExports() {
     if (!navigator.locks) return
@@ -218,11 +230,17 @@ export class BrowserStorage {
       const handle = await directory.getFileHandle(key, { create: true }), stream = await handle.createWritable()
       let disposed = false
       const dispose = async () => {
-        try { if (!disposed) { await directory.removeEntry(key); disposed = true } }
+        try {
+          if (!disposed) {
+            await stream.abort().catch(() => {})
+            try { await directory.removeEntry(key) } catch (error) { if (error?.name !== 'NotFoundError') throw error }
+            disposed = true
+          }
+        }
         finally { release(); await lease }
       }
-      return { write: (bytes, position) => stream.write({ type: 'write', position, data: bytes }), close: () => stream.close(), abort: () => stream.abort(), file: () => handle.getFile(), dispose }
-    } catch (error) { release(); await lease; throw error }
+      return { write: (bytes, position) => stream.write({ type: 'write', position, data: bytes }).catch(error => { throw mapStorageError(error) }), close: () => stream.close().catch(error => { throw mapStorageError(error) }), abort: () => stream.abort(), file: () => handle.getFile(), dispose }
+    } catch (error) { release(); await lease; throw mapStorageError(error) }
   }
   async temporaryBackups(project) {
     const folder = await this.folder(project)
@@ -249,9 +267,11 @@ export class BrowserStorage {
     return (await folder.getFileHandle(key)).getFile()
   }
   async status() {
-    const estimate = await navigator.storage.estimate()
-    const persisted = await navigator.storage.persisted?.() ?? false
+    let estimate = {}
+    try { estimate = (await navigator.storage?.estimate?.()) ?? {} } catch {}
+    let persisted = false
+    try { persisted = (await navigator.storage?.persisted?.()) ?? false } catch {}
     return { usage: estimate.usage ?? null, quota: estimate.quota ?? null, persisted, warning: persisted ? 'Saved on this browser. Keep a project backup before clearing website data.' : 'Saved on this browser. It may remove website data under storage pressure, and private windows may clear it when closed. Keep a backup.' }
   }
-  async requestPersistence() { const granted = await navigator.storage.persist?.() ?? false; return { ...(await this.status()), persisted: granted } }
+  async requestPersistence() { let granted = false; try { granted = (await navigator.storage?.persist?.()) ?? false } catch {}; return { ...(await this.status()), persisted: granted } }
 }

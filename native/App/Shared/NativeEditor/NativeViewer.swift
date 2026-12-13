@@ -1111,8 +1111,9 @@ enum NativeViewerTransformEdits {
             values["y"] = pose.number("y", .nan) + (-matrix[1] * deltaX + matrix[0] * deltaY) / det
         } else if mode == "scale" {
             if abs(magnification - 1) < 1e-8 { return [] }
-            values["scale"] = pose.number("scale", .nan) * magnification
-            guard abs(values["scale"]!) >= 1e-6 else { throw Failure(message: "The layer scale is too close to zero.") }
+            let scaled = pose.number("scale", .nan) * magnification
+            guard scaled.isFinite, abs(scaled) >= 1e-6 else { throw Failure(message: "The layer scale is too close to zero.") }
+            values["scale"] = scaled
         } else {
             if abs(rotationDelta) < 1e-8 { return [] }
             values["rotation"] = pose.number("rotation", .nan) + rotationDelta
@@ -1123,7 +1124,7 @@ enum NativeViewerTransformEdits {
         var edits: [[String: Any]] = [], fields: [String: Any] = [:]
         let local = at - start
         for prop in values.keys.sorted() {
-            let value = values[prop]!
+            guard let value = values[prop] else { continue }
             let keys = animation[prop] as? [[Any]] ?? []
             if !keys.isEmpty {
                 var op: [String: Any] = ["op": "keyframe", "id": id, "prop": prop, "at": local, "local": true, "value": value]

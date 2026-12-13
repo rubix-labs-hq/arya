@@ -162,17 +162,64 @@ public enum ProStoreError: Error, Equatable, Sendable {
     case cancelled, notAllowed, network, productUnavailable, failed
 }
 
-/// Atomic result of one StoreKit entitlement scan so access, active subscription status and
-/// production-environment detection always come from the same generation-checked read.
+/// Renewal and billing state for an App Store subscription, derived from StoreKit 2's
+/// `Product.SubscriptionInfo.Status`.
+public struct ProSubscriptionStatus: Equatable, Sendable {
+    public enum State: Equatable, Sendable {
+        case active
+        case inGracePeriod
+        case inBillingRetry
+    }
+
+    public let state: State
+    public let willAutoRenew: Bool
+    public let expirationDate: Date?
+
+    public init(state: State, willAutoRenew: Bool, expirationDate: Date? = nil) {
+        self.state = state
+        self.willAutoRenew = willAutoRenew
+        self.expirationDate = expirationDate
+    }
+
+    public var hasBillingIssue: Bool {
+        state == .inGracePeriod || state == .inBillingRetry
+    }
+
+    /// Plain-English renewal or billing status line for the Arya Pro screen.
+    public func summary(formattedDate: String?) -> String {
+        switch state {
+        case .inGracePeriod:
+            if let formattedDate {
+                return "Billing issue. Pro stays active until \(formattedDate). Update your payment method in Manage subscription."
+            }
+            return "Billing issue. Update your payment method in Manage subscription to keep Arya Pro active."
+        case .inBillingRetry:
+            return "Payment issue. Apple is retrying your payment. Update your payment method in Manage subscription."
+        case .active:
+            if let formattedDate {
+                return willAutoRenew
+                    ? "Renews automatically on \(formattedDate)."
+                    : "Canceled. Stays active until \(formattedDate)."
+            }
+            return willAutoRenew ? "Renews automatically." : "Will not renew."
+        }
+    }
+}
+
+/// Atomic result of one StoreKit entitlement scan so access, active subscription status,
+/// renewal status and production-environment detection always come from the same read.
 public struct ProEntitlementSnapshot: Equatable, Sendable {
     public let access: ProAccess
     public let hasActiveSubscription: Bool
     public let isProductionAppStore: Bool
+    public let subscriptionStatus: ProSubscriptionStatus?
 
-    public init(access: ProAccess, hasActiveSubscription: Bool = false, isProductionAppStore: Bool = false) {
+    public init(access: ProAccess, hasActiveSubscription: Bool = false, isProductionAppStore: Bool = false,
+                subscriptionStatus: ProSubscriptionStatus? = nil) {
         self.access = access
         self.hasActiveSubscription = hasActiveSubscription
         self.isProductionAppStore = isProductionAppStore
+        self.subscriptionStatus = subscriptionStatus
     }
 }
 
@@ -231,11 +278,19 @@ public final class ProPurchaseController {
 
     public typealias Purchase = @MainActor (String) async throws -> ProPurchaseOutcome
 
+    public static let pendingApprovalPlanKey = "pro.pendingApprovalPlan"
+
+    private struct HandledTransaction: Hashable {
+        let id: UInt64
+        let revoked: Bool
+    }
+
     public private(set) var catalog: Catalog = .notLoaded { didSet { onChange?() } }
     public private(set) var status: Status = .idle { didSet { onChange?() } }
     public private(set) var access: ProAccess = .free { didSet { if access != oldValue { onChange?() } } }
     public private(set) var hasActiveSubscription = false { didSet { if hasActiveSubscription != oldValue { onChange?() } } }
     public private(set) var isProductionAppStore = false { didSet { if isProductionAppStore != oldValue { onChange?() } } }
+    public private(set) var subscriptionStatus: ProSubscriptionStatus? { didSet { if subscriptionStatus != oldValue { onChange?() } } }
     public var onChange: (() -> Void)?
     /// Called after every entitlement read, changed or not, so the export gate always matches
     /// the App Store answer, including when a cached unlock from an earlier launch has lapsed.
@@ -247,19 +302,35 @@ public final class ProPurchaseController {
     public var purchases: ProPurchaseRecorder?
 
     private let client: ProStoreClient
-    private var handled: Set<UInt64> = []
+    private let defaults: UserDefaults?
+    private var handled: Set<HandledTransaction> = []
     private var listener: Task<Void, Never>?
     private var activeLoad: Task<Void, Never>?
     private var activeLoadID: UUID?
     private var loadGeneration = 0
     private var reloadRequested = false
-    private var operationInFlight = false
-    private var pendingApprovalPlan: ProPlan?
+    private var operationInFlight = false { didSet { if operationInFlight != oldValue { onChange?() } } }
+    private var pendingApprovalPlan: ProPlan? {
+        didSet {
+            guard let defaults else { return }
+            if let pendingApprovalPlan {
+                defaults.set(pendingApprovalPlan.rawValue, forKey: Self.pendingApprovalPlanKey)
+            } else {
+                defaults.removeObject(forKey: Self.pendingApprovalPlanKey)
+            }
+        }
+    }
     private var refreshGeneration = 0
     private var appliedGeneration = 0
     private var refreshWaiters: [CheckedContinuation<Void, Never>] = []
 
-    public init(client: ProStoreClient) { self.client = client }
+    public init(client: ProStoreClient, defaults: UserDefaults? = nil) {
+        self.client = client
+        self.defaults = defaults
+        if let raw = defaults?.string(forKey: Self.pendingApprovalPlanKey) {
+            self.pendingApprovalPlan = ProPlan(rawValue: raw)
+        }
+    }
 
     public var isBusy: Bool {
         if operationInFlight { return true }
@@ -277,11 +348,16 @@ public final class ProPurchaseController {
     }
 
     /// Synchronously invalidates any in-flight catalog fetch before an async entitlement read
-    /// so stale prices or trial eligibility cannot publish in the meantime.
-    public func invalidateCatalog() {
+    /// so stale prices or trial eligibility cannot publish in the meantime. Keeps existing
+    /// `.ready` products visible (stale-while-revalidate) unless `clearReady` is true.
+    public func invalidateCatalog(clearReady: Bool = false) {
         loadGeneration += 1
         reloadRequested = true
-        if catalog != .notLoaded { catalog = .loading }
+        if clearReady {
+            if catalog != .notLoaded { catalog = .loading }
+        } else if case .unavailable = catalog {
+            catalog = .loading
+        }
     }
 
     public func loadProducts() async {
@@ -295,6 +371,7 @@ public final class ProPurchaseController {
 
     /// Coalesces concurrent invalidations into a single follow-up fetch and publishes only
     /// the latest generation so out-of-order reloads cannot overwrite fresh eligibility or prices.
+    /// Existing `.ready` products stay visible while refreshing (stale-while-revalidate).
     public func reloadProducts() async {
         loadGeneration += 1
         reloadRequested = true
@@ -313,7 +390,11 @@ public final class ProPurchaseController {
             repeat {
                 self.reloadRequested = false
                 let generation = self.loadGeneration
-                self.catalog = .loading
+                if case .ready = self.catalog {
+                    // Keep existing plans visible while revalidating in the background.
+                } else {
+                    self.catalog = .loading
+                }
                 do {
                     let products = try await self.client.products(for: ProPlan.allCases.map(\.productID))
                     guard generation == self.loadGeneration, !self.reloadRequested else { continue }
@@ -322,7 +403,11 @@ public final class ProPurchaseController {
                     self.catalog = ordered.isEmpty ? .unavailable(ProMessage.noProducts) : .ready(ordered)
                 } catch {
                     guard generation == self.loadGeneration, !self.reloadRequested else { continue }
-                    self.catalog = .unavailable(ProMessage.loadFailed)
+                    if case .ready = self.catalog {
+                        // Preserve already-loaded plans on a transient background refresh error.
+                    } else {
+                        self.catalog = .unavailable(ProMessage.loadFailed)
+                    }
                 }
             } while self.reloadRequested
             // Clear activeLoad in the same MainActor turn as the final reloadRequested check,
@@ -341,7 +426,14 @@ public final class ProPurchaseController {
     public func refreshAccess() async {
         refreshGeneration += 1
         let generation = refreshGeneration
-        let snapshot = await client.currentEntitlementSnapshot()
+        // Isolate the StoreKit scan from caller task cancellation (such as a SwiftUI `.task`
+        // dismissed mid-read): `Transaction.currentEntitlements` ends early on cancellation,
+        // which would otherwise look like zero entitlements and revoke Pro.
+        let client = self.client
+        let scan = Task { @MainActor in
+            await client.currentEntitlementSnapshot()
+        }
+        let snapshot = await scan.value
         let fresh = snapshot.access
         // A read that started earlier, such as the foreground refresh that fires as the purchase
         // sheet closes, can finish after the purchase's own refresh. Keep only the newest read,
@@ -352,6 +444,7 @@ public final class ProPurchaseController {
         }
         hasActiveSubscription = snapshot.hasActiveSubscription
         isProductionAppStore = snapshot.isProductionAppStore
+        subscriptionStatus = snapshot.subscriptionStatus
         access = fresh
         appliedGeneration = generation
         onAccessChange?(fresh)
@@ -421,6 +514,7 @@ public final class ProPurchaseController {
         do {
             try await client.restore()
             await refreshAccess()
+            if access.isPro { pendingApprovalPlan = nil }
             status = access.isPro ? .unlocked : .nothingToRestore
             // Early-supporter access is not a purchase, and access that was already active was not restored.
             if access.isPurchased, access != before { funnel?.record(.restoreSuccess) }
@@ -467,7 +561,7 @@ public final class ProPurchaseController {
     }
 
     private func accept(_ transaction: ProTransaction, fromPurchase: Bool) async {
-        let first = handled.insert(transaction.id).inserted
+        let first = handled.insert(HandledTransaction(id: transaction.id, revoked: transaction.revoked)).inserted
         // Entitlements come from the App Store, never from this transaction alone, so a refund,
         // a lapsed renewal or another plan is read the same way.
         await refreshAccess()

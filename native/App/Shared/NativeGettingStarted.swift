@@ -13,9 +13,15 @@ struct NativeGettingStartedView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 section("Installed version", [NativeInstalledVersion.label()])
+                #if os(iOS)
+                section("Edit without an account", [
+                    "You can create a project, import media, edit by hand and export at 1080p without an AI account. Connecting an assistant is optional. Arya Pro does not include an AI provider subscription."
+                ])
+                #else
                 section("Edit without an account", [
                     "You can create a project, import media, edit by hand and export without an AI account. Connecting an assistant is optional. An Arya contribution does not include an AI provider subscription."
                 ])
+                #endif
                 #if os(macOS)
                 section("Start a project on Mac", [
                     "Choose New Project on the start screen or in the File menu. Choose the name and location for its folder. To return to an existing project, choose Open Project and select its whole folder, or choose a recent project.",
@@ -93,6 +99,11 @@ struct NativeGettingStartedView: View {
                 section("Uninstall the Mac app", [
                     "Save your work and finish or stop assistant runs. If your companion is running in Terminal, press Control-C in that window and wait for it to exit. Quitting Arya does not stop the companion. Quit all Arya copies, then move Arya.app from Applications to Trash in Finder.",
                     "Keep your project folders, media and exports. Removing the app leaves those files, preferences, account connections and companion support files in place. Use the channel that supplied your copy to reinstall. Keep your backup and approved direct installer if the release is no longer available."
+                ])
+                #elseif targetEnvironment(macCatalyst)
+                section("Uninstall the Mac app", [
+                    "Save your work and finish or stop assistant runs. Quit Arya before moving Arya.app from Applications to Trash in Finder.",
+                    "Projects saved outside Arya's container stay where you placed them. Before removing Arya, copy any projects stored inside Arya's Projects folder to a separate backup location such as iCloud Drive or external storage. An exported video does not replace the editable project."
                 ])
                 #else
                 section("Before deleting the app", [

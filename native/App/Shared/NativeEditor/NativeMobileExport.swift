@@ -9,12 +9,29 @@ import UIKit
 final class NativeMobileExport: ObservableObject {
     static let shared = NativeMobileExport()
     static let identifier = (Bundle.main.bundleIdentifier ?? "app.reel.ios") + ".export"
+    static let minimumExportHeadroomBytes: Int64 = 64 * 1024 * 1024
+    private static let continuationGraceSeconds: UInt64 = 15
+
     @Published private(set) var message = ""
     @Published private(set) var pending = false
     @Published private(set) var running = false
     @Published private(set) var starting = false
-    private weak var session: EditorSession?
+    @Published private(set) var scheduledContinuation = false
+
+    private final class WeakSession {
+        weak var value: EditorSession?
+        init(_ value: EditorSession) { self.value = value }
+    }
+    private struct TerminalExportFailure: Error {
+        let message: String
+    }
+
+    /// Multi-window registry keyed by backend identity (plus attached sessions before a project opens)
+    /// so iPadOS / Mac Catalyst windows do not overwrite each other's export owner.
+    private var sessionsByBackend: [ObjectIdentifier: WeakSession] = [:]
+    private var attachedSessions: [ObjectIdentifier: WeakSession] = [:]
     private var worker: Task<Void, Never>?
+    private var continuationGraceTask: Task<Void, Never>?
     private var leases: [String: UIBackgroundTaskIdentifier] = [:]
     private var registered: Set<String> = []
     private var fallbackJobs: [String: ReelBackend] = [:]
@@ -36,7 +53,9 @@ final class NativeMobileExport: ObservableObject {
     }
     private var request: Request?
     private var file: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Reel/mobile-export.json")
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("Reel/mobile-export.json")
     }
 
     private init() {
@@ -44,7 +63,7 @@ final class NativeMobileExport: ObservableObject {
         pending = request != nil
         if pending { message = "An interrupted export can be resumed from Deliver." }
         #if !targetEnvironment(macCatalyst)
-        backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.suspendForegroundGPU() }
         }
         #endif
@@ -64,12 +83,119 @@ final class NativeMobileExport: ObservableObject {
         // Mac exports continue while another window or application has focus.
         return true
         #else
-        return UIApplication.shared.applicationState == .active
+        return UIApplication.shared.applicationState != .background
         #endif
     }
-    var canResume: Bool { pending && !starting && !running && worker == nil && fallbackJobs.isEmpty }
+    var canResume: Bool { pending && !starting && !running && !scheduledContinuation && worker == nil && fallbackJobs.isEmpty }
 
-    func attach(_ session: EditorSession) { self.session = session }
+    func attach(_ session: EditorSession) {
+        pruneSessions()
+        attachedSessions[ObjectIdentifier(session)] = WeakSession(session)
+        if let backend = session.backend {
+            sessionsByBackend[ObjectIdentifier(backend)] = WeakSession(session)
+        }
+    }
+
+    private func registerSession(_ session: EditorSession, for backend: ReelBackend) {
+        pruneSessions()
+        attachedSessions[ObjectIdentifier(session)] = WeakSession(session)
+        sessionsByBackend[ObjectIdentifier(backend)] = WeakSession(session)
+    }
+
+    private func pruneSessions() {
+        sessionsByBackend = sessionsByBackend.filter { $0.value.value != nil }
+        attachedSessions = attachedSessions.filter { $0.value.value != nil }
+    }
+
+    private func session(for backend: ReelBackend) -> EditorSession? {
+        let key = ObjectIdentifier(backend)
+        if let owner = sessionsByBackend[key]?.value, owner.backend === backend {
+            return owner
+        }
+        if let matched = attachedSessions.values.compactMap(\.value).first(where: { $0.backend === backend }) {
+            sessionsByBackend[key] = WeakSession(matched)
+            return matched
+        }
+        return nil
+    }
+
+    private func session(forFolder folder: URL) -> EditorSession? {
+        let target = folder.standardizedFileURL
+        for candidate in sessionsByBackend.values.compactMap(\.value) where candidate.backend != nil && candidate.folder?.standardizedFileURL == target {
+            return candidate
+        }
+        for candidate in attachedSessions.values.compactMap(\.value) where candidate.backend != nil && candidate.folder?.standardizedFileURL == target {
+            return candidate
+        }
+        return nil
+    }
+
+    private var anyAttachedSession: EditorSession? {
+        sessionsByBackend.values.compactMap(\.value).first ?? attachedSessions.values.compactMap(\.value).first
+    }
+
+    private func cancelAllReviewOpportunities() {
+        var seen = Set<ObjectIdentifier>()
+        for candidate in sessionsByBackend.values.compactMap(\.value) + attachedSessions.values.compactMap(\.value) {
+            if seen.insert(ObjectIdentifier(candidate)).inserted {
+                candidate.nativeEditor.cancelReviewOpportunity()
+            }
+        }
+    }
+
+    /// Estimates output + temporary audio mix buffer headroom (minimum 64 MB).
+    static func requiredDiskSpaceBytes(for body: [String: Any]) -> Int64 {
+        let from = body.number("from", 0)
+        let to = body.number("to", from)
+        let duration = (from.isFinite && to.isFinite && to > from) ? min(to - from, 24 * 3600) : 0
+        let preset = body.string("preset", "h264-high")
+        let width = max(0, min(16_384, body.number("width", 1920)))
+        let height = max(0, min(16_384, body.number("height", 1080)))
+        let pixelScale = max(0.25, (width * height) / (1920.0 * 1080.0))
+        let bytesPerSecond: Double
+        switch preset {
+        case "prores-4444": bytesPerSecond = 45_000_000 * pixelScale
+        case "prores-422hq": bytesPerSecond = 28_000_000 * pixelScale
+        case "prores-422": bytesPerSecond = 19_000_000 * pixelScale
+        case "png-seq": bytesPerSecond = 25_000_000 * pixelScale
+        case "hevc": bytesPerSecond = 2_000_000 * pixelScale
+        case "h264-high": bytesPerSecond = 2_500_000 * pixelScale
+        case "h264": bytesPerSecond = 1_500_000 * pixelScale
+        case "h264-web", "h264-fast": bytesPerSecond = 1_000_000 * pixelScale
+        case "gif": bytesPerSecond = 1_200_000 * min(pixelScale, 1)
+        case "audio-wav": bytesPerSecond = 384_000
+        case "audio-m4a": bytesPerSecond = 32_000
+        default: bytesPerSecond = 2_000_000 * pixelScale
+        }
+        let tempAudioBytes = duration * 384_000
+        let estimated = (duration * bytesPerSecond + tempAudioBytes) * 1.15
+        guard estimated.isFinite, estimated > 0 else { return minimumExportHeadroomBytes }
+        let capped = min(estimated, Double(Int64.max / 2))
+        return max(minimumExportHeadroomBytes, Int64(capped.rounded(.up)))
+    }
+
+    static func checkAvailableDiskSpace(at folder: URL, for body: [String: Any], availableBytes: ((URL) -> Int64?)? = nil) throws {
+        let available: Int64?
+        if let availableBytes {
+            available = availableBytes(folder)
+        } else {
+            let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+            let important = values?.volumeAvailableCapacityForImportantUsage
+            let regular = values?.volumeAvailableCapacity.map(Int64.init)
+            if let important, important > 0 { available = important }
+            else if let regular, regular > 0 { available = regular }
+            else if let important, important == 0 { available = 0 }
+            else if let regular, regular == 0 { available = 0 }
+            else { available = nil }
+        }
+        guard let available else { return }
+        let required = requiredDiskSpaceBytes(for: body)
+        guard available >= required else {
+            let need = ByteCountFormatter.string(fromByteCount: required, countStyle: .file)
+            let free = ByteCountFormatter.string(fromByteCount: max(0, available), countStyle: .file)
+            throw ReelBackend.APIError("Not enough storage space to export. Need about \(need), with \(free) available. Free up space and try again.")
+        }
+    }
 
     static func registerPreflight() {
         #if !targetEnvironment(macCatalyst)
@@ -88,7 +214,7 @@ final class NativeMobileExport: ObservableObject {
         session.nativeEditor.cancelReviewOpportunity()
         guard !starting, !pending else {
             // A running export also counts as pending here; only an interrupted one needs Resume or Discard.
-            throw ReelBackend.APIError(starting || running || worker != nil || !fallbackJobs.isEmpty
+            throw ReelBackend.APIError(starting || running || scheduledContinuation || worker != nil || !fallbackJobs.isEmpty
                 ? "An export is already running. Start the next one when it finishes."
                 : "Finish or discard the pending export before starting another.")
         }
@@ -97,7 +223,8 @@ final class NativeMobileExport: ObservableObject {
         guard !pending, let backend = session.backend, let folder = session.folder,
               let project = await backend.currentProject() else { throw ReelBackend.APIError("Finish or discard the pending export before starting another.") }
         guard session.backend === backend, canRunExport else { throw CancellationError() }
-        self.session = session
+        try Self.checkAvailableDiskSpace(at: folder, for: body)
+        registerSession(session, for: backend)
         #if !targetEnvironment(macCatalyst)
         if #available(iOS 26, *), supportsGPU {
             let request = Request(id: Self.identifier + "." + UUID().uuidString, bookmark: try ProjectBookmarks.makeBookmark(folder), project: project, body: JSON(any: body).text)
@@ -107,6 +234,8 @@ final class NativeMobileExport: ObservableObject {
             do {
                 try registerContinuation(request.id)
                 try BGTaskScheduler.shared.submit(task)
+                scheduledContinuation = true
+                armContinuationGraceTimeout(for: request.id)
                 message = "Export queued with background GPU support."
                 return ["scheduled": true]
             } catch {
@@ -120,22 +249,34 @@ final class NativeMobileExport: ObservableObject {
         let fallback = Request(id: Self.identifier + "." + UUID().uuidString, bookmark: try ProjectBookmarks.makeBookmark(folder), project: project, body: JSON(any: body).text)
         try store(fallback)
         var spec = body; spec["expectedProject"] = project
-        let result: JSON
-        do { result = try await backend.handle(method: "POST", path: "/api/export", body: JSON(any: spec).text) }
-        catch { if request?.id == fallback.id { clear() }; throw error }
-        let fields = try JSON.parse(result.text) as? [String: Any] ?? [:]
-        guard session.backend === backend, canRunExport else {
-            _ = try? await backend.handle(method: "POST", path: "/api/jobs/cancel", body: JSON(any: ["id": fields.string("id")]).text)
+        let fields: [String: Any]
+        let jobID: String
+        do {
+            let result = try await backend.handle(method: "POST", path: "/api/export", body: JSON(any: spec).text)
+            fields = try JSON.parse(result.text) as? [String: Any] ?? [:]
+            jobID = fields.string("id")
+            guard !jobID.isEmpty else { throw ReelBackend.APIError("The export did not return a job.") }
+        } catch {
+            if request?.id == fallback.id { clear() }
+            throw error
+        }
+        guard session.backend === backend else {
+            _ = try? await backend.handle(method: "POST", path: "/api/jobs/cancel", body: JSON(any: ["id": jobID]).text)
+            if request?.id == fallback.id { clear() }
+            throw CancellationError()
+        }
+        guard canRunExport else {
+            _ = try? await backend.handle(method: "POST", path: "/api/jobs/cancel", body: JSON(any: ["id": jobID]).text)
             message = "Return to Arya to resume the export."; throw CancellationError()
         }
         session.nativeEditor.registerExportFeedback(fields)
-        protectForegroundJob(backend, id: fields.string("id"), requestID: fallback.id)
+        protectForegroundJob(backend, id: jobID, requestID: fallback.id)
         return fields
     }
 
     func resume() {
         guard canResume, let request else { return }
-        session?.nativeEditor.cancelReviewOpportunity()
+        cancelAllReviewOpportunities()
         guard canRunExport else { message = "Return to Arya to resume the export."; return }
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: request.id)
         running = true; worker = Task { await run(request, task: nil) }
@@ -153,12 +294,27 @@ final class NativeMobileExport: ObservableObject {
         if fallbackJobs[id] != nil || workerJob == id { userCancels.insert(id) }
     }
 
+    private func armContinuationGraceTimeout(for requestID: String) {
+        continuationGraceTask?.cancel()
+        continuationGraceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.continuationGraceSeconds * 1_000_000_000)
+            guard !Task.isCancelled, let self, self.request?.id == requestID,
+                  self.scheduledContinuation, !self.running, self.worker == nil else { return }
+            self.scheduledContinuation = false
+            self.continuationGraceTask = nil
+            self.message = "Background GPU export is waiting to launch. Resume or discard it from Deliver."
+        }
+    }
+
     @available(iOS 26, *)
     private func registerContinuation(_ id: String) throws {
         guard !registered.contains(id) else { return }
         let accepted = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
             Task { @MainActor in
                 guard let request = self.request, request.id == task.identifier, self.worker == nil else { task.setTaskCompleted(success: false); return }
+                self.continuationGraceTask?.cancel()
+                self.continuationGraceTask = nil
+                self.scheduledContinuation = false
                 self.running = true
                 self.worker = Task { await self.run(request, task: task) }
                 task.expirationHandler = { Task { @MainActor in self.worker?.cancel() } }
@@ -171,15 +327,25 @@ final class NativeMobileExport: ObservableObject {
     private func run(_ request: Request, task: BGTask?) async {
         var backend: ReelBackend?, owned = false, scoped: URL?, jobID: String?, success = false
         workerUsesGPU = task != nil
-        defer { worker = nil; workerUsesGPU = false; workerJob = nil; running = false; task?.setTaskCompleted(success: success); if let jobID { fallbackJobs[jobID] = nil; userCancels.remove(jobID); systemStops.remove(jobID) } }
+        defer {
+            continuationGraceTask?.cancel(); continuationGraceTask = nil; scheduledContinuation = false
+            worker = nil; workerUsesGPU = false; workerJob = nil; running = false
+            task?.setTaskCompleted(success: success)
+            if let jobID { fallbackJobs[jobID] = nil; userCancels.remove(jobID); systemStops.remove(jobID) }
+        }
         do {
             if task == nil, !canRunExport { throw ReelBackend.APIError("Return to Arya to resume a GPU export.") }
             var stale = false
             let folder = try ProjectBookmarks.resolveBookmark(request.bookmark, stale: &stale)
             if folder.startAccessingSecurityScopedResource() { scoped = folder }
-            let core = session?.editor.coreScript ?? Bundle.main.url(forResource: "editor", withExtension: nil)!.appendingPathComponent("reel-core.js")
-            if let current = session?.backend, session?.folder?.standardizedFileURL == folder.standardizedFileURL { backend = current }
-            else {
+            guard let core = anyAttachedSession?.editor.coreScript
+                ?? Bundle.main.url(forResource: "editor", withExtension: nil)?.appendingPathComponent("reel-core.js") else {
+                throw ReelBackend.APIError("Missing editor resources.")
+            }
+            if let matching = session(forFolder: folder), let current = matching.backend {
+                backend = current
+                registerSession(matching, for: current)
+            } else {
                 let fresh = try ReelBackend(folder: ProjectFolder(root: folder), coreScript: core) { name, json in
                     guard name == "job" else { return }
                     Task { @MainActor in self.updateProgress(json, requestID: request.id, task: task) }
@@ -190,10 +356,14 @@ final class NativeMobileExport: ObservableObject {
             guard let backend, let current = await backend.currentProject(), Self.sameProject(current, request.project) else { throw ReelBackend.APIError("The queued project changed. Discard this export and start it again with the current timeline.") }
             if task == nil, !canRunExport { throw CancellationError() }
             var spec = try JSON.parse(request.body) as? [String: Any] ?? [:]; spec["expectedProject"] = request.project
+            try Self.checkAvailableDiskSpace(at: folder, for: spec)
             let result = try await backend.handle(method: "POST", path: "/api/export", body: JSON(any: spec).text)
             let started = try JSON.parse(result.text) as? [String: Any] ?? [:]
             jobID = started.string("id")
-            if session?.backend === backend { session?.nativeEditor.registerExportFeedback(started) }
+            do {
+                let session = self.session(for: backend)
+                if session?.backend === backend { session?.nativeEditor.registerExportFeedback(started) }
+            }
             guard let jobID, !jobID.isEmpty else { throw ReelBackend.APIError("The export did not return a job.") }
             workerJob = jobID
             if task == nil, !canRunExport { throw CancellationError() }
@@ -206,14 +376,30 @@ final class NativeMobileExport: ObservableObject {
                 let job = try await backend.handle(method: "GET", path: nativeQuery("/api/jobs/wait", ["id": jobID, "timeout": "1000"]), body: nil)
                 updateProgress(job.text, requestID: request.id, task: task)
                 let fields = try JSON.parse(job.text) as? [String: Any] ?? [:]
-                if fields.string("state") == "done" { if session?.backend === backend { session?.nativeEditor.confirmExportFeedback(fields) }; success = true; message = "Export saved to \(fields.string("output"))"; clear(); break }
-                if ["failed", "cancelled"].contains(fields.string("state")) { throw ReelBackend.APIError(fields.string("error", "Export cancelled.")) }
+                let state = fields.string("state")
+                if state == "done" {
+                    let session = self.session(for: backend)
+                    if session?.backend === backend { session?.nativeEditor.confirmExportFeedback(fields) }
+                    success = true; message = "Export saved to \(fields.string("output"))"; clear(); break
+                }
+                if state == "failed" || state == "cancelled" {
+                    if systemStops.contains(jobID) { throw CancellationError() }
+                    let reason = fields.string("error")
+                    let fallbackMessage = state == "failed" ? "The export failed. Try again from Deliver." : "Export cancelled."
+                    throw TerminalExportFailure(message: reason.isEmpty ? fallbackMessage : reason)
+                }
             }
             if !success { throw ReelBackend.APIError("Export timed out. Resume it from Deliver.") }
         } catch {
             if let backend, let jobID { _ = try? await backend.handle(method: "POST", path: "/api/jobs/cancel", body: JSON(any: ["id": jobID]).text) }
-            if let jobID, userCancels.contains(jobID), self.request?.id == request.id { clear(); message = "Export cancelled." }
-            else {
+            let byUser = jobID.map { userCancels.contains($0) } ?? false
+            let bySystem = jobID.map { systemStops.contains($0) } ?? false
+            if byUser, self.request?.id == request.id {
+                clear(); message = "Export cancelled."
+            } else if let failure = error as? TerminalExportFailure, !bySystem {
+                if self.request?.id == request.id { clear() }
+                message = failure.message
+            } else {
                 message = error is CancellationError ? "Background time expired. Resume the export from Deliver." : error.localizedDescription
                 schedulePreflight()
             }
@@ -271,21 +457,44 @@ final class NativeMobileExport: ObservableObject {
         #endif
         Task {
             var completed = false, ended = false
+            var terminalState = "", terminalError = ""
             // Wait as long as the job runs. The background-task expiration handler above cancels
             // the job if the system ends Arya's time.
             while true {
                 guard let json = try? await backend.handle(method: "GET", path: nativeQuery("/api/jobs/wait", ["id": id, "timeout": "1000"]), body: nil),
                       let job = try? JSON.parse(json.text) as? [String: Any] else { break }
-                if job.string("state") == "done" { if session?.backend === backend { session?.nativeEditor.confirmExportFeedback(job) }; completed = true; if request?.id == requestID { clear(); message = "Export saved to \(job.string("output"))" }; break }
-                if !["queued", "running"].contains(job.string("state")) { ended = !job.string("state").isEmpty; break }
+                let state = job.string("state")
+                if state == "done" {
+                    let session = self.session(for: backend)
+                    if session?.backend === backend { session?.nativeEditor.confirmExportFeedback(job) }
+                    completed = true
+                    if request?.id == requestID { clear(); message = "Export saved to \(job.string("output"))" }
+                    break
+                }
+                if !["queued", "running"].contains(state) {
+                    ended = !state.isEmpty
+                    terminalState = state
+                    terminalError = job.string("error")
+                    break
+                }
             }
             if !completed { _ = try? await backend.handle(method: "POST", path: "/api/jobs/cancel", body: JSON(any: ["id": id]).text) }
-            // A cancel from the Render queue ends the export for good. Any other stop keeps the
-            // request, so Deliver can resume it, and says so instead of "Exporting in Arya."
+            // Reserve resumable pending strictly for system/background interruptions (bySystem).
+            // User cancels and terminal failures clear the stored request so future exports stay unblocked.
             let byUser = userCancels.remove(id) != nil, bySystem = systemStops.remove(id) != nil
             if !completed, request?.id == requestID {
-                if byUser { clear(); message = "Export cancelled." }
-                else if ended, !bySystem { message = "The export did not finish. Resume or discard it in Deliver." }
+                if byUser {
+                    clear(); message = "Export cancelled."
+                } else if !bySystem {
+                    clear()
+                    if terminalState == "failed" {
+                        message = terminalError.isEmpty ? "The export failed. Try again from Deliver." : terminalError
+                    } else if terminalState == "cancelled" {
+                        message = terminalError.isEmpty ? "Export cancelled." : terminalError
+                    } else if ended {
+                        message = terminalError.isEmpty ? "The export did not finish. Try again from Deliver." : terminalError
+                    }
+                }
             }
             fallbackJobs[id] = nil
             running = false
@@ -322,7 +531,10 @@ final class NativeMobileExport: ObservableObject {
         try JSONEncoder().encode(value).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         request = value; pending = true
     }
-    private func clear() { try? FileManager.default.removeItem(at: file); request = nil; pending = false }
+    private func clear() {
+        continuationGraceTask?.cancel(); continuationGraceTask = nil; scheduledContinuation = false
+        try? FileManager.default.removeItem(at: file); request = nil; pending = false
+    }
     private static func sameProject(_ a: String, _ b: String) -> Bool {
         guard let left = try? JSONSerialization.jsonObject(with: Data(a.utf8)) as? NSDictionary,
               let right = try? JSONSerialization.jsonObject(with: Data(b.utf8)) as? NSDictionary else { return false }
@@ -332,7 +544,11 @@ final class NativeMobileExport: ObservableObject {
 
 final class NativeMobileAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        NativeMobileExport.registerPreflight(); return true
+        NativeMobileExport.registerPreflight()
+        DispatchQueue.global(qos: .utility).async {
+            NativePhotosImportCleanup.pruneStaleTemporaryDirectories()
+        }
+        return true
     }
 }
 #endif

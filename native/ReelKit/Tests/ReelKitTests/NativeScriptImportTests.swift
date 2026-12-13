@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import XCTest
 @testable import ReelKit
@@ -158,5 +159,16 @@ final class NativeScriptImportTests: XCTestCase {
         }
         do { _ = try await task.value; XCTFail("Cancellation returned script text") }
         catch { XCTAssertTrue(error is CancellationError) }
+    }
+
+    func testFIFOScriptRejectsPromptlyWithoutBlocking() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("script-import-fifo-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fifo = root.appendingPathComponent("pipe.txt")
+        XCTAssertEqual(Darwin.mkfifo(fifo.path, 0o600), 0)
+        let clock = ContinuousClock(), start = clock.now
+        XCTAssertThrowsError(try NativeScriptImport.read(.success([fifo]), isCurrent: { true }))
+        XCTAssertLessThan(start.duration(to: clock.now), .seconds(1))
     }
 }

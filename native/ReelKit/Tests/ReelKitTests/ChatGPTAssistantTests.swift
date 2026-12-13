@@ -247,4 +247,108 @@ final class ChatGPTAssistantTests: XCTestCase {
         XCTAssertNotNil(NativeAssistantRoutingPolicy.manualReadinessReason(provider: "chatgpt", model: "", effort: "", catalogBound: false, availableModels: []))
         XCTAssertNotNil(NativeAssistantRoutingPolicy.manualReadinessReason(provider: "chatgpt", model: "bad slug", effort: "", catalogBound: false, availableModels: []))
     }
+
+    func testStreamsDeltasWithSplitTokenRedactionAndProgressWithoutDuplication() async throws {
+        let script = Script()
+        let token = "secret-access-token"
+        script.replies = [
+            (200, Self.sse([
+                ["type": "response.created"],
+                ["type": "response.reasoning_summary_text.delta", "delta": "thinking"],
+                ["type": "response.output_text.delta", "delta": "Hello secret-acc"],
+                ["type": "response.output_text.delta", "delta": "ess-token world."],
+                ["type": "response.completed", "response": ["output": [
+                    ["type": "message", "id": "m_1", "role": "assistant", "content": [["type": "output_text", "text": "Hello secret-access-token world."]]]
+                ]]],
+            ])),
+        ]
+        final class EventCollector: @unchecked Sendable {
+            let lock = NSLock()
+            var texts: [String] = []
+            var progresses: [String] = []
+            func add(_ event: Assistant.Event) {
+                lock.lock(); defer { lock.unlock() }
+                switch event {
+                case .text(let value): texts.append(value)
+                case .progress(let label): progresses.append(label)
+                case .tool: break
+                }
+            }
+        }
+        let collected = EventCollector()
+        let client = ChatGPTAssistant(
+            configuration: .init(model: "gpt-test"),
+            credential: { ChatGPTCredential(accessToken: token, api: URL(string: "https://api.openai.com/v1")!, identity: "id") },
+            tool: { _, _, _ in .object([("ok", true)]) },
+            streamer: streamer(script),
+            retryDelays: [0, 0],
+            events: { collected.add($0) }
+        )
+        let reply = try await client.run("Stream test", sharing: scope(), authorize: {})
+        XCTAssertEqual(reply.text, "Hello [token removed] world.")
+        XCTAssertEqual(collected.texts.joined(), "Hello [token removed] world.")
+        XCTAssertTrue(collected.texts.allSatisfy { !$0.contains(token) && !$0.contains("secret-acc") })
+        XCTAssertFalse(collected.progresses.isEmpty)
+    }
+
+    func testSingleForcedRefreshOn401AndClampedRetryAfterOn429() async throws {
+        actor RefreshState {
+            var current = "stale-token"
+            var refreshes = 0
+            var seenAuth: [String] = []
+            var statuses: [(Int, String?, String)] = [
+                (401, nil, #"{"error":{"code":"invalid_token"}}"#),
+                (429, "0", "{}"),
+                (200, nil, ChatGPTAssistantTests.completed([["type": "message", "role": "assistant", "content": [["type": "output_text", "text": "ok"]]]])),
+            ]
+            func credential() -> ChatGPTCredential {
+                ChatGPTCredential(accessToken: current, api: URL(string: "https://api.openai.com/v1")!, identity: "id")
+            }
+            func refresh() -> ChatGPTCredential {
+                refreshes += 1
+                current = "fresh-token-\(refreshes)"
+                return ChatGPTCredential(accessToken: current, api: URL(string: "https://api.openai.com/v1")!, identity: "id")
+            }
+            func next(auth: String) -> (Int, String?, String) {
+                seenAuth.append(auth)
+                return statuses.removeFirst()
+            }
+            func resetForRepeated401() {
+                refreshes = 0
+                statuses = [(401, nil, "{}"), (401, nil, "{}")]
+            }
+        }
+        let state = RefreshState()
+        let client = ChatGPTAssistant(
+            configuration: .init(model: "gpt-test"),
+            credential: { await state.credential() },
+            refreshCredential: { await state.refresh() },
+            tool: { _, _, _ in .object([("ok", true)]) },
+            streamer: { request in
+                let (status, retryAfter, body) = await state.next(auth: request.value(forHTTPHeaderField: "Authorization") ?? "")
+                return .init(status: status, requestID: "req_401", retryAfter: retryAfter, chunks: AsyncThrowingStream { continuation in
+                    continuation.yield(Data(body.utf8))
+                    continuation.finish()
+                })
+            },
+            retryDelays: [0, 0]
+        )
+        let reply = try await client.run("Refresh test", sharing: scope(), authorize: {})
+        XCTAssertEqual(reply.text, "ok")
+        let firstRefreshes = await state.refreshes
+        let firstAuths = await state.seenAuth
+        XCTAssertEqual(firstRefreshes, 1)
+        XCTAssertEqual(firstAuths, ["Bearer stale-token", "Bearer fresh-token-1", "Bearer fresh-token-1"])
+
+        // A second 401 after the single forced refresh does not loop.
+        await state.resetForRepeated401()
+        do { _ = try await client.run("Repeated 401", sharing: scope(), authorize: {}); XCTFail("must fail on second 401") }
+        catch { XCTAssertEqual((error as? ChatGPTAccountError)?.code, "chatgpt_not_authorized") }
+        let secondRefreshes = await state.refreshes
+        XCTAssertEqual(secondRefreshes, 1)
+
+        XCTAssertEqual(ChatGPTAssistant.retryDelay("45", fallback: 1.0), 30.0)
+        XCTAssertEqual(ChatGPTAssistant.retryDelay("-3", fallback: 1.0), 0.0)
+        XCTAssertEqual(ChatGPTAssistant.retryDelay("invalid", fallback: 1.5), 1.5)
+    }
 }

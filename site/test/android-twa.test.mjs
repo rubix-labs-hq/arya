@@ -196,21 +196,39 @@ async function runPageInVM(route, search = '') {
   return { docRoot, document, fetchCalls };
 }
 
-test('navBootstrap sets data-app="android" before first paint only when ?app=android is present', async () => {
+test('navBootstrap sets data-app="android" from query, referrer or sessionStorage and sets visitorPlatform before first paint', async () => {
   const helpHtml = await readFile(join(root, 'help/index.html'), 'utf8');
   const bootstrapMatch = helpHtml.match(/<script>(document\.documentElement\.classList\.add\('has-navigation'\)[\s\S]*?)<\/script>/);
   assert.ok(bootstrapMatch, 'help page must carry the navBootstrap script');
-  const runBootstrap = search => {
+  const runBootstrap = ({ search = '', referrer = '', userAgent = '', platform = '', maxTouchPoints = 0, storage = {} } = {}) => {
     const docEl = { classList: { add() {}, remove() {} }, dataset: {} };
-    const ctx = { document: { documentElement: docEl }, location: { search }, addEventListener() {} };
+    const sessionStorage = {
+      getItem: k => (k in storage ? storage[k] : null),
+      setItem: (k, v) => { storage[k] = String(v); },
+    };
+    const ctx = {
+      document: { documentElement: docEl, referrer },
+      location: { search },
+      ...(userAgent || platform ? { navigator: { userAgent, platform, maxTouchPoints } } : {}),
+      sessionStorage,
+      addEventListener() {},
+    };
     vm.createContext(ctx);
     vm.runInContext(bootstrapMatch[1], ctx);
-    return docEl.dataset.app;
+    return { dataset: docEl.dataset, storage };
   };
-  assert.equal(runBootstrap('?app=android'), 'android');
-  assert.equal(runBootstrap('?foo=1&app=android'), 'android');
-  assert.equal(runBootstrap(''), undefined);
-  assert.equal(runBootstrap('?app=ios'), undefined);
+  assert.equal(runBootstrap({ search: '?app=android' }).dataset.app, 'android');
+  assert.equal(runBootstrap({ search: '?foo=1&app=android' }).dataset.app, 'android');
+  const fromRef = runBootstrap({ referrer: 'android-app://app.editwitharya/' });
+  assert.equal(fromRef.dataset.app, 'android');
+  assert.equal(fromRef.storage.arya_app, 'android');
+  assert.equal(runBootstrap({ storage: { arya_app: 'android' } }).dataset.app, 'android');
+  assert.equal(runBootstrap({}).dataset.app, undefined);
+  assert.equal(runBootstrap({ search: '?app=ios' }).dataset.app, undefined);
+  assert.equal(runBootstrap({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' }).dataset.visitorPlatform, 'ios');
+  assert.equal(runBootstrap({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 5 }).dataset.visitorPlatform, 'ios');
+  assert.equal(runBootstrap({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 0 }).dataset.visitorPlatform, 'mac');
+  assert.equal(runBootstrap({ userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9)', platform: 'Linux armv8l' }).dataset.visitorPlatform, 'other');
 });
 
 test('site.css hides cross-platform store, Mac download, install and tip surfaces under html[data-app=android]', async () => {
@@ -243,7 +261,8 @@ test('/help/?app=android exposes zero App Store, Mac download, /download/, /inst
   assert.ok(hrefs.includes('/editor/?app=android'), 'header provides a way back to the Android editor');
   assert.ok(hrefs.includes('/privacy/?app=android'), 'Privacy policy link propagates ?app=android');
   assert.ok(hrefs.includes('/terms/?app=android'), 'Terms of use link propagates ?app=android');
-  assert.ok(hrefs.includes('mailto:hello@pulsarcampaigns.app'), 'direct support email is available');
+  assert.ok(hrefs.includes('mailto:support@editwitharya.app'), 'direct support email is available');
+  assert.equal(docRoot.querySelector('#purchases'), null, 'Apple App Store purchases section is removed in Android TWA mode');
   assert.doesNotMatch(docRoot.textContent, /Arya 1\.4\.\d+ for Mac/);
 
   const platform = docRoot.querySelector('#feedback-platform');
@@ -272,12 +291,18 @@ test('/privacy/?app=android and /download/?app=android stay completely free of A
 });
 
 test('normal web pages without ?app=android remain unchanged with Arya 1.4.11 Mac and 1.4.10 iOS copy intact', async () => {
-  const { docRoot } = await runPageInVM('help', '');
+  const { docRoot, fetchCalls } = await runPageInVM('help', '');
   assert.equal(docRoot.dataset.app, undefined);
+  assert.equal(fetchCalls.length, 0, '/help/ does not unnecessarily fetch /config.json');
+  const { fetchCalls: privacyFetches } = await runPageInVM('privacy', '');
+  assert.equal(privacyFetches.length, 0, '/privacy/ does not unnecessarily fetch /config.json');
+  const { fetchCalls: termsFetches } = await runPageInVM('terms', '');
+  assert.equal(termsFetches.length, 0, '/terms/ does not unnecessarily fetch /config.json');
   const hrefs = docRoot.querySelectorAll('a[href]').map(a => a.getAttribute('href'));
   assert.ok(hrefs.includes('/download/'), 'normal /help/ keeps Downloads link');
   assert.ok(hrefs.includes('/install/'), 'normal /help/ keeps Install link');
   assert.ok(hrefs.includes('https://github.com/rubix-labs-hq/arya/issues'), 'normal /help/ keeps GitHub issues link');
+  assert.ok(hrefs.includes('mailto:support@editwitharya.app'), 'normal /help/ includes direct support email');
 
   const downloadHtml = await readFile(join(root, 'download/index.html'), 'utf8');
   const iosHtml = await readFile(join(root, 'ios/index.html'), 'utf8');

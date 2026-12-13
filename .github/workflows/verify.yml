@@ -69,6 +69,7 @@ jobs:
           node --test scripts/test-third-party-notices.mjs
           node scripts/check-third-party-notices.mjs
           node --test scripts/test-ci-rerun-starved.mjs
+          node --test scripts/app-store-screenshots/test-app-store-screenshots.mjs
   android:
     if: github.repository == 'rubix-labs-hq/arya' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -219,6 +220,17 @@ jobs:
           python3 native/scripts/test-support-channels.py
           python3 native/scripts/test-mobile-track-delete.py
           node native/scripts/test-mobile-track-delete.mjs . .
+          python3 native/scripts/test-document-admission.py
+          node native/scripts/test-local-http-ownership.mjs
+          python3 native/scripts/test-multicam-commit.py
+          python3 native/scripts/test-native-assistant-routing-contracts.py
+          python3 native/scripts/test-native-files-import.py
+          python3 native/scripts/test-native-music-identity-contracts.py
+          python3 native/scripts/test-native-music-outcome-contracts.py
+          python3 native/scripts/test-native-shorts.py
+          python3 native/scripts/test-native-title-appearance.py
+          python3 native/scripts/test-timecode-entry.py
+          python3 native/scripts/test-timeline-range.py
       - name: Verify runtime, verifier and installer boundaries
         run: |
           python3 native/scripts/test-node-runtime.py
@@ -226,6 +238,10 @@ jobs:
           python3 native/scripts/test-agent-helper.py
           python3 native/scripts/test-release.py
           python3 native/scripts/test-verify-arya-local.py
+          python3 native/scripts/test-validate-app-store.py
+          python3 native/scripts/test-arya-store-app.py
+          python3 native/scripts/verify-arya-store-app.py --root .
+          python3 native/scripts/test-arya-notices.py
   native-apps:
     if: github.repository == 'rubix-labs-hq/arya' || github.event_name == 'workflow_dispatch'
     runs-on: macos-26
@@ -243,13 +259,19 @@ jobs:
       - run: npm ci
         working-directory: editor
       - name: Build macOS app
-        run: xcodebuild -project native/Reel.xcodeproj -scheme Reel -configuration Debug -destination 'generic/platform=macOS' -derivedDataPath build/ci-mac CODE_SIGNING_ALLOWED=NO build
+        run: |
+          xcodebuild -project native/Reel.xcodeproj -scheme Reel -configuration Debug -destination 'generic/platform=macOS' -derivedDataPath build/ci-mac CODE_SIGNING_ALLOWED=NO build
+          python3 native/scripts/check-native-dylibs.py build/ci-mac/Build/Products/Debug/Arya.app
       - name: Build iPhone and iPad app
-        run: xcodebuild -project native/Reel.xcodeproj -scheme 'Reel iOS' -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ci-ios CODE_SIGNING_ALLOWED=NO build
+        run: |
+          xcodebuild -project native/Reel.xcodeproj -scheme 'Reel iOS' -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ci-ios CODE_SIGNING_ALLOWED=NO build
+          python3 native/scripts/validate-app-store.py build/ci-ios/Build/Products/Debug-iphonesimulator/Arya.app --unsigned
+          python3 native/scripts/check-native-dylibs.py build/ci-ios/Build/Products/Debug-iphonesimulator/Arya.app
       - name: Build Mac App Store edition
         run: |
           xcodebuild -project native/Reel.xcodeproj -scheme 'Reel Mac App Store' -configuration Debug -destination 'generic/platform=macOS,variant=Mac Catalyst' -derivedDataPath build/ci-catalyst CODE_SIGNING_ALLOWED=NO build
           python3 native/scripts/validate-app-store.py build/ci-catalyst/Build/Products/Debug-maccatalyst/Arya.app --unsigned
+          python3 native/scripts/check-native-dylibs.py build/ci-catalyst/Build/Products/Debug-maccatalyst/Arya.app
       - name: Build local release archive
         run: python3 native/scripts/release.py archive --output build/ci-release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -54,8 +54,10 @@ struct NativeAudioBusMeterTimeline {
     mutating func remove(_ id: UUID) { records[id] = nil }
     mutating func clear() { records = [:]; lastPublish = nil }
     mutating func sample(at sampleTime: Int64, rate: Double, contextID: UUID?, now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> NativeBusAudioMeterSnapshot? {
-        guard sampleTime >= 0, rate.isFinite, rate > 0,
-              lastPublish == nil || now >= lastPublish! && now - lastPublish! >= Self.interval else { return nil }
+        guard sampleTime >= 0, rate.isFinite, rate > 0 else { return nil }
+        if let lastPublish {
+            guard now >= lastPublish && now - lastPublish >= Self.interval else { return nil }
+        }
         let position = Double(sampleTime) / rate
         guard let record = records.values.filter({ record in
             guard record.contextID == contextID else { return false }
@@ -142,8 +144,31 @@ final class NativeMasterAudioMeterAccumulator: @unchecked Sendable {
 
 @MainActor
 final class NativePlaybackAudio {
+    private final class TeardownState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var meterInstalled = false
+        private var ownedFiles: [UUID: (url: URL, folder: ProjectFolder?)] = [:]
+
+        func setMeterInstalled(_ installed: Bool) { lock.withLock { meterInstalled = installed } }
+        func addOwned(id: UUID, url: URL, folder: ProjectFolder?) {
+            lock.withLock { ownedFiles[id] = (url, folder) }
+        }
+        func removeOwned(id: UUID) { _ = lock.withLock { ownedFiles.removeValue(forKey: id) } }
+        func clearOwned() { lock.withLock { ownedFiles.removeAll() } }
+
+        func drain() -> (meterInstalled: Bool, ownedFiles: [(url: URL, folder: ProjectFolder?)]) {
+            lock.withLock {
+                let state = (meterInstalled, Array(ownedFiles.values))
+                meterInstalled = false
+                ownedFiles.removeAll()
+                return state
+            }
+        }
+    }
+
     private let engine: AVAudioEngine
     private let player = AVAudioPlayerNode()
+    private let teardown = TeardownState()
     private struct Segment { let file: AVAudioFile; let url: URL; let folder: ProjectFolder? }
     private var segments: [UUID: Segment] = [:]
     private var generation = UUID()
@@ -171,6 +196,16 @@ final class NativePlaybackAudio {
     }
 
     init(engine: AVAudioEngine = AVAudioEngine()) { self.engine = engine; engine.attach(player) }
+
+    deinit {
+        let state = teardown.drain()
+        meter.reset(UUID())
+        player.stop()
+        engine.stop()
+        if state.meterInstalled { engine.mainMixerNode.removeTap(onBus: 0) }
+        if player.engine === engine { engine.detach(player) }
+        for item in state.ownedFiles { Self.removeOwned(item.url, folder: item.folder) }
+    }
     func load(_ preview: ReelAudioPreview, start: Double, end: Double, ownedIn folder: ProjectFolder? = nil, contextID: UUID? = nil) throws {
         try load(preview.url, start: start, end: end, offset: preview.offset, ownedIn: folder, contextID: contextID, meterPreview: preview)
     }
@@ -214,17 +249,23 @@ final class NativePlaybackAudio {
         guard scheduledFrames <= Int64.max - count else { throw failure("The audio preview sample clock overflowed.") }
         busMeterTimeline.append(preview, id: id, first: scheduledFrames, count: count, rate: file.processingFormat.sampleRate, contextID: contextID)
         scheduledFrames += count
-        segments[id] = Segment(file: file, url: url, folder: folder); scheduled += 1; self.end = end
+        segments[id] = Segment(file: file, url: url, folder: folder); teardown.addOwned(id: id, url: url, folder: folder); scheduled += 1; self.end = end
         player.scheduleSegment(file, startingFrame: firstFrame, frameCount: AVAudioFrameCount(count), at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == token else { return }
                 self.consumed += 1; self.completedSegments += 1
                 self.busMeterTimeline.remove(id)
+                self.teardown.removeOwned(id: id)
                 if let segment = self.segments.removeValue(forKey: id) { Self.removeOwned(segment.url, folder: segment.folder) }
             }
         }
     }
     private func installMeter() {
+        if meterInstalled {
+            engine.mainMixerNode.removeTap(onBus: 0)
+            meterInstalled = false
+            teardown.setMeterInstalled(false)
+        }
         let token = generation, origin = contextID, meter = self.meter
         meter.reset(token)
         engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
@@ -236,6 +277,7 @@ final class NativePlaybackAudio {
             }
         }
         meterInstalled = true
+        teardown.setMeterInstalled(true)
     }
     func play() throws {
         do { try engine.start(); player.play() }
@@ -244,13 +286,14 @@ final class NativePlaybackAudio {
     func stop() {
         let origin = contextID
         generation = UUID(); meter.reset(generation); player.stop(); engine.stop()
-        if meterInstalled { engine.mainMixerNode.removeTap(onBus: 0); meterInstalled = false }
+        if meterInstalled { engine.mainMixerNode.removeTap(onBus: 0); meterInstalled = false; teardown.setMeterInstalled(false) }
         onMeter?(.silence, origin); contextID = nil
+        teardown.clearOwned()
         for segment in segments.values { Self.removeOwned(segment.url, folder: segment.folder) }
         segments.removeAll(); scheduled = 0; consumed = 0
         busMeterTimeline.clear(); scheduledFrames = 0
     }
-    static func removeOwned(_ url: URL, folder: ProjectFolder?) {
+    nonisolated static func removeOwned(_ url: URL, folder: ProjectFolder?) {
         guard let folder, url.deletingLastPathComponent().standardizedFileURL == folder.cacheDir.standardizedFileURL,
               url.pathExtension == "wav", url.deletingPathExtension().lastPathComponent.hasPrefix("mix-"),
               UUID(uuidString: String(url.deletingPathExtension().lastPathComponent.dropFirst(4))) != nil,

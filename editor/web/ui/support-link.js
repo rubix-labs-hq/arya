@@ -22,12 +22,29 @@ export function validSupportURL(value, kind) {
 // is kept for the tab, so it survives a reload that drops the query.
 const ANDROID_APP_KEY = 'arya-app'
 
+/** The reverse-DNS Android package name for this page's host, derived without hardcoding a domain. */
+function androidAppPackage(loc, doc) {
+  let host = typeof loc?.hostname === 'string' ? loc.hostname : ''
+  if (!host) {
+    try { host = new URL(doc?.querySelector?.('meta[name="arya-support-url"]')?.content ?? '').hostname } catch {}
+  }
+  const parts = host.toLowerCase().replace(/^www\./, '').split('.').filter(Boolean)
+  return parts.length >= 2 ? parts.reverse().join('.') : ''
+}
+
 /** True when the Android Play app opened this tab. Never throws. */
-export function androidApp({ location: loc = globalThis.location, storage } = {}) {
+export function androidApp({ location: loc = globalThis.location, document: doc = globalThis.document, storage } = {}) {
   let store = storage
   try { store ??= globalThis.sessionStorage } catch { store = null }
   let flagged = false
   try { flagged = new URLSearchParams(loc?.search ?? '').get('app') === 'android' } catch {}
+  if (!flagged) {
+    try {
+      const ref = String(doc?.referrer ?? '')
+      const pkg = androidAppPackage(loc, doc)
+      if (pkg && (ref === `android-app://${pkg}` || ref.startsWith(`android-app://${pkg}/`))) flagged = true
+    } catch {}
+  }
   try {
     if (flagged) store?.setItem(ANDROID_APP_KEY, 'android')
     else flagged = store?.getItem(ANDROID_APP_KEY) === 'android'

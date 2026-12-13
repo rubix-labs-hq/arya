@@ -17,9 +17,10 @@ public actor ChatGPTAssistant {
     public struct StreamResponse: Sendable {
         public let status: Int
         public let requestID: String?
+        public let retryAfter: String?
         public let chunks: AsyncThrowingStream<Data, Error>
-        public init(status: Int, requestID: String?, chunks: AsyncThrowingStream<Data, Error>) {
-            self.status = status; self.requestID = requestID; self.chunks = chunks
+        public init(status: Int, requestID: String?, retryAfter: String? = nil, chunks: AsyncThrowingStream<Data, Error>) {
+            self.status = status; self.requestID = requestID; self.retryAfter = retryAfter; self.chunks = chunks
         }
     }
 
@@ -34,6 +35,7 @@ public actor ChatGPTAssistant {
 
     private let configuration: Configuration
     private let credential: Credential
+    private let refreshCredential: Credential?
     private let tool: Assistant.ToolHandler
     private let still: Assistant.StillHandler?
     private let streamer: Streamer
@@ -44,10 +46,10 @@ public actor ChatGPTAssistant {
     private var running = false
     private var secrets: Set<String> = []
 
-    public init(configuration: Configuration, credential: @escaping Credential, tool: @escaping Assistant.ToolHandler,
+    public init(configuration: Configuration, credential: @escaping Credential, refreshCredential: Credential? = nil, tool: @escaping Assistant.ToolHandler,
                 still: Assistant.StillHandler? = nil, streamer: Streamer? = nil, retryDelays: [Double] = [0.8, 2.4],
                 diagnostics: @escaping Assistant.DiagnosticSink = { _ in }, events: @escaping Assistant.EventSink = { _ in }) {
-        self.configuration = configuration; self.credential = credential; self.tool = tool; self.still = still
+        self.configuration = configuration; self.credential = credential; self.refreshCredential = refreshCredential; self.tool = tool; self.still = still
         self.streamer = streamer ?? Self.liveStreamer; self.retryDelays = retryDelays
         self.events = events; self.diagnostics = diagnostics
     }
@@ -79,21 +81,30 @@ public actor ChatGPTAssistant {
         var input = history.flatMap { $0 } + turn
         var toolCalls = 0
         var answer: [String] = []
+        var wroteText = false
         for iteration in 1...configuration.maxTurns {
             try Task.checkCancellation()
             let body: [String: Any] = ["model": configuration.model, "instructions": Assistant.system(focus: focus, review: review),
                                        "input": try Self.fit(&input), "tools": Self.tools, "store": false, "stream": true]
             let encoded = try JSONSerialization.data(withJSONObject: body)
-            let output = try await self.turn(encoded, authorize: authorize)
+            let result = try await self.turn(encoded, authorize: authorize, breakBeforeText: wroteText)
             try Task.checkCancellation()
             try await authorize()
-            for item in output { if let replay = Self.replayable(item) { input.append(replay); turn.append(replay) } }
-            let text = output.filter { $0["type"] as? String == "message" && $0["role"] as? String == "assistant" }
+            for item in result.output { if let replay = Self.replayable(item) { input.append(replay); turn.append(replay) } }
+            let text = result.output.filter { $0["type"] as? String == "message" && $0["role"] as? String == "assistant" }
                 .flatMap { ($0["content"] as? [[String: Any]]) ?? [] }
                 .filter { $0["type"] as? String == "output_text" }.compactMap { $0["text"] as? String }.joined()
             let part = redact(text).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !part.isEmpty { answer.append(part); await events(.text(part)) }
-            let calls = output.filter { $0["type"] as? String == "function_call" && !(($0["call_id"] as? String) ?? "").isEmpty }
+            if !part.isEmpty {
+                answer.append(part)
+                if !result.streamedText { await events(.text(wroteText ? "\n\n" + part : part)) }
+                wroteText = true
+            } else if result.streamedText {
+                let deltaPart = redact(result.streamedDelta).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !deltaPart.isEmpty { answer.append(deltaPart) }
+                wroteText = true
+            }
+            let calls = result.output.filter { $0["type"] as? String == "function_call" && !(($0["call_id"] as? String) ?? "").isEmpty }
             if calls.isEmpty {
                 history.append(Self.forHistory(turn))
                 history = Array(history.suffix(4))
@@ -119,14 +130,60 @@ public actor ChatGPTAssistant {
         secrets.reduce(text) { $0.replacingOccurrences(of: $1, with: "[token removed]") }
     }
 
+    private func splitForFlush(_ text: String, force: Bool) -> (emit: String, keep: String) {
+        if force || text.isEmpty { return (redact(text), "") }
+        let redacted = redact(text)
+        var hold = 0
+        for secret in secrets where secret.count > 1 {
+            let maxCheck = min(secret.count - 1, redacted.count)
+            if maxCheck > hold {
+                for length in stride(from: maxCheck, through: hold + 1, by: -1) {
+                    if secret.hasPrefix(redacted.suffix(length)) {
+                        hold = length
+                        break
+                    }
+                }
+            }
+        }
+        if hold == 0 { return (redacted, "") }
+        let split = redacted.index(redacted.endIndex, offsetBy: -hold)
+        return (String(redacted[..<split]), String(redacted[split...]))
+    }
+
+    static func retryDelay(_ header: String?, fallback: Double, now: Date = Date()) -> Double {
+        guard let raw = header?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return fallback }
+        if let seconds = Double(raw), seconds.isFinite { return min(30, max(0, seconds)) }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let date = formatter.date(from: raw) { return min(30, max(0, date.timeIntervalSince(now))) }
+        return fallback
+    }
+
     // MARK: One model turn
 
-    private func turn(_ body: Data, authorize: Assistant.SharingAuthorization) async throws -> [[String: Any]] {
+    private struct TurnResult {
+        let output: [[String: Any]]
+        let streamedText: Bool
+        let streamedDelta: String
+    }
+
+    private func turn(_ body: Data, authorize: Assistant.SharingAuthorization, breakBeforeText: Bool) async throws -> TurnResult {
         var attempt = 0
+        var refreshedAuth = false
+        var forceRefreshNext = false
         while true {
             try await authorize()
             try Task.checkCancellation()
-            let current = try await credential()
+            let current: ChatGPTCredential
+            if forceRefreshNext, let refreshCredential {
+                forceRefreshNext = false
+                current = try await refreshCredential()
+            } else {
+                forceRefreshNext = false
+                current = try await credential()
+            }
             secrets.insert(current.accessToken)
             var request = URLRequest(url: current.api.appendingPathComponent("responses"))
             request.httpMethod = "POST"
@@ -147,33 +204,99 @@ public actor ChatGPTAssistant {
             guard (200..<300).contains(response.status) else {
                 var data = Data()
                 do { for try await chunk in response.chunks { data.append(chunk); if data.count > 65_536 { break } } } catch {}
+                if response.status == 401, refreshCredential != nil, !refreshedAuth {
+                    refreshedAuth = true
+                    forceRefreshNext = true
+                    continue
+                }
                 let parsed = data.count <= 65_536 ? (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:] : [:]
                 let failure = Self.planError(response.status, parsed["error"] as? [String: Any] ?? (parsed["detail"] as? String).map { ["detail": $0] }, requestID: requestID)
-                if failure.retry && attempt < retryDelays.count { try await pause(retryDelays[attempt]); attempt += 1; continue }
+                if failure.retry && attempt < retryDelays.count {
+                    let wait = Self.retryDelay(response.retryAfter, fallback: retryDelays[attempt])
+                    try await pause(wait); attempt += 1; continue
+                }
                 throw failure.error
             }
             // From here the request has reached the model, so nothing retries.
             var parser = ChatGPTSSEParser()
             var items: [[String: Any]] = []
             var streamed = false
+            var streamedText = false
+            var streamedDelta = ""
+            var pendingText = ""
+            var needParagraphBreak = breakBeforeText
+            var lastFlush = Date.distantPast
+            var lastHeartbeat = Date.distantPast
+            var lastHeartbeatLabel = ""
+            func flushText(force: Bool) async {
+                guard !pendingText.isEmpty else { return }
+                let now = Date()
+                guard force || pendingText.count >= 256 || now.timeIntervalSince(lastFlush) >= 0.15 else { return }
+                let (emit, keep) = splitForFlush(pendingText, force: force)
+                pendingText = keep
+                guard !emit.isEmpty else { return }
+                let prefix = needParagraphBreak ? "\n\n" : ""
+                needParagraphBreak = false
+                lastFlush = now
+                lastHeartbeat = now
+                await events(.text(prefix + emit))
+            }
+            func heartbeat(_ label: String) async {
+                let now = Date()
+                guard label != lastHeartbeatLabel || now.timeIntervalSince(lastHeartbeat) >= 2.0 else { return }
+                lastHeartbeatLabel = label
+                lastHeartbeat = now
+                await events(.progress(label))
+            }
             do {
                 for try await chunk in response.chunks {
                     try Task.checkCancellation()
                     for event in try parser.push(chunk) {
                         streamed = true
                         switch event["type"] as? String {
+                        case "response.output_text.delta":
+                            if let delta = event["delta"] as? String, !delta.isEmpty {
+                                streamedText = true
+                                streamedDelta += delta
+                                pendingText += delta
+                                await flushText(force: false)
+                            }
+                        case "response.output_item.added":
+                            let item = event["item"] as? [String: Any]
+                            switch item?["type"] as? String {
+                            case "reasoning": await heartbeat("Thinking")
+                            case "function_call":
+                                let name = item?["name"] as? String ?? ""
+                                let label = name == "reel_frame" ? "Inspecting a rendered frame" : name == "reel_api" ? "Reading or editing the project" : "Using a tool"
+                                await heartbeat(label)
+                            case "message": await heartbeat("Generating a response")
+                            default: await heartbeat("Working")
+                            }
+                        case "response.reasoning_summary_text.delta", "response.reasoning_text.delta",
+                             "response.reasoning_summary_part.added", "response.reasoning_summary_part.done",
+                             "response.reasoning_summary_text.done":
+                            await heartbeat("Thinking")
+                        case "response.function_call_arguments.delta", "response.function_call_arguments.done":
+                            await heartbeat("Preparing a project tool call")
+                        case "response.created", "response.in_progress":
+                            await heartbeat("Thinking about your request")
                         case "response.output_item.done":
                             if let item = event["item"] as? [String: Any] { items.append(item) }
+                            await heartbeat("Working")
                         case "response.completed":
+                            await flushText(force: true)
                             let completed = event["response"] as? [String: Any] ?? [:]
-                            if let output = completed["output"] as? [[String: Any]], !output.isEmpty { return output }
-                            return items
+                            let output = (completed["output"] as? [[String: Any]]).flatMap { $0.isEmpty ? nil : $0 } ?? items
+                            return TurnResult(output: output, streamedText: streamedText, streamedDelta: streamedDelta)
                         case "response.failed":
+                            await flushText(force: true)
                             throw Self.planError(200, (event["response"] as? [String: Any])?["error"] as? [String: Any], requestID: requestID).error
                         case "response.incomplete":
+                            await flushText(force: true)
                             let reason = ((event["response"] as? [String: Any])?["incomplete_details"] as? [String: Any])?["reason"] as? String
                             throw ChatGPTAccountError("ChatGPT stopped before finishing\(reason.map { " (\(Self.clean($0, 64)))" } ?? ""). Try a shorter request.\(Self.note(requestID))", code: "chatgpt_incomplete")
                         case "error":
+                            await flushText(force: true)
                             throw Self.planError(200, event["error"] as? [String: Any] ?? event, requestID: requestID).error
                         default: break
                         }
@@ -181,9 +304,11 @@ public actor ChatGPTAssistant {
                 }
             } catch let error as ChatGPTAccountError { throw error }
             catch {
+                await flushText(force: true)
                 if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
                 throw ChatGPTAccountError("The ChatGPT connection ended early. Try again.\(Self.note(requestID))", code: "chatgpt_stream_interrupted")
             }
+            await flushText(force: true)
             throw ChatGPTAccountError("The ChatGPT connection ended before the reply finished. Try again.\(Self.note(requestID))", code: streamed ? "chatgpt_stream_interrupted" : "chatgpt_failed")
         }
     }
@@ -381,7 +506,7 @@ public actor ChatGPTAssistant {
             }
             continuation.onTermination = { _ in reader.cancel(); session.invalidateAndCancel() }
         }
-        return StreamResponse(status: http.statusCode, requestID: http.value(forHTTPHeaderField: "x-request-id"), chunks: chunks)
+        return StreamResponse(status: http.statusCode, requestID: http.value(forHTTPHeaderField: "x-request-id"), retryAfter: http.value(forHTTPHeaderField: "retry-after"), chunks: chunks)
     }
 }
 

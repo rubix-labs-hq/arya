@@ -272,3 +272,16 @@ test('actual bridge CLI advertises explicit HTTPS identity while listening only 
   assert.equal(status.sharingConsentVersion, 1); assert.equal(new URL(pairing.pairURL).searchParams.get('port'), String(pairing.port))
   assert.equal(status.providers.every(row => row.installed === false), true, 'An empty fixture PATH prevents real provider metadata or inference')
 })
+
+test('direct ChatGPT disclosure reports OpenAI directly rather than a remote companion operator', async () => {
+  const { sharingDisclosure } = await import('../core/assistant-sharing.mjs')
+  const disclosure = sharingDisclosure({
+    providers: ['chatgpt'],
+    models: [{ provider: 'chatgpt', model: 'gpt-test' }],
+    companion: 'https://api.openai.com/',
+    classes: [...SHARING_CLASSES],
+  })
+  assert.equal(disclosure.companion.direct, true)
+  assert.match(disclosure.companion.description, /directly to OpenAI.*No companion receives the data/i)
+  assert.doesNotMatch(disclosure.companion.description, /HTTPS companion receives data/i)
+})

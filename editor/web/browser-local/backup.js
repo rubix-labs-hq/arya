@@ -3,8 +3,49 @@ const MAGIC = 'ARYA-BROWSER-BACKUP-1\n'
 const MAX_HEADER = 16 * 1024 * 1024
 const encoder = new TextEncoder()
 
+function referencesMissing(value, owned) {
+  if (!value || typeof value !== 'object') return false
+  if (Array.isArray(value)) return value.some(item => referencesMissing(item, owned))
+  for (const [key, item] of Object.entries(value)) {
+    if (key === 'src' && typeof item === 'string' && item && !owned.has(item)) return true
+    if (item && typeof item === 'object' && referencesMissing(item, owned)) return true
+  }
+  return false
+}
+
+function stripMissingMedia(project, owned) {
+  const omitted = []
+  for (const path of Object.keys(project.assets ?? {})) {
+    if (!owned.has(path)) { delete project.assets[path]; omitted.push(path) }
+  }
+  if (!omitted.length) return omitted
+  const pruneScope = scope => {
+    const removedIds = new Set()
+    for (const track of scope.tracks ?? []) {
+      track.clips = (track.clips ?? []).filter(clip => {
+        if (referencesMissing(clip, owned)) { removedIds.add(clip.id); return false }
+        return true
+      })
+    }
+    if (removedIds.size) {
+      for (const track of scope.tracks ?? []) {
+        for (const clip of track.clips ?? []) {
+          if (clip.parent && removedIds.has(clip.parent)) delete clip.parent
+          if (clip.source?.clip && removedIds.has(clip.source.clip)) delete clip.source
+        }
+      }
+    }
+  }
+  pruneScope(project)
+  for (const comp of Object.values(project.comps ?? {})) pruneScope(comp)
+  if (Array.isArray(project.library?.items)) {
+    project.library.items = project.library.items.filter(item => !referencesMissing(item.body, owned))
+  }
+  return omitted
+}
+
 /** This archive contains native project JSON and unchanged media bytes, rather than media URLs. */
-export async function writeBackup(backend, signal) {
+export async function writeBackup(backend, signal, { omitMissing = false } = {}) {
   const context = backend.context(), record = structuredClone(backend.record)
   if (!record) throw new Error('Create or open a project before downloading a backup.')
   const files = [...backend.files.keys()].map(path => {
@@ -13,7 +54,9 @@ export async function writeBackup(backend, signal) {
   })
   if (files.length > 1000) throw new Error('This browser backup supports at most 1000 retained media copies.')
   record.project = JSON.parse(JSON.stringify(record.project))
-  admitBackupProject(record.project, files.map(entry => entry.path))
+  const owned = new Set(files.map(entry => entry.path))
+  const omittedMissing = omitMissing ? stripMissingMedia(record.project, owned) : []
+  admitBackupProject(record.project, [...owned])
   const header = encoder.encode(JSON.stringify({ format: 'arya-browser-backup', version: 1, project: record.project, files: files.map(({ file, ...metadata }) => metadata) }))
   if (header.byteLength > MAX_HEADER) throw new Error('This project is too large for the browser backup header.')
   const key = `backup-${backend.uuid()}`, writer = await backend.storage.temporaryWriter(record.id, key)
@@ -33,7 +76,7 @@ export async function writeBackup(backend, signal) {
     if (file.size !== position) throw new Error('The project backup did not match its completed writes.')
     await readBackup(file)
     signal.throwIfAborted(); backend.assert(context)
-    return { file, name: `${record.project.name.replace(/[\u0000-\u001f/\\]/g, '_')}.arya`, bytes: position, projectID: record.id, key, dispose: writer.dispose }
+    return { file, name: `${record.project.name.replace(/[\u0000-\u001f/\\]/g, '_')}.arya`, bytes: position, projectID: record.id, key, dispose: writer.dispose, omittedMissing }
   } catch (error) { await writer.abort().catch(() => {}); await writer.dispose().catch(() => {}); throw error }
 }
 
@@ -66,7 +109,7 @@ export async function restoreBackup(backend, file, signal, onPhase = () => {}) {
   // Restoration creates a separate project. Failed copies never overwrite the current one.
   for (const entry of backup.files) {
     signal.throwIfAborted(); backend.assert(context)
-    const metadata = backup.project.assets[entry.path] ? await backend.media.probe(entry.file) : null
+    const metadata = backup.project.assets[entry.path] ? await backend.media.probe(entry.file, { android: backend.android }) : null
     signal.throwIfAborted(); backend.assert(context)
     const copied = await backend.storage.copy(id, entry.file, { signal, staging: true, path: entry.path, current: () => context.id === backend.record?.id && context.generation === backend.generation })
     files.set(copied.path, { ...copied, file: await backend.storage.read(copied) })
@@ -83,7 +126,7 @@ export async function restoreBackup(backend, file, signal, onPhase = () => {}) {
   backend.assert(context)
   await backend.storage.select(id)
   backend.assert(context)
-  backend.revokeResources(); backend.files = files; backend.record = record; backend.generation++; backend.jobs.clear(); backend.registerURLs()
+  backend.revokeResources(); backend.files = files; backend.missingMedia = []; backend.quarantinedFiles = []; backend.record = record; backend.generation++; backend.jobs.clear(); backend.registerURLs()
   backend.emit('project', backend.snapshot()); return backend.snapshot()
   } finally { await release() }
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Check dependency versions, complete notice texts and optional shared-editor bundle copies.
 import { createHash } from 'node:crypto';
+import { lstatSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boundedWorkingFile } from './public-readiness.mjs';
@@ -55,7 +56,13 @@ export function checkThirdPartyNotices({ sourceRoot = root, noticeRoot = sourceR
     include(dependency.name, `editor/node_modules/${dependency.name}/LICENSE`, `vendor/${dependency.name}/LICENSE`);
   }
   let tipsLock = null;
-  try { tipsLock = json(sourceRoot, 'services/tips/package-lock.json'); } catch {}
+  let tipsLockPresent = true;
+  try { lstatSync(resolve(sourceRoot, 'services/tips/package-lock.json')); }
+  catch (error) {
+    if (error?.code === 'ENOENT') tipsLockPresent = false;
+    else throw error;
+  }
+  if (tipsLockPresent) tipsLock = json(sourceRoot, 'services/tips/package-lock.json');
   if (tipsLock) {
     const lockedStripe = tipsLock.packages?.[`node_modules/${tipsStripe.name}`];
     if (lockedStripe?.version !== tipsStripe.version || lockedStripe?.license !== tipsStripe.license ||
@@ -68,7 +75,13 @@ export function checkThirdPartyNotices({ sourceRoot = root, noticeRoot = sourceR
     throw new Error('The bundled third-party notice differs from the release notice.');
   }
   let license = '';
-  try { license = boundedWorkingFile(resolve(sourceRoot, 'LICENSE'), sourceRoot)?.toString('utf8') ?? ''; } catch {}
+  let licensePresent = true;
+  try { lstatSync(resolve(sourceRoot, 'LICENSE')); }
+  catch (error) {
+    if (error?.code === 'ENOENT') licensePresent = false;
+    else throw error;
+  }
+  if (licensePresent) license = boundedWorkingFile(resolve(sourceRoot, 'LICENSE'), sourceRoot)?.toString('utf8') ?? '';
   return {
     schema: 2, componentNoticesVerified: true, sharedEditorBundleChecked: Boolean(bundleRoot),
     sourceLicense: /^MIT License\b/.test(license) ? 'MIT' : null,

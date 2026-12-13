@@ -84,6 +84,19 @@ enum NativeProjectCreation {
         written = true
         return target
     }
+
+    /// Picks "Untitled Arya", then "Untitled Arya 2", "Untitled Arya 3", ... based on existing folders in Projects.
+    static func defaultName(in documents: URL?, base: String = "Untitled Arya") -> String {
+        guard let documents else { return base }
+        let projects = documents.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent("Projects", isDirectory: true)
+        let manager = FileManager.default
+        if !manager.fileExists(atPath: projects.appendingPathComponent(base).path) { return base }
+        for index in 2...999 {
+            let candidate = "\(base) \(index)"
+            if !manager.fileExists(atPath: projects.appendingPathComponent(candidate).path) { return candidate }
+        }
+        return base
+    }
 }
 // END PROJECT CREATION
 
@@ -331,13 +344,119 @@ final class EditorSession: ObservableObject {
             }
         }
     }
-    private var projectRecoveryPermission: ProjectWriteAdmission.RecoveryPermission?
+    private final class CleanupResources: @unchecked Sendable {
+        private let lock = NSLock()
+        private var accessing: URL?
+        private var handoff: NSUserActivity?
+        private var backend: ReelBackend?
+        private var recoveryPermission: ProjectWriteAdmission.RecoveryPermission?
+        private var webView: WKWebView?
+        #if os(iOS)
+        private var projectDocument: NativeProjectDocument?
+        private var writes: ProjectWriteAdmission?
+        #endif
+
+        func setAccessing(_ url: URL?) { lock.withLock { accessing = url } }
+        func setHandoff(_ activity: NSUserActivity?) { lock.withLock { handoff = activity } }
+        func setBackend(_ value: ReelBackend?) { lock.withLock { backend = value } }
+        func setRecoveryPermission(_ value: ProjectWriteAdmission.RecoveryPermission?) { lock.withLock { recoveryPermission = value } }
+        func setWebView(_ value: WKWebView?) { lock.withLock { webView = value } }
+        #if os(iOS)
+        func setProjectDocument(_ doc: NativeProjectDocument?) { lock.withLock { projectDocument = doc } }
+        func setWrites(_ value: ProjectWriteAdmission?) { lock.withLock { writes = value } }
+        #endif
+
+        func releaseAll() {
+            #if os(iOS)
+            let (access, activity, currentBackend, permission, view, document, writeAdmission) = lock.withLock {
+                defer {
+                    accessing = nil; handoff = nil; backend = nil; recoveryPermission = nil
+                    webView = nil; projectDocument = nil; writes = nil
+                }
+                return (accessing, handoff, backend, recoveryPermission, webView, projectDocument, writes)
+            }
+            #else
+            let (access, activity, currentBackend, permission, view) = lock.withLock {
+                defer {
+                    accessing = nil; handoff = nil; backend = nil; recoveryPermission = nil; webView = nil
+                }
+                return (accessing, handoff, backend, recoveryPermission, webView)
+            }
+            #endif
+
+            permission?.revoke()
+            #if os(iOS)
+            writeAdmission?.setBlockedReason("The project was closed.", recoveryAvailable: false)
+            writeAdmission?.projectFileAccess.clearPresenter()
+            #endif
+            activity?.invalidate()
+
+            struct MainActorBox<T>: @unchecked Sendable { let value: T }
+            let viewBox = view.map(MainActorBox.init)
+            #if os(iOS)
+            let documentBox = document.map(MainActorBox.init)
+            #endif
+            let tearDownMainActor: @MainActor () -> Void = {
+                #if os(iOS)
+                documentBox?.value.changed = nil
+                documentBox?.value.stateChanged = nil
+                #endif
+                viewBox?.value.configuration.userContentController.removeScriptMessageHandler(forName: "reel", contentWorld: .page)
+                viewBox?.value.stopLoading()
+            }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { tearDownMainActor() }
+            } else {
+                DispatchQueue.main.async { MainActor.assumeIsolated { tearDownMainActor() } }
+            }
+
+            if let currentBackend {
+                Task {
+                    await currentBackend.stop()
+                    #if os(iOS)
+                    if let documentBox {
+                        await MainActor.run {
+                            documentBox.value.changed = nil
+                            documentBox.value.stateChanged = nil
+                        }
+                        _ = await documentBox.value.close()
+                    }
+                    #endif
+                    access?.stopAccessingSecurityScopedResource()
+                }
+            } else {
+                #if os(iOS)
+                if let documentBox {
+                    Task { @MainActor in
+                        _ = await documentBox.value.close()
+                        access?.stopAccessingSecurityScopedResource()
+                    }
+                } else {
+                    access?.stopAccessingSecurityScopedResource()
+                }
+                #else
+                access?.stopAccessingSecurityScopedResource()
+                #endif
+            }
+        }
+    }
+
+    private let cleanup = CleanupResources()
+    private var projectRecoveryPermission: ProjectWriteAdmission.RecoveryPermission? {
+        didSet { cleanup.setRecoveryPermission(projectRecoveryPermission) }
+    }
     @Published private(set) var recoveringProject = false
     @Published private(set) var projectRecoveryError: String?
-    @Published var useWebEditor = false
+    @Published var useWebEditor = false {
+        didSet {
+            if useWebEditor, !oldValue { ensureWebViewLoaded() }
+        }
+    }
     @Published private(set) var projectReadOnlyReason: String?
 
-    private(set) var backend: ReelBackend?
+    private(set) var backend: ReelBackend? {
+        didSet { cleanup.setBackend(backend) }
+    }
     private var retiredPageWorkerBackends: [ObjectIdentifier: ReelBackend] = [:]
     private var retiredPageWorkerSessions: [String: ReelBackend] = [:]
     private var pageWorkerDrainTask: Task<Void, Error>?
@@ -345,17 +464,35 @@ final class EditorSession: ObservableObject {
     private(set) var pageReady = false
     private(set) var sessionID = UUID().uuidString
     private var backendID = UUID().uuidString
+    private var startedBackendID: String?
+    private var loadedWebSessionID: String?
     let platform: ReelPlatform?
     let editor: EditorBundle
-    private var accessing: URL?
+    private var accessing: URL? {
+        didSet { cleanup.setAccessing(accessing) }
+    }
     private var onReady: [() -> Void] = []
-    private var handoff: NSUserActivity?
+    private var handoff: NSUserActivity? {
+        didSet { cleanup.setHandoff(handoff) }
+    }
     #if os(iOS)
-    private var projectDocument: NativeProjectDocument?
-    private var documentAdmission: NativeDocumentAdmission?
+    private var projectDocument: NativeProjectDocument? {
+        didSet { cleanup.setProjectDocument(projectDocument) }
+    }
+    private var documentAdmission: NativeDocumentAdmission? {
+        didSet { cleanup.setWrites(documentAdmission?.writes) }
+    }
     #endif
 
-    private(set) lazy var webView: WKWebView = makeWebView()
+    private var _webView: WKWebView? {
+        didSet { cleanup.setWebView(_webView) }
+    }
+    var webView: WKWebView {
+        if let existing = _webView { return existing }
+        let view = makeWebView()
+        _webView = view
+        return view
+    }
     private lazy var schemeHandler = SchemeHandler(editor: editor)
     private lazy var bridge = MessageBridge(session: self)
     private lazy var delegate = WebViewDelegate()
@@ -400,6 +537,10 @@ final class EditorSession: ObservableObject {
         recents = ProjectBookmarks.refresh()
     }
 
+    deinit {
+        cleanup.releaseAll()
+    }
+
     private func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
         schemeHandler.session = self
@@ -413,7 +554,9 @@ final class EditorSession: ObservableObject {
         content.addScriptMessageHandler(bridge, contentWorld: .page, name: "reel")
         content.addUserScript(WKUserScript(source: HostScript.source(sessionID: sessionID), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         let view = ReelWebView(frame: .zero, configuration: config)
+        #if DEBUG
         view.isInspectable = true
+        #endif
         view.navigationDelegate = delegate
         delegate.session = self
         view.uiDelegate = delegate
@@ -421,6 +564,24 @@ final class EditorSession: ObservableObject {
         view.onDropFiles = { [weak self] urls in self?.importFiles(urls) }
         #endif
         return view
+    }
+
+    private func loadWebView() {
+        guard backend != nil, startedBackendID == backendID else { return }
+        guard let url = URL(string: "\(SchemeHandler.scheme)://\(SchemeHandler.host)/") else { return }
+        let view = webView
+        let content = view.configuration.userContentController
+        content.removeAllUserScripts()
+        content.addUserScript(WKUserScript(source: HostScript.source(sessionID: sessionID), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        loadedWebSessionID = sessionID
+        view.load(URLRequest(url: url))
+    }
+
+    private func ensureWebViewLoaded() {
+        guard useWebEditor || !onReady.isEmpty else { return }
+        guard backend != nil, startedBackendID == backendID else { return }
+        guard loadedWebSessionID != sessionID || _webView == nil else { return }
+        loadWebView()
     }
 
     // MARK: opening projects
@@ -532,10 +693,10 @@ final class EditorSession: ObservableObject {
                 return
             }
             guard self.backend === backend else { completion?(.failure(CancellationError())); return }
-            let content = self.webView.configuration.userContentController
-            content.removeAllUserScripts()
-            content.addUserScript(WKUserScript(source: HostScript.source(sessionID: self.sessionID), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
-            self.webView.load(URLRequest(url: URL(string: "\(SchemeHandler.scheme)://\(SchemeHandler.host)/")!))
+            self.startedBackendID = generation
+            if self.useWebEditor || !self.onReady.isEmpty {
+                self.loadWebView()
+            }
             completion?(outcome)
         }
     }
@@ -735,6 +896,7 @@ final class EditorSession: ObservableObject {
     }
 
     private func drainCurrentPageExports() async throws {
+        guard let webView = _webView else { return }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             webView.aryaCallAsyncJavaScript("const module = await import('/engine/export-webcodecs.js'); await module.drainNativePageExports()") { result in
                 switch result {
@@ -928,11 +1090,12 @@ final class EditorSession: ObservableObject {
     func reloadEditor(pageWorkersExited: Bool = false) {
         assistant.cancel()
         guard let backend else { return }
+        guard _webView != nil || useWebEditor else { return }
         let pendingPageDrain = pageWorkerDrainTask
         Task {
             await backend.cancelExports(reason: "the editor was reloaded")
             guard self.backend === backend else { return }
-            if !pageWorkersExited {
+            if !pageWorkersExited, _webView != nil {
                 do {
                     try await awaitPreviousPageDrain(pendingPageDrain, backend: backend)
                     try await drainCurrentPageExports()
@@ -945,10 +1108,15 @@ final class EditorSession: ObservableObject {
             guard self.backend === backend else { return }
             pageReady = false
             sessionID = UUID().uuidString
-            let content = webView.configuration.userContentController
-            content.removeAllUserScripts()
-            content.addUserScript(WKUserScript(source: HostScript.source(sessionID: sessionID), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
-            webView.reload()
+            if let view = _webView {
+                let content = view.configuration.userContentController
+                content.removeAllUserScripts()
+                content.addUserScript(WKUserScript(source: HostScript.source(sessionID: sessionID), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+                loadedWebSessionID = sessionID
+                view.reload()
+            } else if useWebEditor {
+                loadWebView()
+            }
         }
     }
 
@@ -971,11 +1139,16 @@ final class EditorSession: ObservableObject {
 
     func toast(_ text: String, kind: String = "info") {
         nativeEditor.status = text
+        guard pageReady, _webView != nil else { return }
         evaluate("const { toast } = await import('/ui/store.js'); toast(\(JSON.string(text).text), \(JSON.string(kind).text))")
     }
 
     /// Runs an async function body in the page (as a user gesture, like all app-run script).
     func evaluate(_ body: String, completion: ((Result<Any, Error>) -> Void)? = nil) {
+        guard let webView = _webView else {
+            completion?(.failure(ReelBackend.APIError("The web editor is not active.")))
+            return
+        }
         webView.aryaCallAsyncJavaScript(body) { result in
             if case .failure(let error) = result { log.error("script failed: \(error.localizedDescription, privacy: .public)") }
             completion?(result)
@@ -1000,7 +1173,7 @@ final class EditorSession: ObservableObject {
             if handoff == nil { refreshDocument(backend: backend, folder: folder) }
             #endif
         }
-        guard pageReady else { return }
+        guard pageReady, let webView = _webView else { return }
         webView.aryaCallAsyncJavaScript("if (window.__reelEvent) window.__reelEvent(name, JSON.parse(data))", arguments: ["name": name, "data": json])
     }
 
@@ -1013,7 +1186,9 @@ final class EditorSession: ObservableObject {
 
     /// Runs `action` once the editor has mounted and subscribed to pushes.
     func whenReady(_ action: @escaping () -> Void) {
-        if pageReady { action() } else { onReady.append(action) }
+        if pageReady { action(); return }
+        onReady.append(action)
+        ensureWebViewLoaded()
     }
 }
 

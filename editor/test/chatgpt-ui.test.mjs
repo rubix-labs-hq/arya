@@ -229,22 +229,53 @@ test('native sign-out cleanup remains available while the session is signed out'
 })
 
 
-test('selected provider failures keep refresh first and the ChatGPT alternative in one setup card', async () => {
-  for (const provider of ['codex', 'claude-code']) {
-    const reason = 'The selected account session expired. Sign in again.'
-    const status = baseStatus({ provider, reason, chatgpt: account(),
-      providers: [{ id: provider, installed: true, authenticated: false, available: false, reason }] })
-    const { tree, state, calls } = panel(status)
-    const cards = nodes(tree).filter(node => node.props?.class === 'assistant-setup')
-    assert.equal(cards.length, 1)
-    assert.match(text(cards[0]), /session expired/)
-    assert.deepEqual(nodes(cards[0]).filter(node => node.type === 'button').map(text), ['Refresh status', 'Continue with ChatGPT', 'Other ways to connect'])
-    assert.equal(button(cards[0], 'Refresh status').props.class, 'primary')
-    assert.notEqual(button(cards[0], 'Continue with ChatGPT').props.class, 'primary')
-    await button(cards[0], 'Continue with ChatGPT').props.onClick()
-    assert.deepEqual(calls, [{ start: {} }])
-    button(cards[0], 'Other ways to connect').props.onClick()
-    assert.equal(state.settingsOpen, true)
-    assert.equal(state.settingsOtherWays, true)
-  }
+test('selected provider failures keep refresh first for Codex and prioritize ChatGPT or sign-in for unauthenticated Claude Code', async () => {
+  const reason = 'The selected account session expired. Sign in again.'
+  const codex = panel(baseStatus({ provider: 'codex', reason, chatgpt: account(),
+    providers: [{ id: 'codex', installed: true, authenticated: false, available: false, reason }] }))
+  const codexCard = nodes(codex.tree).find(node => node.props?.class === 'assistant-setup')
+  assert.match(text(codexCard), /session expired/)
+  assert.deepEqual(nodes(codexCard).filter(node => node.type === 'button').map(text), ['Refresh status', 'Continue with ChatGPT', 'Other ways to connect'])
+  assert.equal(button(codexCard, 'Refresh status').props.class, 'primary')
+  assert.notEqual(button(codexCard, 'Continue with ChatGPT').props.class, 'primary')
+  await button(codexCard, 'Continue with ChatGPT').props.onClick()
+  assert.deepEqual(codex.calls, [{ start: {} }])
+
+  const claude = panel(baseStatus({ provider: 'claude-code', reason, chatgpt: account(),
+    providers: [{ id: 'claude-code', installed: true, authenticated: false, available: false, reason }] }))
+  const claudeCard = nodes(claude.tree).find(node => node.props?.class === 'assistant-setup')
+  assert.deepEqual(nodes(claudeCard).filter(node => node.type === 'button').map(text), ['Continue with ChatGPT', 'Refresh status', 'Other ways to connect'])
+  assert.equal(button(claudeCard, 'Continue with ChatGPT').props.class, 'primary')
+  assert.notEqual(button(claudeCard, 'Refresh status').props.class, 'primary')
+  await button(claudeCard, 'Continue with ChatGPT').props.onClick()
+  assert.deepEqual(claude.calls, [{ start: {} }])
+  button(claudeCard, 'Other ways to connect').props.onClick()
+  assert.equal(claude.state.settingsOpen, true)
+  assert.equal(claude.state.settingsOtherWays, true)
+
+  const claudeNoChatGPT = panel(baseStatus({ provider: 'claude-code', reason, chatgpt: { supported: false },
+    providers: [{ id: 'claude-code', installed: true, authenticated: false, available: false, reason }] }))
+  const claudeOnlyCard = nodes(claudeNoChatGPT.tree).find(node => node.props?.class === 'assistant-setup')
+  assert.deepEqual(nodes(claudeOnlyCard).filter(node => node.type === 'button').map(text), ['Sign in in Assistant settings', 'Refresh status'])
+  assert.equal(button(claudeOnlyCard, 'Sign in in Assistant settings').props.class, 'primary')
+})
+
+test('sending shows an actionable notice if the project version changes during sharing review', async () => {
+  const toasts = []
+  const state = { claude: { state: 'idle' }, connected: true, caps: {}, version: 1,
+    assistantStatus: baseStatus({ provider: 'chatgpt', configured: true, chatgpt: signedIn(), providers: [{ id: 'chatgpt', installed: true, authenticated: true, available: true, reason: 'Ready.' }] }),
+    root: '/fixture', assistantDraft: { root: '/fixture', text: 'Trim the opening', inputKind: 'prompt' }, chat: [], activity: [], receipts: [], selection: [], refs: [], project: { comps: {} }, openComp: null }
+  const fakeGate = () => ({
+    async request() { state.version = 2; return { sharing: { version: 1, approved: true, scope: {} }, valid: () => true } },
+    cancel() {}, dispose() {},
+  })
+  const tree = chatRender(Icon, h, htm, () => {}, value => ({ current: value }), value => [value, () => {}], () => state,
+    assistantActivity, assistantState, assistantPrompt, providerName, () => 0, async () => state.assistantStatus, async () => assert.fail('must not dispatch stale version'), patch => Object.assign(state, patch), state, { t: 0 }, (message, kind) => toasts.push({ message, kind }), () => {}, {}, () => null, () => null, () => null, fakeGate, ...Object.values(script), assistantPanel,
+    async () => {}, async () => {}, async () => {})
+  const send = nodes(tree).find(node => node.type === 'button' && node.props['aria-label'] === 'Send message')
+  assert.ok(send)
+  await send.props.onClick()
+  assert.equal(toasts.length, 1)
+  assert.equal(toasts[0].kind, 'error')
+  assert.match(toasts[0].message, /changed while reviewing sharing/i)
 })

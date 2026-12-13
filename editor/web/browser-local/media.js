@@ -1,20 +1,21 @@
 import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, Input, canEncodeAudio, canEncodeVideo } from '/vendor/mediabunny/dist/bundles/mediabunny.min.mjs'
 
 const inputFor = file => new Input({ source: new BlobSource(file), formats: ALL_FORMATS })
-async function verifyVideoElement(file) {
+async function verifyVideoElement(file, { android = false } = {}) {
   const element = document.createElement('video'), url = URL.createObjectURL(file)
-  element.muted = true; element.preload = 'auto'
+  element.muted = true; element.playsInline = true; element.preload = 'metadata'
   try {
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => finish(new Error('Video preview could not load within 15 seconds. Try a browser-compatible MP4 or the native app.')), 15_000)
-      const finish = error => { clearTimeout(timer); element.onloadeddata = element.onerror = null; error ? reject(error) : resolve() }
+      const timer = setTimeout(() => finish(new Error(android ? 'Video preview could not load within 15 seconds. Try a compatible H.264 MP4.' : 'Video preview could not load within 15 seconds. Try a browser-compatible MP4 or the native app.')), 15_000)
+      const finish = error => { clearTimeout(timer); element.onloadedmetadata = element.onloadeddata = element.onerror = null; error ? reject(error) : resolve() }
+      element.onloadedmetadata = () => finish()
       element.onloadeddata = () => finish()
-      element.onerror = () => finish(new Error('This browser cannot preview this video container. Try H.264 MP4 or the native Arya app.'))
+      element.onerror = () => finish(new Error(android ? 'This device cannot preview this video container. Try an H.264 MP4.' : 'This browser cannot preview this video container. Try H.264 MP4 or the native Arya app.'))
       element.src = url; element.load()
     })
   } finally { element.pause(); element.removeAttribute('src'); element.load(); URL.revokeObjectURL(url) }
 }
-export async function probe(file) {
+export async function probe(file, { android = false } = {}) {
   if (!file.size) throw new Error('This file is empty.')
   if (/^image\//.test(file.type) || /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(file.name)) {
     const image = await createImageBitmap(file)
@@ -25,11 +26,11 @@ export async function probe(file) {
   try {
     const video = await input.getPrimaryVideoTrack(), audio = await input.getPrimaryAudioTrack()
     if (!video && !audio) throw new Error('This file has no supported video or audio track.')
-    if (video && !await video.canDecode()) throw new Error('This browser cannot decode this video codec. Convert the original or use the native Arya app.')
-    if (audio && !await audio.canDecode()) throw new Error('This browser cannot decode this audio codec. Convert the original or use the native Arya app.')
+    if (video && !await video.canDecode()) throw new Error(android ? 'This device cannot decode this video codec. Convert the original to H.264 MP4 and try again.' : 'This browser cannot decode this video codec. Convert the original or use the native Arya app.')
+    if (audio && !await audio.canDecode()) throw new Error(android ? 'This device cannot decode this audio codec. Convert the original to AAC or WAV and try again.' : 'This browser cannot decode this audio codec. Convert the original or use the native Arya app.')
     const duration = await input.computeDuration()
     if (!Number.isFinite(duration) || duration <= 0) throw new Error('This file has no valid duration.')
-    if (video) await verifyVideoElement(file)
+    if (video) await verifyVideoElement(file, { android })
     const fps = video ? (await video.computePacketStats(100)).averagePacketRate : undefined
     return { hasVideo: !!video, hasAudio: !!audio, duration, ...(video ? { width: video.displayWidth, height: video.displayHeight, fps } : {}), ...(audio ? { sampleRate: audio.sampleRate, channels: audio.numberOfChannels } : {}) }
   } finally { input.dispose() }
@@ -72,7 +73,7 @@ export async function strip(file, asset, signal) {
   }
   const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
   if (!blob) throw new Error('Thumbnails could not be encoded.')
-  return { blob, w, h, count }
+  return { blob, w, h, count, interval: asset.still ? 0 : asset.duration / count }
 }
 
 /** Decode only the requested source interval and retain its original timeline origin. */
@@ -85,7 +86,7 @@ export async function audioBuffer(file, from, duration, context, signal) {
     const rate = track.sampleRate, channels = track.numberOfChannels
     const length = Math.ceil(duration * rate)
     if (length * channels * 4 > 192 * 1024 * 1024) throw new Error('The selected audio interval exceeds browser memory limits. Shorten this clip.')
-    const buffer = context.createBuffer(channels, length, rate), sink = new AudioSampleSink(track)
+    const buffer = context?.createBuffer ? context.createBuffer(channels, length, rate) : new AudioBuffer({ numberOfChannels: channels, length, sampleRate: rate }), sink = new AudioSampleSink(track)
     for await (const sample of sink.samples(from, from + duration)) {
       try {
         signal?.throwIfAborted()
@@ -103,17 +104,24 @@ export async function capabilities() {
   const canvas = document.createElement('canvas'), gl = canvas.getContext('webgl2')
   const gpu = !!gl; gl?.getExtension('WEBGL_lose_context')?.loseContext()
   const aac = await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000 }).catch(() => false)
-  const h264 = gpu && aac && await canEncodeVideo('avc', { width: 1920, height: 1080, frameRate: 30, latencyMode: 'realtime' }).catch(() => false)
-  const hevc = gpu && aac && await canEncodeVideo('hevc', { width: 1920, height: 1080, frameRate: 30, latencyMode: 'realtime' }).catch(() => false)
+  const probeVideo = async codec =>
+    (await canEncodeVideo(codec, { width: 1920, height: 1080, frameRate: 30, latencyMode: 'realtime' }).catch(() => false))
+    || (await canEncodeVideo(codec, { width: 1280, height: 720, frameRate: 30, latencyMode: 'realtime' }).catch(() => false))
+  const h264 = gpu && await probeVideo('avc')
+  const hevc = gpu && await probeVideo('hevc')
   return { gpu, aac, h264, hevc }
 }
+
+const MAX_PEAKS_DURATION = 900
 
 export async function peaks(file) {
   const input = inputFor(file), values = new Uint8Array(2048)
   try {
     const track = await input.getPrimaryAudioTrack()
     if (!track || !await track.canDecode()) return { peaks: [] }
-    const duration = await track.computeDuration(), sink = new AudioSampleSink(track)
+    const duration = await track.computeDuration()
+    if (!Number.isFinite(duration) || duration <= 0 || duration > MAX_PEAKS_DURATION) return { peaks: [] }
+    const sink = new AudioSampleSink(track)
     for await (const sample of sink.samples()) {
       try {
         const audio = sample.toAudioBuffer()

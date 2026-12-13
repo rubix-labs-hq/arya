@@ -102,7 +102,9 @@ export function AssistantSharingReview({ review, busy = false, onAllow, onDeclin
   }, [])
   const scope = review.scope, endpoint = new URL(scope.companion)
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
-  const directAPI = scope.providers.length === 1 && scope.providers[0] === 'anthropic' && endpoint.origin === 'https://api.anthropic.com'
+  const directAnthropic = scope.providers.length === 1 && scope.providers[0] === 'anthropic' && endpoint.origin === 'https://api.anthropic.com'
+  const directChatGPT = scope.providers.length === 1 && scope.providers[0] === 'chatgpt' && endpoint.origin === 'https://api.openai.com'
+  const directAPI = directAnthropic || directChatGPT
   const trap = event => {
     const el = dialog.current
     if (!el) return
@@ -124,7 +126,7 @@ export function AssistantSharingReview({ review, busy = false, onAllow, onDeclin
       <h3>AI recipients</h3><ul>${scope.providers.map(provider => html`<li><b>${PROVIDERS[provider]}</b></li>`)}</ul>
       <details open><summary>Current models ${scope.models.length > 1 ? 'Auto may use' : 'for this destination'}</summary><ul>${scope.models.map(model => html`<li>${PROVIDERS[model.provider]} · <code>${model.model || 'Provider default'}</code></li>`)}</ul></details>
       <h3>${directAPI ? 'Provider destination' : local ? 'Local companion' : 'Remote companion operator'}</h3><p class="assistant-sharing-endpoint">${scope.companion}</p>
-      <p>${directAPI ? 'The request goes directly to Anthropic through its API. AI processing leaves the device.' : local ? 'The companion runs on this computer and forwards the request to the AI recipients above. AI processing leaves the device.' : 'This HTTPS companion receives the data before forwarding it to the AI recipients above. Continue only if you recognize its operator.'}</p>
+      <p>${directAnthropic ? 'The request goes directly to Anthropic through its API. AI processing leaves the device.' : directChatGPT ? 'The request goes directly to OpenAI with your Sign in with ChatGPT account. No companion receives the data. AI processing leaves the device.' : local ? 'The companion runs on this computer and forwards the request to the AI recipients above. AI processing leaves the device.' : 'This HTTPS companion receives the data before forwarding it to the AI recipients above. Continue only if you recognize its operator.'}</p>
       <h3>Data these recipients may receive</h3><ul class="assistant-sharing-classes">${scope.classes.map(id => html`<li><b>${CLASSES[id][0]}</b><span>${CLASSES[id][1]}</span></li>`)}</ul>
       <p>Permission applies to these destinations, this model pool and these data categories. A change requires another review. Provider retention and use depend on your account and the companion operator; Arya has not verified those terms.</p>
       <p>You can withdraw permission in Settings. Stop prevents further work; it cannot recall data already shared.</p>

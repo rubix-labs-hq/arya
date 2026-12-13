@@ -105,6 +105,9 @@ def main():
     refresh_body = bookmark_source.split("static func refresh()", 1)[1].split("// BEGIN RECENT PROJECT SURVIVAL", 1)[0]
     if "#if os(macOS)" in refresh_body or "startAccessingSecurityScopedResource()" not in refresh_body or "stopAccessingSecurityScopedResource()" not in refresh_body:
         raise SystemExit("Bookmark refresh must balance security scope on both Mac and iOS")
+    resolve_body = bookmark_source.split("static func resolve(", 1)[1]
+    if "startAccessingSecurityScopedResource()" not in resolve_body or "stopAccessingSecurityScopedResource()" not in resolve_body:
+        raise SystemExit("Stale bookmark refresh in resolve(_:) must acquire and release security scope")
     with tempfile.TemporaryDirectory(prefix="arya-recents-") as folder:
         program = Path(folder) / "main.swift"
         source = HARNESS.replace("import Foundation\n", "import Foundation\n" + presentation + "\n", 1)
@@ -133,7 +136,9 @@ let before = ProjectBookmarks.load()
 precondition(before.count == 2)
 precondition(ProjectBookmarks.refresh() == before, "The actual store must retain unavailable and unresolvable bookmarks")
 precondition(ProjectBookmarks.load() == before, "Automatic refresh must not erase saved retry data")
-print("Actual bookmark store retains missing storage and invalid-resolution entries for retry.")
+precondition(ProjectBookmarks.remember(gone) == before, "A failed bookmark creation must retain the prior Recents entry instead of deleting it")
+precondition(ProjectBookmarks.load() == before, "Failed remember(_:) must leave saved Recents intact")
+print("Actual bookmark store retains missing storage, invalid-resolution entries, and prior entries on bookmark failure.")
 ''')
         production = Path(folder) / "production-recents"
         subprocess.run(["swiftc", "-O", str(store), str(program), "-o", str(production)], check=True, timeout=600)

@@ -132,7 +132,11 @@ public struct FeedbackSubmission: Equatable, Sendable {
     }
 
     private static func isPlausibleEmail(_ value: String) -> Bool {
-        value.range(of: #"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$"#, options: .regularExpression) != nil
+        !value.contains("\n") && !value.contains("\r") &&
+        value.range(
+            of: #"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$"#,
+            options: .regularExpression
+        ) != nil
     }
 }
 

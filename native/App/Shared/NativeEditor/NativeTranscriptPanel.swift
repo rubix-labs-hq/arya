@@ -120,11 +120,16 @@ enum NativeShortsWorkflow {
             }
             return ["from": from, "to": to, "name": normalizedName(range.string("name"), index: index)]
         }
+        guard let version = capture.record["version"] as? Int,
+              let fingerprint = capture.record["fingerprint"] as? String,
+              let revision = capture.record["revision"] as? Int else {
+            throw ReelBackend.APIError("Load and save a current transcript before reviewing short clips.")
+        }
         let size = settings.dimensions
         return ["src": source, "locale": capture.record.string("locale"), "ranges": clean, "width": size.0, "height": size.1,
                 "captionStyle": settings.captionStyle, "captions": settings.captions, "words": settings.captions ? capture.record.objects("words") : [],
-                "apply": false, "expectedVersion": capture.record["version"]!, "expectedSourceFingerprint": capture.record["fingerprint"]!,
-                "expectedTranscriptRevision": capture.record["revision"]!]
+                "apply": false, "expectedVersion": version, "expectedSourceFingerprint": fingerprint,
+                "expectedTranscriptRevision": revision]
     }
 }
 // BEGIN CAPTION WORKFLOW
@@ -147,11 +152,16 @@ enum NativeCaptionWorkflow {
         let tracks = capture.record.objects("tracks"), target = tracks.first { $0.string("id") == settings.track }
         guard target == nil || (target?.string("kind") == "caption" && target?["locked"] as? Bool != true),
               !settings.replace || target != nil else { throw ReelBackend.APIError("Choose an unlocked caption track. Replacement requires an existing track.") }
+        guard let version = capture.record["version"] as? Int,
+              let fingerprint = capture.record["fingerprint"] as? String,
+              let revision = capture.record["revision"] as? Int else {
+            throw ReelBackend.APIError("Load and save a current transcript before previewing captions.")
+        }
         var body: [String: Any] = ["src": capture.record.string("src"), "locale": capture.record.string("locale"),
             "words": capture.record.objects("words"), "comp": capture.record["comp"] ?? NSNull(), "style": settings.preset,
             "maxChars": settings.maxChars, "maxLines": settings.maxLines, "burnIn": settings.burnIn,
-            "track": settings.track, "replace": settings.replace, "apply": false, "expectedVersion": capture.record["version"]!,
-            "expectedSourceFingerprint": capture.record["fingerprint"]!, "expectedTranscriptRevision": capture.record["revision"]!]
+            "track": settings.track, "replace": settings.replace, "apply": false, "expectedVersion": version,
+            "expectedSourceFingerprint": fingerprint, "expectedTranscriptRevision": revision]
         if settings.onlySelected {
             guard let id = capture.record["id"] as? String, !id.isEmpty else { throw ReelBackend.APIError("Select a clip for captioning.") }
             body["id"] = id
@@ -198,15 +208,24 @@ enum NativeTimedTranscriptWorkflow {
         let id = UUID()
         let record: [String: Any]
         let data: Data
+        private let version: Int
+        private let revision: Int
+        private let fingerprint: String
+        private let source: String
+        private let locale: String
         init(_ record: [String: Any]) throws {
             guard let revision = record["revision"] as? Int, revision >= 0,
-                  record["version"] is Int, !record.string("fingerprint").isEmpty,
-                  !record.string("src").isEmpty, !record.string("locale").isEmpty,
+                  let version = record["version"] as? Int,
+                  let fingerprint = record["fingerprint"] as? String, !fingerprint.isEmpty,
+                  let source = record["src"] as? String, !source.isEmpty,
+                  let locale = record["locale"] as? String, !locale.isEmpty,
                   record.number("duration").isFinite, record.number("duration") > 0,
                   JSONSerialization.isValidJSONObject(record) else {
                 throw ReelBackend.APIError("Load the current transcript for a source with a finite duration before importing.")
             }
             self.record = record
+            self.version = version; self.revision = revision; self.fingerprint = fingerprint
+            self.source = source; self.locale = locale
             data = try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
         }
         func matches(_ current: Capture) -> Bool { data == current.data }
@@ -218,10 +237,10 @@ enum NativeTimedTranscriptWorkflow {
             }
         }
         var basis: [String: Any] {
-            ["expectedVersion": record["version"]!, "expectedSourceFingerprint": record["fingerprint"]!]
+            ["expectedVersion": version, "expectedSourceFingerprint": fingerprint]
         }
         var request: [String: Any] {
-            basis.merging(["src": record["src"]!, "locale": record["locale"]!, "expectedTranscriptRevision": record["revision"]!]) { _, new in new }
+            basis.merging(["src": source, "locale": locale, "expectedTranscriptRevision": revision]) { _, new in new }
         }
     }
     struct Review {
@@ -1025,13 +1044,15 @@ struct NativeTranscriptPanel: View {
                 Text(transcript.message).font(.caption).foregroundStyle(.secondary)
                 if !transcript.recoveryMessage.isEmpty { Text(transcript.recoveryMessage).font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently) }
                 ForEach(transcript.recoveryOffers.indices, id: \.self) { index in
-                    let offer = transcript.recoveryOffers[index]
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(offer.flag("recoverable") ? "Recovery copy available. Review it as unsaved corrections." : "The recovery copy has an older project, source or saved transcript. Copy its text.").font(.caption)
-                        HStack {
-                            if offer.flag("recoverable") { Button("Recover corrections") { transcript.recoveryAction("recover", offer: offer, model: model, session: session) }.disabled(transcript.dirty || transcript.busy) }
-                            Button("Copy recovery text") { transcript.recoveryAction("copy", offer: offer, model: model, session: session, copy: copyRecoveryText) }.disabled(transcript.busy)
-                            Button("Discard recovery copy", role: .destructive) { transcript.recoveryAction("discard", offer: offer, model: model, session: session) }.disabled(transcript.busy)
+                    if transcript.recoveryOffers.indices.contains(index) {
+                        let offer = transcript.recoveryOffers[index]
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(offer.flag("recoverable") ? "Recovery copy available. Review it as unsaved corrections." : "The recovery copy has an older project, source or saved transcript. Copy its text.").font(.caption)
+                            HStack {
+                                if offer.flag("recoverable") { Button("Recover corrections") { transcript.recoveryAction("recover", offer: offer, model: model, session: session) }.disabled(transcript.dirty || transcript.busy) }
+                                Button("Copy recovery text") { transcript.recoveryAction("copy", offer: offer, model: model, session: session, copy: copyRecoveryText) }.disabled(transcript.busy)
+                                Button("Discard recovery copy", role: .destructive) { transcript.recoveryAction("discard", offer: offer, model: model, session: session) }.disabled(transcript.busy)
+                            }
                         }
                     }
                 }
@@ -1045,21 +1066,23 @@ struct NativeTranscriptPanel: View {
                 TextField("Find a word", text: $transcript.query).textFieldStyle(.roundedBorder)
                 LazyVStack(alignment: .leading, spacing: 6) {
                     ForEach(filteredWords, id: \.self) { index in
-                        VStack(alignment: .leading, spacing: 4) {
-                          HStack {
-                            Button {
-                                if transcript.selectedWords.contains(index) { transcript.selectedWords.remove(index) } else { transcript.selectedWords.insert(index) }
-                            } label: { Image(systemName: transcript.selectedWords.contains(index) ? "checkmark.circle.fill" : "circle") }
-                                .buttonStyle(.borderless).accessibilityLabel("Select word \(index + 1) for a passage").disabled(transcript.busy)
-                            Button(transcript.words[index].from.formatted(.number.precision(.fractionLength(2)))) { seekWord(index) }
-                                .font(.caption.monospacedDigit()).buttonStyle(.borderless).frame(width: 58, alignment: .leading)
-                                .disabled(transcript.busy)
-                            TextField("Word \(index + 1)", text: Binding(get: { transcript.words.indices.contains(index) ? transcript.words[index].text : "" }, set: { value in
-                                transcript.updateWord(index, text: value)
-                            }))
-                                .textFieldStyle(.roundedBorder).disabled(transcript.busy || transcript.draftConflict)
-                          }
-                          NativeTranscriptTimingEditor(transcript: transcript, model: model, session: session, index: index)
+                        if transcript.words.indices.contains(index) {
+                            VStack(alignment: .leading, spacing: 4) {
+                              HStack {
+                                Button {
+                                    if transcript.selectedWords.contains(index) { transcript.selectedWords.remove(index) } else { transcript.selectedWords.insert(index) }
+                                } label: { Image(systemName: transcript.selectedWords.contains(index) ? "checkmark.circle.fill" : "circle") }
+                                    .buttonStyle(.borderless).accessibilityLabel("Select word \(index + 1) for a passage").disabled(transcript.busy)
+                                Button(transcript.words[index].from.formatted(.number.precision(.fractionLength(2)))) { seekWord(index) }
+                                    .font(.caption.monospacedDigit()).buttonStyle(.borderless).frame(width: 58, alignment: .leading)
+                                    .disabled(transcript.busy)
+                                TextField("Word \(index + 1)", text: Binding(get: { transcript.words.indices.contains(index) ? transcript.words[index].text : "" }, set: { value in
+                                    transcript.updateWord(index, text: value)
+                                }))
+                                    .textFieldStyle(.roundedBorder).disabled(transcript.busy || transcript.draftConflict)
+                              }
+                              NativeTranscriptTimingEditor(transcript: transcript, model: model, session: session, index: index)
+                            }
                         }
                     }
                 }
@@ -1109,41 +1132,43 @@ struct NativeTranscriptPanel: View {
                     }
                 }.disabled(transcript.words.isEmpty || transcript.busy || transcript.dirty || !transcript.hasCurrentTranscript || transcript.recognitionStatus == "stale")
                 ForEach(transcript.candidates.indices, id: \.self) { index in
-                    let candidate = transcript.candidates[index]
-                    VStack(alignment: .leading, spacing: 5) {
-                        Toggle("Include clip \(index + 1)", isOn: Binding(get: { transcript.selectedCandidates.contains(index) }, set: { value in
-                            guard transcript.hasCurrentTranscript, !transcript.busy, !transcript.dirty, transcript.recognitionStatus != "stale", transcript.candidates.indices.contains(index) else { return }
-                            if value { transcript.selectedCandidates.insert(index) } else { transcript.selectedCandidates.remove(index) }
-                        }))
-                        TextField("Clip \(index + 1) name", text: Binding(get: { transcript.candidates.indices.contains(index) ? transcript.candidates[index].string("name") : "" }, set: { transcript.updateCandidate(index, key: "name", value: $0) })).textFieldStyle(.roundedBorder)
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Start (s)").font(.caption2).foregroundStyle(NativeEditorStyle.muted)
-                                TextField("Source start seconds", value: Binding(get: { transcript.candidates.indices.contains(index) ? transcript.candidates[index].number("from") : 0 }, set: { transcript.updateCandidate(index, key: "from", value: $0) }), format: .number).textFieldStyle(.roundedBorder)
+                    if transcript.candidates.indices.contains(index) {
+                        let candidate = transcript.candidates[index]
+                        VStack(alignment: .leading, spacing: 5) {
+                            Toggle("Include clip \(index + 1)", isOn: Binding(get: { transcript.selectedCandidates.contains(index) }, set: { value in
+                                guard transcript.hasCurrentTranscript, !transcript.busy, !transcript.dirty, transcript.recognitionStatus != "stale", transcript.candidates.indices.contains(index) else { return }
+                                if value { transcript.selectedCandidates.insert(index) } else { transcript.selectedCandidates.remove(index) }
+                            }))
+                            TextField("Clip \(index + 1) name", text: Binding(get: { transcript.candidates.indices.contains(index) ? transcript.candidates[index].string("name") : "" }, set: { transcript.updateCandidate(index, key: "name", value: $0) })).textFieldStyle(.roundedBorder)
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Start (s)").font(.caption2).foregroundStyle(NativeEditorStyle.muted)
+                                    TextField("Source start seconds", value: Binding(get: { transcript.candidates.indices.contains(index) ? transcript.candidates[index].number("from") : 0 }, set: { transcript.updateCandidate(index, key: "from", value: $0) }), format: .number).textFieldStyle(.roundedBorder)
+                                        #if os(iOS)
+                                        .keyboardType(.decimalPad)
+                                        #endif
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("End (s)").font(.caption2).foregroundStyle(NativeEditorStyle.muted)
+                                    TextField("Source end seconds", value: Binding(get: { transcript.candidates.indices.contains(index) ? transcript.candidates[index].number("to") : 0 }, set: { transcript.updateCandidate(index, key: "to", value: $0) }), format: .number).textFieldStyle(.roundedBorder)
+                                        #if os(iOS)
+                                        .keyboardType(.decimalPad)
+                                        #endif
+                                }
+                            }
+                            Button("Preview edited range") {
+                                if transcript.previewShortRange(index, model: model, session: session) {
                                     #if os(iOS)
-                                    .keyboardType(.decimalPad)
+                                    model.mobilePanel = nil
                                     #endif
+                                }
                             }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("End (s)").font(.caption2).foregroundStyle(NativeEditorStyle.muted)
-                                TextField("Source end seconds", value: Binding(get: { transcript.candidates.indices.contains(index) ? transcript.candidates[index].number("to") : 0 }, set: { transcript.updateCandidate(index, key: "to", value: $0) }), format: .number).textFieldStyle(.roundedBorder)
-                                    #if os(iOS)
-                                    .keyboardType(.decimalPad)
-                                    #endif
-                            }
-                        }
-                        Button("Preview edited range") {
-                            if transcript.previewShortRange(index, model: model, session: session) {
-                                #if os(iOS)
-                                model.mobilePanel = nil
-                                #endif
-                            }
-                        }
-                        Text("Suggested passage: " + candidate.string("evidence")).font(.caption)
-                        Text("The evidence describes the original suggestion. Preview edited source ranges before export.").font(.caption2).foregroundStyle(.secondary)
-                        Text(candidate.string("reason")).font(.caption2).foregroundStyle(.secondary)
-                    }.disabled(transcript.busy || transcript.dirty || !transcript.hasCurrentTranscript || transcript.recognitionStatus == "stale")
-                        .padding(8).background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                            Text("Suggested passage: " + candidate.string("evidence")).font(.caption)
+                            Text("The evidence describes the original suggestion. Preview edited source ranges before export.").font(.caption2).foregroundStyle(.secondary)
+                            Text(candidate.string("reason")).font(.caption2).foregroundStyle(.secondary)
+                        }.disabled(transcript.busy || transcript.dirty || !transcript.hasCurrentTranscript || transcript.recognitionStatus == "stale")
+                            .padding(8).background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                    }
                 }
                 Button("Review selected clips") {
                     let settings = shortSettings
@@ -1155,8 +1180,10 @@ struct NativeTranscriptPanel: View {
                     GroupBox("Review before creation") {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(review.compositions.indices, id: \.self) { index in
-                                let planned = review.compositions[index]
-                                Text("\(planned.string("name")): \(planned.number("from").formatted(.number.precision(.fractionLength(2))))–\(planned.number("to").formatted(.number.precision(.fractionLength(2)))) source seconds · \(planned.number("duration").formatted(.number.precision(.fractionLength(2)))) seconds")
+                                if review.compositions.indices.contains(index) {
+                                    let planned = review.compositions[index]
+                                    Text("\(planned.string("name")): \(planned.number("from").formatted(.number.precision(.fractionLength(2))))–\(planned.number("to").formatted(.number.precision(.fractionLength(2)))) source seconds · \(planned.number("duration").formatted(.number.precision(.fractionLength(2)))) seconds")
+                                }
                             }
                             let size = review.settings.dimensions
                             Text("\(size.0) × \(size.1) · " + (review.settings.captions ? "Editable captions, \(review.settings.captionStyle)" : "Captions omitted"))
@@ -1238,9 +1265,11 @@ struct NativeTranscriptPanel: View {
                     Text(review.settings.replace ? "Replace existing captions in one undoable edit." : "Add captions in one undoable edit.").font(.caption)
                     Text(review.settings.burnIn ? "Captions appear in the picture and exported video." : "Captions remain editable and available for subtitle export.").font(.caption)
                     ForEach(Array(review.items.indices.prefix(200)), id: \.self) { index in
-                        let cue = review.items[index]
-                        Text("\(cue.number("t").formatted(.number.precision(.fractionLength(2)))) to \(cue.number("end").formatted(.number.precision(.fractionLength(2)))) seconds").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        Text(cue.string("text")).font(.callout)
+                        if review.items.indices.contains(index) {
+                            let cue = review.items[index]
+                            Text("\(cue.number("t").formatted(.number.precision(.fractionLength(2)))) to \(cue.number("end").formatted(.number.precision(.fractionLength(2)))) seconds").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(cue.string("text")).font(.callout)
+                        }
                     }
                     if review.items.count > 200 { Text("\(review.items.count - 200) more captions will be created.").font(.caption) }
                     ForEach(Array(review.warnings.enumerated()), id: \.offset) { _, warning in Text(warning).font(.caption).foregroundStyle(.secondary) }
@@ -1289,11 +1318,13 @@ struct NativeTranscriptPanel: View {
 
     @ViewBuilder private var passageControls: some View {
         let indices = transcript.selectedWords.sorted().filter { transcript.words.indices.contains($0) }
-        if let first = indices.first, let last = indices.last {
+        if let first = indices.first, let last = indices.last,
+           transcript.words.indices.contains(first), transcript.words.indices.contains(last) {
             let from = transcript.words[first].from, to = transcript.words[first...last].map(\.to).max() ?? transcript.words[last].to
+            let passageText = transcript.words[first...last].map(\.text).joined(separator: " ")
             VStack(alignment: .leading, spacing: 8) {
                 Text("Selected passage: \(from.formatted(.number.precision(.fractionLength(2)))) to \(to.formatted(.number.precision(.fractionLength(2)))) seconds").font(.caption)
-                Text(transcript.words[first...last].map(\.text).joined(separator: " ")).font(.caption)
+                Text(passageText).font(.caption)
                 HStack {
                     Button("Append passage") { placePassage(from: from, to: to, insert: false) }
                     Button("Insert at playhead") { placePassage(from: from, to: to, insert: true) }
@@ -1311,7 +1342,7 @@ struct NativeTranscriptPanel: View {
                     }
                 }.disabled(model.selected?.source != transcript.source)
                 Button("Ask Arya about passage") {
-                    model.assistantDraft = "Edit this source passage, \(transcript.source), from \(from) to \(to) seconds: \(transcript.words[first...last].map(\.text).joined(separator: " "))"
+                    model.assistantDraft = "Edit this source passage, \(transcript.source), from \(from) to \(to) seconds: \(passageText)"
                     model.panel = .assistant
                     #if os(iOS)
                     model.mobilePanel = .assistant
@@ -1423,8 +1454,10 @@ private struct NativeTimedTranscriptImportControls: View {
                 ForEach(review.warnings, id: \.self) { Text($0).font(.caption) }
                 Text("Preview shows the first 20 words. Loading keeps them as unsaved corrections, where all words can be checked and edited.").font(.caption2).foregroundStyle(.secondary)
                 ForEach(review.words.indices.prefix(20), id: \.self) { index in
-                    let word = review.words[index]
-                    Text("\(word.number("t").formatted(.number.precision(.fractionLength(3)))) to \(word.number("end").formatted(.number.precision(.fractionLength(3)))) seconds: \(word.string("text"))").font(.caption)
+                    if review.words.indices.contains(index) {
+                        let word = review.words[index]
+                        Text("\(word.number("t").formatted(.number.precision(.fractionLength(3)))) to \(word.number("end").formatted(.number.precision(.fractionLength(3)))) seconds: \(word.string("text"))").font(.caption)
+                    }
                 }
                 HStack {
                     Button("Load imported words as corrections") {

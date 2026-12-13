@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import fs from 'node:fs'
 import http from 'node:http'
-import { pathToFileURL } from 'node:url'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { outputEvent, prepareAdapter, providerStatus, PROVIDERS } from './adapters.mjs'
 import { UUID, validateCall, redact } from './protocol.mjs'
 import { createOutputStream } from './output-stream.mjs'
@@ -23,6 +25,11 @@ const RESERVE = 4096, GLOBAL_RESERVE = 32 * RESERVE
 export async function startBridge(options = {}) {
   const advertisedEndpoint = options.publicEndpoint === undefined ? null : canonicalCompanion(options.publicEndpoint)
   if (advertisedEndpoint && !advertisedEndpoint.startsWith('https:')) throw failure('A public companion identity requires a credential-free HTTPS root address.')
+  if (options.pairDir && options.pairNonce) {
+    if (!/^[a-f0-9]{64}$/.test(options.pairNonce)) throw failure('Pair nonce must be 64 hex characters')
+    const dirStat = fs.lstatSync(options.pairDir)
+    if (!dirStat.isDirectory() || (typeof process.getuid === 'function' && dirStat.uid !== process.getuid())) throw failure('Invalid pairing directory')
+  }
   const token = randomBytes(32).toString('hex'), runs = new Map()
   let endpoint, sharingCompanion, retainedBytes = 0, closed = false, closePromise
   // Sign in with ChatGPT is host-injected. The standalone companion has no ChatGPT account.
@@ -209,10 +216,10 @@ export async function startBridge(options = {}) {
       // long run outlives the one-hour token. Only that run's own token can ask.
       if (request.method === 'POST' && match[2] === 'credential' && !match[3]) {
         if (!ownRun || !chatgpt || run.provider !== 'chatgpt') throw failure('Route not found', 404)
-        await readBody(request, 1024)
+        const body = await readBody(request, 1024)
         if (run.terminal) throw failure('Run has finished', 410)
         let current
-        try { current = await chatgpt.accessToken() } catch (error) { return reply(error.status === 401 ? 401 : 503, { error: String(error.message).slice(0, 500), code: /^chatgpt_[a-z_]{1,48}$/.test(error.code ?? '') ? error.code : 'chatgpt_sign_in_required' }) }
+        try { current = await chatgpt.accessToken({ force: body.forceRefresh === true }) } catch (error) { return reply(error.status === 401 ? 401 : 503, { error: String(error.message).slice(0, 500), code: /^chatgpt_[a-z_]{1,48}$/.test(error.code ?? '') ? error.code : 'chatgpt_sign_in_required' }) }
         if (run.terminal) throw failure('Run has finished', 410)
         if (!current.planUsage) return reply(403, { error: 'ChatGPT plan usage is off for this sign-in. Turn it on in Assistant settings.', code: 'chatgpt_plan_disabled' })
         // Sharing was approved for one signed-in account; a switch mid-run stops the run.
@@ -260,11 +267,45 @@ export async function startBridge(options = {}) {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(options.port ?? 0, '127.0.0.1', resolve) })
   endpoint = `http://127.0.0.1:${server.address().port}/`
   sharingCompanion = advertisedEndpoint ?? canonicalCompanion(endpoint)
-  const pairURL = `reelagent://connect?port=${server.address().port}&token=${token}${options.pairNonce ? `&nonce=${options.pairNonce}` : ''}`
+  const port = server.address().port
+  let handshakePath = null
+  if (options.pairDir && options.pairNonce) {
+    try {
+      const dirStat = fs.lstatSync(options.pairDir)
+      if (!dirStat.isDirectory() || (typeof process.getuid === 'function' && dirStat.uid !== process.getuid())) throw failure('Invalid pairing directory')
+      fs.chmodSync(options.pairDir, 0o700)
+      try {
+        for (const name of fs.readdirSync(options.pairDir)) {
+          if (!/^\.pairing-handshake-[a-f0-9]{64}\.json$/.test(name)) continue
+          const stale = path.join(options.pairDir, name)
+          try {
+            const item = fs.lstatSync(stale)
+            if (!item.isFile() || Date.now() - item.mtimeMs > 5 * 60 * 1000) fs.unlinkSync(stale)
+          } catch {}
+        }
+      } catch {}
+      handshakePath = path.join(options.pairDir, `.pairing-handshake-${options.pairNonce}.json`)
+      const temp = path.join(options.pairDir, `.pairing-handshake.${randomUUID()}.tmp`)
+      try {
+        fs.writeFileSync(temp, `${JSON.stringify({ version: 1, port, token, nonce: options.pairNonce })}\n`, { flag: 'wx', mode: 0o600 })
+        fs.chmodSync(temp, 0o600)
+        fs.renameSync(temp, handshakePath)
+      } finally { try { fs.unlinkSync(temp) } catch {} }
+    } catch (error) {
+      catalog.close()
+      server.closeAllConnections()
+      await new Promise(resolve => server.close(resolve))
+      throw error
+    }
+  }
+  const pairURL = handshakePath
+    ? `reelagent://connect?nonce=${options.pairNonce}`
+    : `reelagent://connect?port=${port}${options.pairNonce ? `&nonce=${options.pairNonce}` : ''}`
   const close = () => {
     if (closePromise) return closePromise
     // Close admission synchronously, including requests currently reading a body.
     closed = true
+    if (handshakePath) { try { fs.unlinkSync(handshakePath) } catch {} }
     catalog.close()
     const stoppedListening = new Promise(resolve => server.close(resolve))
     server.closeAllConnections()
@@ -275,25 +316,34 @@ export async function startBridge(options = {}) {
     })()
     return closePromise
   }
-  return { server, endpoint, token, catalog, pairing: { version: 1, port: server.address().port, token, pairURL }, close }
+  return { server, endpoint, token, catalog, pairing: { version: 1, port, token, pairURL }, close }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2), options = {}, customArgs = []
+  if (process.env.ARYA_PAIR_NONCE) {
+    options.pairNonce = process.env.ARYA_PAIR_NONCE
+    delete process.env.ARYA_PAIR_NONCE
+    if (!/^[a-f0-9]{64}$/.test(options.pairNonce)) throw new Error('Pair nonce must be 64 hex characters')
+  }
   for (let i = 0; i < args.length; i++) {
     const flag = args[i]
     if (flag === '--port') { options.port = Number(args[++i]); if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535 || options.port > 0 && options.port < 1024) throw new Error('Port must be 0 or 1024 through 65535') }
     else if (flag === '--public-endpoint') { options.publicEndpoint = canonicalCompanion(args[++i]); if (!options.publicEndpoint.startsWith('https:')) throw new Error('--public-endpoint requires a credential-free HTTPS root address') }
     else if (flag === '--pair-nonce') { options.pairNonce = args[++i]; if (!/^[a-f0-9]{64}$/.test(options.pairNonce ?? '')) throw new Error('Pair nonce must be 64 hex characters') }
+    else if (flag === '--pair-dir') { options.pairDir = args[++i]; if (!options.pairDir) throw new Error('--pair-dir requires a directory path') }
     else if (flag === '--custom-executable') options.custom = { executable: args[++i], args: customArgs }
     else if (flag === '--custom-arg') customArgs.push(args[++i])
     else if (!['--pair', '--open'].includes(flag)) throw new Error(`Unknown bridge option: ${flag}`)
   }
-  if (args.includes('--open') && !options.pairNonce) throw new Error('--open requires the app-issued --pair-nonce')
+  if (args.includes('--open')) {
+    if (!options.pairNonce) throw new Error('--open requires the app-issued pairing nonce')
+    if (!options.pairDir) options.pairDir = path.dirname(fileURLToPath(import.meta.url))
+  }
   const bridge = await startBridge(options)
-  // Arya receives the token through the pairing URL, so keep it out of the Terminal scrollback.
+  // Arya receives the token through the mode-0600 handshake file, so keep it out of argv and Terminal scrollback.
   if (args.includes('--open')) process.stdout.write(`Arya assistant helper is running on port ${bridge.pairing.port}. Keep this window open while you use the assistant.\n`)
   else process.stdout.write(`${JSON.stringify(bridge.pairing)}\n`)
-  if (args.includes('--open')) { spawn('/usr/bin/open', [bridge.pairing.pairURL], { stdio: 'ignore' }).on('error', () => process.stdout.write(`Arya could not be opened. Pair it manually with these details:\n${JSON.stringify(bridge.pairing)}\n`)) }
+  if (args.includes('--open')) { spawn('/usr/bin/open', [bridge.pairing.pairURL], { stdio: 'ignore' }).on('error', () => process.stdout.write(`Arya could not be opened automatically. Restart the helper from Arya Assistant settings to pair port ${bridge.pairing.port}.\n`)) }
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void bridge.close().then(() => process.exit(0)) })
 }

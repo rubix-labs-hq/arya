@@ -1,15 +1,50 @@
 const copy = value => structuredClone(value)
 const unsupported = 'This feature needs the Arya Mac app or the local editor. Hosted browser projects stay on your device; no agent or cloud service is connected.'
+const unsupportedAndroid = 'Not available on this device. Projects stay on this device; no agent or cloud service is connected.'
 const safeName = value => String(value ?? 'Untitled').replace(/[\u0000-\u001f/\\]/g, '_').slice(0, 180) || 'Untitled'
 const active = job => ['queued', 'running', 'cancelling', 'committing'].includes(job.state)
+const MAX_PEAKS_DURATION = 900
+const statePathCache = new WeakMap()
+
+/** Collects media paths referenced anywhere in a project snapshot without serializing JSON. */
+function statePaths(state) {
+  if (!state || typeof state !== 'object') return new Set()
+  const cached = statePathCache.get(state)
+  if (cached) return cached
+  const paths = new Set()
+  const visit = value => {
+    if (!value || typeof value !== 'object') return
+    if (Array.isArray(value)) { for (const item of value) visit(item); return }
+    for (const [key, item] of Object.entries(value)) {
+      if (typeof item === 'string') {
+        if (key === 'src' || key === 'proxy' || key === 'lut' || item.startsWith('media/')) paths.add(item)
+      } else if (item && typeof item === 'object') {
+        if (key === 'assets') for (const assetKey of Object.keys(item)) paths.add(assetKey)
+        visit(item)
+      }
+    }
+  }
+  visit(state)
+  statePathCache.set(state, paths)
+  return paths
+}
 
 /** Browser-local API. Storage and media adapters are injected for actual browser and admission tests. */
 export class BrowserBackend {
-  constructor({ storage, media, core, validateExportSpec, uuid = () => crypto.randomUUID(), urls = URL }) {
-    Object.assign(this, { storage, media, core, validateExportSpec, uuid, urls })
+  constructor({ storage, media, core, validateExportSpec, uuid = () => crypto.randomUUID(), urls = URL, android = false }) {
+    Object.assign(this, { storage, media, core, validateExportSpec, uuid, urls, android: Boolean(android) })
     this.listeners = new Set(); this.files = new Map(); this.resources = new Map(); this.urlFiles = new Map()
     this.temporaryConsumers = new Map(); this.jobs = new Map(); this.serial = Promise.resolve(); this.generation = 0; this.record = null
+    this.missingMedia = []; this.quarantinedFiles = []
     this.importController = null; this.importState = { state: 'idle' }
+  }
+  unsupportedMessage() { return this.android ? unsupportedAndroid : unsupported }
+  syncMissingMedia() {
+    const assets = this.record?.project?.assets ?? {}
+    const previous = new Map((this.missingMedia ?? []).map(item => [item.path, item]))
+    this.missingMedia = Object.keys(assets)
+      .filter(path => !this.files.has(path))
+      .map(path => previous.get(path) ?? { path, name: assets[path]?.name ?? path, reason: 'Saved media is missing from browser storage.' })
   }
   async initialize() {
     this.codecCaps = await this.media.capabilities()
@@ -29,7 +64,7 @@ export class BrowserBackend {
   emit(name, value) { for (const handlers of this.listeners) handlers[name]?.(copy(value)) }
   queue(operation) { const result = this.serial.then(operation); this.serial = result.catch(() => {}); return result }
   root() { return this.record ? `browser:${this.record.id}` : 'browser:no-project' }
-  snapshot() { return { project: copy(this.record?.project ?? null), version: this.record?.version ?? 0, root: this.root(), chat: [], activity: [], jobs: [...this.jobs.values()].map(job => this.publicJob(job)), claude: { state: 'unavailable', reason: unsupported }, ...(this.record ? { history: { undo: this.record.past?.length ?? 0, redo: this.record.future?.length ?? 0 } } : {}) } }
+  snapshot() { return { project: copy(this.record?.project ?? null), version: this.record?.version ?? 0, root: this.root(), chat: [], activity: [], jobs: [...this.jobs.values()].map(job => this.publicJob(job)), claude: { state: 'unavailable', reason: this.unsupportedMessage() }, ...(this.record ? { history: { undo: this.record.past?.length ?? 0, redo: this.record.future?.length ?? 0 } } : {}), ...(this.missingMedia?.length ? { missingMedia: copy(this.missingMedia) } : {}) } }
   async refreshSnapshot(context) {
     this.assert(context)
     if (!this.record) return this.snapshot()
@@ -37,19 +72,34 @@ export class BrowserBackend {
     this.assert(context)
     if (!record) throw new Error('This saved project was removed from browser storage. Preserve its originals and backup.')
     if (record.version !== this.record.version) {
-      const files = await this.hydrate(record); this.assert(context)
-      this.files = files; this.record = copy(record); this.registerURLs(); this.emit('project', this.snapshot())
+      const hydrated = await this.hydrate(record); this.assert(context)
+      this.files = hydrated.files; this.missingMedia = hydrated.missing; this.quarantinedFiles = hydrated.quarantined
+      this.record = copy(record); this.registerURLs(); this.emit('project', this.snapshot())
     }
     return this.snapshot()
   }
   async hydrate(record) {
     const files = await this.storage.files(record.id), loaded = new Map()
-    for (const file of files) loaded.set(file.path, { ...file, file: await this.storage.read(file) })
-    for (const path of Object.keys(record.project.assets)) if (!loaded.has(path)) throw new Error(`Saved media is missing: ${path}. Keep the project backup and reimport the original.`)
-    return loaded
+    const assets = record.project?.assets ?? {}
+    const missing = [], quarantined = []
+    for (const file of files) {
+      try {
+        loaded.set(file.path, { ...file, file: await this.storage.read(file) })
+      } catch (error) {
+        const entry = { path: file.path, name: file.name ?? assets[file.path]?.name ?? file.path, reason: error?.message || 'Stored media could not be read.' }
+        if (Object.hasOwn(assets, file.path)) missing.push(entry)
+        else quarantined.push(entry)
+      }
+    }
+    for (const path of Object.keys(assets)) {
+      if (!loaded.has(path) && !missing.some(item => item.path === path)) {
+        missing.push({ path, name: assets[path]?.name ?? path, reason: 'Saved media is missing from browser storage.' })
+      }
+    }
+    return { files: loaded, missing, quarantined }
   }
   revokeResources() {
-    for (const resource of this.resources.values()) this.urls.revokeObjectURL(resource.url)
+    for (const resource of this.resources.values()) if (resource?.url) this.urls.revokeObjectURL(resource.url)
     this.resources.clear(); this.urlFiles.clear()
   }
   resetImportResult() { this.importState = { state: 'idle' }; this.emit('import', this.importState) }
@@ -57,9 +107,9 @@ export class BrowserBackend {
     if ([...this.jobs.values()].some(active) || this.importController) throw new Error('Cancel or finish the current import or export before opening another project.')
     const record = await this.storage.project(id)
     if (!record) throw new Error('This saved project is no longer available in this browser.')
-    const files = await this.hydrate(record)
+    const hydrated = await this.hydrate(record)
     await this.storage.select(id)
-    this.revokeResources(); this.record = copy(record); this.files = files; this.generation++
+    this.revokeResources(); this.record = copy(record); this.files = hydrated.files; this.missingMedia = hydrated.missing; this.quarantinedFiles = hydrated.quarantined; this.generation++
     this.jobs.clear(); this.resetImportResult(); this.registerURLs(); this.emit('project', this.snapshot()); return this.snapshot()
   }
   async newProject(options = {}) {
@@ -69,7 +119,7 @@ export class BrowserBackend {
     const project = this.core.migrate(this.core.newProject(safeName(options.name), { width, height, fps }))
     const record = { id: this.uuid(), version: 1, project, updated: Date.now(), past: [], future: [], deliveries: [] }
     await this.storage.commit(record, null); await this.storage.select(record.id)
-    this.revokeResources(); this.files.clear(); this.record = record; this.generation++; this.jobs.clear(); this.resetImportResult()
+    this.revokeResources(); this.files.clear(); this.missingMedia = []; this.quarantinedFiles = []; this.record = record; this.generation++; this.jobs.clear(); this.resetImportResult()
     this.emit('project', this.snapshot()); return this.snapshot()
   }
   registerURLs() {
@@ -109,8 +159,35 @@ export class BrowserBackend {
     const previous = this.record, record = { ...copy(previous), project: copy(project), version: previous.version + 1, updated: Date.now() }
     if (history) { record.past = [...record.past, previous.project].slice(-50); record.future = [] }
     await this.storage.commit(record, previous.version)
-    this.assert(context); this.record = record
+    this.assert(context); this.record = record; this.syncMissingMedia()
     const receipt = { ...this.snapshot(), created }; this.emit('project', receipt); return receipt
+  }
+  /** Relinks an offline project asset by copying a replacement file to its existing media path. */
+  async relink(path, file) {
+    const context = this.context()
+    return this.queue(async () => {
+      this.assert(context)
+      if (!this.record || !Object.hasOwn(this.record.project.assets, path)) throw new Error('Choose a missing media file from the current project.')
+      if ([...this.jobs.values()].some(active) || this.importController) throw new Error('Finish or cancel the current import or export before relinking media.')
+      const metadata = await this.media.probe(file, { android: this.android })
+      this.assert(context)
+      const copied = await this.storage.copy(this.record.id, file, { path, current: () => context.id === this.record?.id && context.generation === this.generation })
+      this.assert(context)
+      const storedFile = await this.storage.read(copied)
+      this.assert(context)
+      for (const prefix of ['media:', 'strip:', 'peaks:']) {
+        const key = `${prefix}${path}`, resource = this.resources.get(key)
+        if (resource) {
+          this.resources.delete(key)
+          if (resource.url) { this.urlFiles.delete(resource.url); this.urls.revokeObjectURL(resource.url) }
+        }
+      }
+      this.files.set(path, { ...copied, file: storedFile })
+      this.registerURLs()
+      const project = copy(this.record.project)
+      project.assets[path] = { ...project.assets[path], ...metadata, name: copied.name, originalPath: copied.originalPath, size: copied.size }
+      return this.commit(project, context)
+    })
   }
   async upload(file) {
     const context = this.context()
@@ -143,7 +220,7 @@ export class BrowserBackend {
         try {
           const item = this.files.get(path)
           if (!item) throw new Error('This file was not copied into the current project.')
-          const metadata = await this.media.probe(item.file)
+          const metadata = await this.media.probe(item.file, { android: this.android })
           this.assert(context); controller.signal.throwIfAborted()
           assets[path] = { ...metadata, name: item.name, originalPath: item.originalPath, size: item.size }
         } catch (error) {
@@ -167,9 +244,16 @@ export class BrowserBackend {
   }
   /** Completed copies outside the project. Copies an Undo or Redo state still uses are kept for it. */
   copies() {
-    const states = this.record ? [this.record.project, ...(this.record.past ?? []), ...(this.record.future ?? [])].map(value => JSON.stringify(value)) : []
     const rows = [...this.files.values()].filter(row => !this.record?.project.assets[row.path])
-    return rows.map(row => ({ path: row.path, name: row.name, size: row.size, retained: states.some(state => state.includes(JSON.stringify(row.path))) }))
+    if (!rows.length) return []
+    const states = this.record ? [this.record.project, ...(this.record.past ?? []), ...(this.record.future ?? [])] : []
+    const retained = new Set()
+    for (const state of states) {
+      const paths = statePaths(state)
+      for (const row of rows) if (paths.has(row.path)) retained.add(row.path)
+      if (retained.size === rows.length) break
+    }
+    return rows.map(row => ({ path: row.path, name: row.name, size: row.size, retained: retained.has(row.path) }))
   }
   async discardCopies(paths, context) {
     this.assert(context)
@@ -186,8 +270,13 @@ export class BrowserBackend {
     this.assert(context); this.record = record
     for (const row of rows) {
       this.files.delete(row.path)
-      const resource = this.resources.get(`media:${row.path}`)
-      if (resource) { this.resources.delete(`media:${row.path}`); this.urlFiles.delete(resource.url); this.urls.revokeObjectURL(resource.url) }
+      for (const prefix of ['media:', 'strip:', 'peaks:']) {
+        const key = `${prefix}${row.path}`, resource = this.resources.get(key)
+        if (resource) {
+          this.resources.delete(key)
+          if (resource.url) { this.urlFiles.delete(resource.url); this.urls.revokeObjectURL(resource.url) }
+        }
+      }
     }
     this.emit('project', this.snapshot())
     return { discarded: rows.length, bytes: rows.reduce((total, row) => total + (row.size ?? 0), 0) }
@@ -199,20 +288,23 @@ export class BrowserBackend {
   async prepareSourceAudio(src, from, duration, signal) {
     const context = this.context(), key = `audio:${src}:${from}:${duration}`
     if (this.resources.has(key)) return this.resources.get(key).url
-    const audio = new AudioContext()
-    try {
-      const buffer = await this.media.audioBuffer(this.file(src), from, duration, audio, signal)
-      signal?.throwIfAborted(); this.assert(context)
-      const url = this.urls.createObjectURL(this.media.wav(buffer))
-      this.resources.set(key, { url }); return url
-    } finally { await audio.close() }
+    const bufferFactory = typeof AudioBuffer === 'function'
+      ? { createBuffer: (numberOfChannels, length, sampleRate) => new AudioBuffer({ numberOfChannels, length, sampleRate }) }
+      : null
+    const buffer = await this.media.audioBuffer(this.file(src), from, duration, bufferFactory, signal)
+    signal?.throwIfAborted(); this.assert(context)
+    if (this.resources.has(key)) return this.resources.get(key).url
+    const url = this.urls.createObjectURL(this.media.wav(buffer))
+    this.resources.set(key, { url }); return url
   }
   assistantStatus() {
-    return { provider: 'claude-code', configured: false, mode: 'manual', reason: unsupported, loading: false, providers: ['claude-code', 'codex', 'antigravity', 'gemini-cli', 'custom'].map(id => ({ id, installed: false, authenticated: false, available: false, reason: unsupported })), catalogs: [], usage: null }
+    const reason = this.unsupportedMessage()
+    return { provider: 'claude-code', configured: false, mode: 'manual', reason, loading: false, providers: ['claude-code', 'codex', 'antigravity', 'gemini-cli', 'custom'].map(id => ({ id, installed: false, authenticated: false, available: false, reason })), catalogs: [], usage: null }
   }
   caps() {
+    const reason = this.unsupportedMessage()
     const codec = this.codecCaps ?? {}, presets = ['audio-wav', ...(codec.aac ? ['audio-m4a'] : []), ...(codec.h264 ? ['h264-high', 'h264-web'] : []), ...(codec.hevc ? ['hevc'] : [])]
-    return { host: 'browser-local', presets, chrome: false, whisper: false, export: { renderer: 'webcodecs', presets, still: false }, analysis: { transcript: false, scenes: false, silence: false, beats: false, loudness: false, opticalFlow: false }, processing: { audioClean: false, multicamSync: false, deshake: false }, transcription: { available: false, reason: unsupported }, shorts: { available: false, reason: unsupported }, figma: { available: false, reason: unsupported }, assistant: { available: false, reason: unsupported }, music: { available: false, reason: unsupported }, interchange: { available: false, reason: unsupported }, color: { gpu: codec.gpu }, video: { videoDenoise: false, reason: unsupported } }
+    return { host: 'browser-local', presets, chrome: false, whisper: false, export: { renderer: 'webcodecs', presets, still: false }, analysis: { transcript: false, scenes: false, silence: false, beats: false, loudness: false, opticalFlow: false }, processing: { audioClean: false, multicamSync: false, deshake: false }, transcription: { available: false, reason }, shorts: { available: false, reason }, figma: { available: false, reason }, assistant: { available: false, reason }, music: { available: false, reason }, interchange: { available: false, reason }, color: { gpu: codec.gpu }, video: { videoDenoise: false, reason } }
   }
   publicJob(job) { const { writer, writes, acceptedProject, ...publicValue } = job; return copy(publicValue) }
   job(id) { const job = this.jobs.get(id); if (!job || job.projectID !== this.record?.id) throw new Error('This export belongs to another project.'); return job }
@@ -224,7 +316,7 @@ export class BrowserBackend {
     const validated = this.validateExportSpec(spec, { ...project, duration: this.core.duration(project) })
     // The timeline length keeps 4 decimals but clip ends and In/Out keep 5, so an Out on the last
     // frame can sit up to 0.00005 s past it.
-    if (validated.range.out > this.core.duration(project) + 1e-4 || validated.range.out - validated.range.in > 300) throw new Error('Export a valid timeline range of at most five minutes in the hosted browser.')
+    if (validated.range.out > this.core.duration(project) + 1e-4 || validated.range.out - validated.range.in > 300) throw new Error(this.android ? 'Export a valid timeline range of at most five minutes on this device.' : 'Export a valid timeline range of at most five minutes in the browser editor.')
     delete validated.expectedProject
     const id = this.uuid(), extension = spec.preset === 'audio-wav' ? 'wav' : spec.preset === 'audio-m4a' ? 'm4a' : 'mp4'
     const output = `renders/${safeName(spec.name || project.name)}-${id.slice(0, 8)}.${extension}`
@@ -374,7 +466,20 @@ export class BrowserBackend {
       }
       const { blob, ...value } = this.resources.get(key); return value
     }
-    if (route === '/api/peaks') { const context = this.context(), value = await this.media.peaks(this.file(url.searchParams.get('src'))); this.assert(context); return value }
+    if (route === '/api/peaks') {
+      const context = this.context(), src = url.searchParams.get('src'), key = `peaks:${src}`
+      if (this.resources.has(key)) return copy(this.resources.get(key).value)
+      const asset = this.record?.project.assets[src]
+      if (asset && (!Number.isFinite(asset.duration) || asset.duration <= 0 || asset.duration > MAX_PEAKS_DURATION)) {
+        const empty = { peaks: [] }
+        this.resources.set(key, { value: empty })
+        return copy(empty)
+      }
+      const value = await this.media.peaks(this.file(src))
+      this.assert(context)
+      if (!this.resources.has(key)) this.resources.set(key, { value: copy(value) })
+      return copy(this.resources.get(key).value)
+    }
     const context = this.context()
     return this.queue(async () => {
       this.assert(context)
@@ -390,7 +495,7 @@ export class BrowserBackend {
         if (ops.some(op => op?.op === 'import')) throw new Error('Use the media importer to register verified project files.')
         for (const op of ops) if (op?.src && !this.record.project.assets[op.src]) throw new Error('Import this media before placing it on the timeline.')
         const result = this.core.applyOps(this.record.project, ops)
-        for (const path of Object.keys(result.project.assets)) if (!this.files.has(path)) throw new Error('This edit references media that is not stored in the project.')
+        for (const path of Object.keys(result.project.assets)) if (!this.files.has(path) && !Object.hasOwn(this.record.project.assets, path)) throw new Error('This edit references media that is not stored in the project.')
         return this.commit(result.project, context, { created: result.created })
       }
       if (route === '/api/undo' || route === '/api/redo') {
@@ -399,7 +504,7 @@ export class BrowserBackend {
         // moved and history are what the local server returns for the same routes.
         if (!from.length) return { ...this.snapshot(), moved: false, history: { undo: previous.past.length, redo: previous.future.length } }
         const record = { ...copy(previous), version: previous.version + 1, project: copy(from.at(-1)), past: undo ? from.slice(0, -1) : [...previous.past, previous.project], future: undo ? [...previous.future, previous.project] : from.slice(0, -1), updated: Date.now() }
-        await this.storage.commit(record, previous.version); this.assert(context); this.record = record; this.emit('project', this.snapshot()); return { ...this.snapshot(), moved: true, history: { undo: record.past.length, redo: record.future.length } }
+        await this.storage.commit(record, previous.version); this.assert(context); this.record = record; this.syncMissingMedia(); this.emit('project', this.snapshot()); return { ...this.snapshot(), moved: true, history: { undo: record.past.length, redo: record.future.length } }
       }
       if (route === '/api/forget') {
         const project = copy(this.record.project)
@@ -409,7 +514,7 @@ export class BrowserBackend {
         }
         return this.commit(project, context)
       }
-      throw new Error(unsupported)
+      throw new Error(this.unsupportedMessage())
     })
   }
 }

@@ -2,11 +2,11 @@ import Foundation
 import os
 
 // BEGIN PRO FUNNEL
-/// How the Arya Pro screen orders and pre-selects plans. Lifetime leads as the pay-once
-/// option, then Yearly with its trial, then Monthly. Product IDs and `ProPlan.allCases` stay
-/// as they are; only the order shown to people changes.
+/// How the Arya Pro screen orders and pre-selects plans. Yearly leads with its free trial,
+/// then Lifetime as the pay-once anchor, then Monthly. Product IDs and `ProPlan.allCases`
+/// stay as they are; only the order shown to people changes.
 public enum ProPaywall {
-    public static let order: [ProPlan] = [.lifetime, .yearly, .monthly]
+    public static let order: [ProPlan] = [.yearly, .lifetime, .monthly]
 
     public static func ordered(_ products: [ProProduct]) -> [ProProduct] {
         order.compactMap { plan in products.first { $0.plan == plan } }

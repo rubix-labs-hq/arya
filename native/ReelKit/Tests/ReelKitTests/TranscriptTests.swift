@@ -544,6 +544,62 @@ final class TranscriptTests: XCTestCase {
         XCTAssertLessThanOrEqual(tail.count,rate*16); XCTAssertGreaterThan(tail.count,rate*14)
         XCTAssertEqual(Double(tail[100]),0.3,accuracy:0.0001)
     }
+
+    func testSpeechCompletionWaitForStopBoundsWedgedDaemon() async {
+        let clock = ContinuousClock(), start = clock.now
+        await SpeechCompletion.waitForStop(timeoutSeconds: 0.05) { false }
+        XCTAssertLessThan(start.duration(to: clock.now), .seconds(1))
+    }
+
+    func testTranscribeWindowsTrimsRoundsAndEnforcesMonotonicityOver45Seconds() async throws {
+        let url = URL(fileURLWithPath: "/tmp/dummy.wav")
+        let result = try await Transcriber.transcribeWindows(file: url, duration: 60, locale: "en-US", onDevice: true) { _, from, _ in
+            if from == 0 {
+                return .init(words: [
+                    .init(t: 1.0, end: 1.4, text: "  Hello  "),
+                    .init(t: 2.0, end: 2.2, text: "   \n  "), // whitespace-only must be skipped
+                    .init(t: 3.0001, end: 3.0004, text: "collapsed"), // rounds to t == end, must be skipped
+                    .init(t: 44.92, end: 45.04, text: "boundaryA"), // mid = 44.98 < 45 -> kept
+                ])
+            } else {
+                // Window 1 starts at from = 44.5; word starts at 44.5 + 0.35 = 44.85 < 44.92 (boundaryA) with mid 45.05 >= 45
+                return .init(words: [
+                    .init(t: 0.35, end: 0.75, text: " boundaryB "),
+                    .init(t: 2.0, end: 2.5, text: "after"),
+                ])
+            }
+        }
+        let fields = parse(result.text)
+        let validated = try NativeTranscriptStore.validate(fields["words"], duration: 60)
+        XCTAssertEqual(validated.map { $0["text"] as? String }, ["Hello", "boundaryA", "boundaryB", "after"])
+        XCTAssertGreaterThanOrEqual(validated[2]["t"] as? Double ?? -1, validated[1]["t"] as? Double ?? 999)
+    }
+
+    func testTranscriptStoreRejectsSaveAtMaximumRevision() throws {
+        let root = try Support.tempFolder("transcript-max-rev"), folder = ProjectFolder(root: root)
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let media = folder.root.appendingPathComponent("clip.wav")
+        try Data("audio".utf8).write(to: media)
+        let fp = try NativeTranscriptStore.fingerprint("clip.wav", folder: folder)
+        let recordFile = try NativeTranscriptStore.file(src: "clip.wav", locale: "en-US", folder: folder)
+        try FileManager.default.createDirectory(at: recordFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let payload = JSON(any: [
+            "src": "clip.wav", "locale": "en-US", "revision": 1_000_000_000,
+            "fingerprint": fp, "status": "complete",
+            "words": [["t": 0.1, "end": 0.5, "text": "max"]],
+        ])
+        try Data(payload.text.utf8).write(to: recordFile)
+        let loaded = parse(try NativeTranscriptStore.read(src: "clip.wav", locale: "en-US", folder: folder).text)
+        XCTAssertEqual(loaded["revision"] as? Int, 1_000_000_000)
+        XCTAssertThrowsError(try NativeTranscriptStore.save(
+            src: "clip.wav", locale: "en-US",
+            words: [["t": 0.1, "end": 0.5, "text": "overflow"]],
+            expectedRevision: 1_000_000_000, folder: folder
+        ))
+        // Record remains readable and untouched.
+        let reloaded = parse(try NativeTranscriptStore.read(src: "clip.wav", locale: "en-US", folder: folder).text)
+        XCTAssertEqual(reloaded["revision"] as? Int, 1_000_000_000)
+    }
 }
 
 private final class AuthorizationRequests: @unchecked Sendable {

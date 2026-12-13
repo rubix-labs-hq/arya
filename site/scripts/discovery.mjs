@@ -4,20 +4,20 @@ import { safeDestination, releaseDestination, mobileReleaseDestination } from '.
 import { launchFilmCopy, proCopy, storeScope } from './product-home.mjs';
 
 export const pageLastModified = {
-  '': '2026-12-08',
-  download: '2026-12-08',
-  install: '2026-12-08',
-  help: '2026-12-05',
-  support: '2026-12-07',
-  privacy: '2026-12-07',
-  terms: '2026-12-07',
-  project: '2026-12-08',
-  mac: '2026-12-08',
-  ios: '2026-12-08',
-  'ai-editor': '2026-12-08',
-  compare: '2026-12-08',
-  shorts: '2026-12-08',
-  figma: '2026-12-08',
+  '': '2026-12-12',
+  download: '2026-12-12',
+  install: '2026-12-12',
+  help: '2026-12-12',
+  support: '2026-12-12',
+  privacy: '2026-12-12',
+  terms: '2026-12-12',
+  project: '2026-12-12',
+  mac: '2026-12-12',
+  ios: '2026-12-12',
+  'ai-editor': '2026-12-12',
+  compare: '2026-12-12',
+  shorts: '2026-12-12',
+  figma: '2026-12-12',
 };
 
 const breadcrumbNames = { download: 'Downloads', install: 'Install', help: 'Help', support: 'Support',
@@ -138,7 +138,7 @@ export function structuredMetadata(config, { canonical, title, description, imag
     ...(config.release.architectures ? { processorRequirements: config.release.architectures } : {}),
     ...(config.release.size ? { fileSize: config.release.size } : {}),
     ...(source ? { releaseNotes: `${source}/releases/tag/v${config.release.version}` } : {}),
-    ...(mobile && scope.macVersion ? { sameAs: [mobile] } : {}),
+    ...(mobile && scope.macVersion && scope.macVersion === config.release.version ? { sameAs: [mobile] } : {}),
     url: new URL('/download/#mac', root).href });
   const iosShot = screenshotURL(screenshots?.ios);
   if (mobile && (route === '' || route === 'download' || route === 'ios')) graph.push({ ...app, '@id': `${root}#ios`, name: 'Arya for iPhone and iPad', operatingSystem: 'iOS 17 or later; iPadOS 17 or later',

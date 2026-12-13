@@ -10,17 +10,20 @@ import SwiftUI
 /// Direct-download Mac builds link to the website for optional tips.
 @MainActor
 enum NativeSupportPromptLedger {
+    #if os(iOS)
+    static let key = "pro.prompt.state"
+    #else
     static let key = "support.prompt.state"
+    #endif
 
     /// Test and automation launches never see the prompt, so it cannot block a scripted run.
     static var suppressed: Bool {
-        CommandLine.arguments.contains { $0.hasPrefix("--automation") || $0.hasPrefix("--native-") || $0.hasPrefix("--assistant-") }
-            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        ReviewPromptPolicy.suppressed(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment)
     }
 
     static var channelAvailable: Bool {
         #if os(iOS)
-        return AppStore.canMakePayments && !NativeProStore.shared.access.isPro
+        return AppStore.canMakePayments && !NativeProStore.shared.isProOrCachedPro
         #elseif ARYA_DIRECT_DISTRIBUTION
         return true
         #else
@@ -31,16 +34,29 @@ enum NativeSupportPromptLedger {
     /// Call once for each export the person started that finished with a file.
     static func successfulExport(now: Date = Date(), defaults: UserDefaults = .standard) -> Bool {
         guard !suppressed else { return false }
+        #if os(iOS)
+        var state = ProPromptPolicy.decode(defaults.data(forKey: key))
+        let show = ProPromptPolicy.successfulExport(&state, now: now, channelAvailable: channelAvailable)
+        if let data = ProPromptPolicy.encode(state) { defaults.set(data, forKey: key) }
+        return show
+        #else
         var state = SupportPromptPolicy.decode(defaults.data(forKey: key))
         let show = SupportPromptPolicy.successfulExport(&state, now: now, channelAvailable: channelAvailable)
         if let data = SupportPromptPolicy.encode(state) { defaults.set(data, forKey: key) }
         return show
+        #endif
     }
 
     static func record(_ choice: SupportPromptChoice, defaults: UserDefaults = .standard) {
+        #if os(iOS)
+        var state = ProPromptPolicy.decode(defaults.data(forKey: key))
+        ProPromptPolicy.record(choice, in: &state)
+        if let data = ProPromptPolicy.encode(state) { defaults.set(data, forKey: key) }
+        #else
         var state = SupportPromptPolicy.decode(defaults.data(forKey: key))
         SupportPromptPolicy.record(choice, in: &state)
         if let data = SupportPromptPolicy.encode(state) { defaults.set(data, forKey: key) }
+        #endif
     }
 }
 
@@ -61,7 +77,7 @@ struct NativeSupportPromptCard: View {
                     .foregroundStyle(NativeEditorStyle.accent)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Enjoying Arya?").font(.subheadline.weight(.semibold)).foregroundStyle(NativeEditorStyle.text)
+                    Text(Self.title).font(.subheadline.weight(.semibold)).foregroundStyle(NativeEditorStyle.text)
                     Text(Self.message)
                         .font(.footnote).foregroundStyle(NativeEditorStyle.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -114,12 +130,14 @@ struct NativeSupportPromptCard: View {
     #if os(iOS)
     private static let icon = "film.stack"
     private static let label = "Arya Pro"
-    private static let message = "Editing and 1080p export stay free. Arya Pro adds 4K to 8K, Apple ProRes and HDR10/HLG export, and funds Arya development."
+    private static let title = "Export in 4K, ProRes & HDR"
+    private static let message = "Editing and 1080p export stay free. Arya Pro adds 4K to 8K, Apple ProRes and HDR10/HLG export across iPhone, iPad and Mac."
     private static let action = "See Arya Pro"
     private static let hint = "Shows plans and prices. Nothing is charged until you confirm."
     #else
     private static let icon = "heart.fill"
     private static let label = "Optional tip"
+    private static let title = "Enjoying Arya?"
     private static let message = "Arya is free, with no ads and no account. If it saves you time, an optional tip helps keep it that way. It unlocks nothing."
     private static let action = "Leave a tip"
     private static let hint = "Opens the Arya website. Every feature stays free."

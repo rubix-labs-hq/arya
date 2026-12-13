@@ -33,7 +33,7 @@ function Details() {
       ${rows.map(([k, v]) => html`<div class="kv"><span>${k}</span><b title=${String(v)}>${String(v)}</b></div>`)}
       ${s.caps.host === 'browser-local' ? null : html`<button class="ghost" onClick=${() => contextItems(mediaTarget(src, a))[0]?.run()}>Add to Ask Arya</button>`}
       <h4>Analyze</h4>
-      ${s.caps.host === 'native' ? html`<div class="hint">Apple Speech is available here. Open the browser editor for scene, silence, beat and source loudness analysis.</div>` : s.caps.host === 'browser-local' ? html`<div class="hint">Media analysis and transcription need Arya for Mac or the local editor.</div>` : null}
+      ${s.caps.host === 'native' ? html`<div class="hint">Apple Speech is available here. Open the browser editor for scene, silence, beat and source loudness analysis.</div>` : s.caps.host === 'browser-local' ? html`<div class="hint">${s.androidApp === true || globalThis.document?.documentElement?.dataset?.app === 'android' ? 'Media analysis and transcription are not available on this device.' : 'Media analysis and transcription need Arya for Mac or the local editor.'}</div>` : null}
       <div class="analyze-list">${analyzeMenu(s.project, src).filter(i => !i.sep).map(i => html`<button class=${`ghost ${i.danger ? 'danger' : ''}`} disabled=${i.disabled} onClick=${i.run}>${i.label}</button>`)}</div>
     </div>
   `

@@ -177,6 +177,37 @@ final class AppleAdsAttributionTests: XCTestCase {
         XCTAssertNil(store.record)
     }
 
+    func testOfflineURLErrorsDoNotBurnAttemptsOrSettle() async {
+        let offlineLookup = await client(Transport([.failure(URLError(.notConnectedToInternet))])).lookup(token: "t")
+        XCTAssertEqual(offlineLookup, .offline)
+        let timedOutLookup = await client(Transport([.failure(URLError(.timedOut))])).lookup(token: "t")
+        XCTAssertEqual(timedOutLookup, .offline)
+
+        let defaults = defaults()
+        for _ in 0..<(AppleAdsAttributionStore.maxLaunchAttempts + 3) {
+            let service = AppleAdsAttributionService(store: AppleAdsAttributionStore(defaults: defaults),
+                                                     client: client(Transport([.failure(URLError(.notConnectedToInternet))])),
+                                                     token: { "t" })
+            service.start()
+            let state = await service.state()
+            XCTAssertEqual(state, .unknown)
+        }
+        let store = AppleAdsAttributionStore(defaults: defaults)
+        XCTAssertFalse(store.isSettled, "Offline launches must not permanently settle attribution")
+        XCTAssertEqual(store.attempts, 0, "Offline launches must not burn launch attempts")
+
+        // Coming back online later still fetches and settles attribution cleanly.
+        let online = AppleAdsAttributionService(store: AppleAdsAttributionStore(defaults: defaults),
+                                                client: client(Transport([.success((200, Self.sample))])),
+                                                token: { "t" })
+        online.start()
+        let resolved = await online.state()
+        guard case .resolved(let record) = resolved else { return XCTFail("\(resolved)") }
+        XCTAssertEqual(record.campaignId, 542370539)
+        XCTAssertTrue(store.isSettled)
+        XCTAssertEqual(store.attempts, 1)
+    }
+
     // MARK: pro_purchase payload
 
     private func transaction(_ plan: ProPlan, price: Decimal?, currency: String? = "USD", offer: String? = nil) -> ProTransaction {

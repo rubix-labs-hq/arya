@@ -206,14 +206,14 @@ test('successful captured prompt consumes unchanged original references', async 
 })
 for (const patch of [{ version: 4 }, { root: '/another/project' }]) test(`sharing wait refuses changed project context ${JSON.stringify(patch)}`, async () => {
   const f = chatFixture(), pending = f.send(); await settle(); f.set(patch); f.gate.resolve({ valid: () => true, sharing: {} }); await pending
-  assert.deepEqual(f.calls, []); assert.deepEqual(f.errors, []); assert.equal(f.draft(), 'Review this marker'); assert.equal(f.store.refs.length, 1)
+  assert.deepEqual(f.calls, []); assert.deepEqual(f.errors, ['The project or draft changed while reviewing sharing. Review your draft and press Send again.']); assert.equal(f.draft(), 'Review this marker'); assert.equal(f.store.refs.length, 1)
 })
 
 // Root retains cancellation on composition or draft drift during sharing.
 for (const patch of [{ openComp: null }, { openComp: 'k2' }]) test(`composition navigation cancels captured sharing request ${JSON.stringify(patch)}`, async () => {
   const f = chatFixture(), originalDraft = f.store.assistantDraft, originalRefs = f.store.refs, pending = f.send()
   await settle(); f.set(patch); f.gate.resolve({ valid: () => true, sharing: {} }); await pending
-  assert.deepEqual(f.calls, []); assert.equal(f.store.assistantDraft, originalDraft); assert.equal(f.store.refs, originalRefs); assert.deepEqual(f.errors, [])
+  assert.deepEqual(f.calls, []); assert.equal(f.store.assistantDraft, originalDraft); assert.equal(f.store.refs, originalRefs); assert.deepEqual(f.errors, ['The project or draft changed while reviewing sharing. Review your draft and press Send again.'])
 })
 for (const edit of ['text', 'kind']) test(`actual ${edit} control change cancels admission during sharing and preserves the new draft`, async () => {
   const f = chatFixture(), pending = f.send(); await settle(); const tree = f.render()

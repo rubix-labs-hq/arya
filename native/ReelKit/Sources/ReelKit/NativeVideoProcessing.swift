@@ -63,42 +63,53 @@ public enum NativeVideoProcessing {
 
     public static func scenes(_ file: URL, threshold: Double = 10) async throws -> [Double] {
         let asset=AVURLAsset(url:file), length=try await asset.load(.duration).seconds
-        guard length.isFinite, length > 0, threshold.isFinite else { throw ReelBackend.APIError("Scene analysis needs a video with a finite duration and threshold.") }
+        guard length.isFinite, length > 0, length <= 14_400, threshold.isFinite else { throw ReelBackend.APIError("Scene analysis needs a video with a finite duration and threshold.") }
         guard let track=try await asset.loadTracks(withMediaType:.video).first else { throw ReelBackend.APIError("Scene analysis needs video.") }
-        let fps=max(1,min(60,Double(try await track.load(.nominalFrameRate))))
+        let rawFPS = Double(try await track.load(.nominalFrameRate))
+        let fps = rawFPS.isFinite ? max(1, min(60, rawFPS)) : 30
         let generator=AVAssetImageGenerator(asset:asset)
         generator.appliesPreferredTrackTransform=true; generator.maximumSize=CGSize(width:96,height:96)
         generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
         var previous: [Double]?, result:[Double]=[]
-        for frame in 0..<Int(ceil(length*fps)) {
+        let totalFrames = max(1, Int(ceil(length * fps)))
+        for frame in 0..<totalFrames {
             try Task.checkCancellation()
             let t=Double(frame)/fps, image=try await generator.image(at:CMTime(seconds:t,preferredTimescale:60000)).image
-            guard image.width > 0, image.height > 0 else { continue }
-            let pixels=try rgba(image), bins=32
-            var histogram=[Double](repeating:0,count:bins*3)
-            for i in stride(from:0,to:pixels.count,by:4) { for ch in 0..<3 { histogram[ch*bins+Int(pixels[i+ch])*bins/256]+=1 } }
-            let scale=1/Double(image.width*image.height)
-            histogram=histogram.map { $0*scale }
-            if let previous {
-                let difference=zip(previous,histogram).reduce(0.0) { $0+abs($1.0-$1.1) }/6*100
-                if difference>=max(0.1,min(100,threshold)) { result.append(t) }
+            try autoreleasepool {
+                guard image.width > 0, image.height > 0 else { return }
+                let pixels=try rgba(image), bins=32
+                var histogram=[Double](repeating:0,count:bins*3)
+                for i in stride(from:0,to:pixels.count,by:4) { for ch in 0..<3 { histogram[ch*bins+Int(pixels[i+ch])*bins/256]+=1 } }
+                let scale=1/Double(image.width*image.height)
+                histogram=histogram.map { $0*scale }
+                if let previous {
+                    let difference=zip(previous,histogram).reduce(0.0) { $0+abs($1.0-$1.1) }/6*100
+                    if difference>=max(0.1,min(100,threshold)) { result.append(t) }
+                }
+                previous=histogram
             }
-            previous=histogram
         }
         return result
     }
 
     @discardableResult public static func render(file: URL, output: URL, mode: String, spec: Spec, confine: @escaping @Sendable (URL) throws -> URL = { $0 }, progress: @escaping @Sendable (Double)->Void = { _ in }) async throws -> JSON {
-        guard ["retime","stabilize","person-mask","denoise"].contains(mode),[spec.from,spec.duration,spec.speed,spec.fps,spec.zoom].allSatisfy(\.isFinite), spec.from>=0, spec.duration>0, spec.duration<=3600, spec.speed>0, spec.speed<=4, spec.fps>0, spec.fps<=240, spec.zoom>=1, spec.zoom<=1.5 else { throw ReelBackend.APIError("The processing range, speed, frame rate or zoom is invalid. Process at most one hour at a time.") }
+        try Task.checkCancellation()
+        guard ["retime","stabilize","person-mask","denoise"].contains(mode),[spec.from,spec.duration,spec.speed,spec.fps,spec.zoom].allSatisfy(\.isFinite), spec.from>=0, spec.duration>0, spec.duration<=3600, spec.speed>=0.05, spec.speed<=100, spec.fps>0, spec.fps<=240, spec.zoom>=1, spec.zoom<=1.5 else { throw ReelBackend.APIError("The processing range, speed, frame rate or zoom is invalid. Process at most one hour at a time.") }
         try spec.denoise.validate()
         try spec.stabilization.validate()
         let asset=AVURLAsset(url:file)
         guard let track=try await asset.loadTracks(withMediaType:.video).first else { throw ReelBackend.APIError("This processing needs video.") }
-        let sourceFPS=max(1,Double(try await track.load(.nominalFrameRate))), sourceLength=try await asset.load(.duration).seconds
-        guard spec.from+spec.duration<=sourceLength+1/sourceFPS else { throw ReelBackend.APIError("The processing range extends past the source.") }
+        let rawSourceFPS = Double(try await track.load(.nominalFrameRate))
+        let sourceFPS = rawSourceFPS.isFinite ? max(1, min(240, rawSourceFPS)) : 30
+        let sourceLength = try await asset.load(.duration).seconds
+        guard sourceLength.isFinite, sourceLength > 0, spec.from+spec.duration<=sourceLength+1/sourceFPS else { throw ReelBackend.APIError("The processing range extends past the source.") }
         let format=try await sourceFormat(file),codec=try format.outputCodec(spec.codec,personMask:mode=="person-mask"),alpha=codec == .proRes4444
         let dimensions=try await track.load(.naturalSize)
-        try NativeVideoDenoiser.validateMemory(width:Int(abs(dimensions.width)),height:Int(abs(dimensions.height)),neighbors:mode=="denoise" ? spec.denoise.radius*2:0,wide:format.transfer != nil)
+        guard dimensions.width.isFinite, dimensions.height.isFinite, abs(dimensions.width) > 0, abs(dimensions.height) > 0,
+              abs(dimensions.width) <= 16384, abs(dimensions.height) <= 16384 else {
+            throw ReelBackend.APIError("The video track has invalid dimensions.")
+        }
+        try NativeVideoDenoiser.validateMemory(width:Int(abs(dimensions.width).rounded()),height:Int(abs(dimensions.height).rounded()),neighbors:mode=="denoise" ? spec.denoise.radius*2:0,wide:format.transfer != nil)
         let generator=AVAssetImageGenerator(asset:asset)
         generator.appliesPreferredTrackTransform=true; generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
         let first=try await generator.image(at:CMTime(seconds:spec.from,preferredTimescale:60000)).image
@@ -118,9 +129,15 @@ public enum NativeVideoProcessing {
         guard writer.canApply(outputSettings: settings, forMediaType: .video) else { throw ReelBackend.APIError("The processed video's codec or color settings are not supported on this device.") }
         let input=AVAssetWriterInput(mediaType:.video,outputSettings:settings)
         input.expectsMediaDataInRealTime=false
-        let adaptor=AVAssetWriterInputPixelBufferAdaptor(assetWriterInput:input,sourcePixelBufferAttributes:[kCVPixelBufferPixelFormatTypeKey as String:transfer==nil ? kCVPixelFormatType_32BGRA:kCVPixelFormatType_64RGBAHalf,kCVPixelBufferWidthKey as String:width,kCVPixelBufferHeightKey as String:height,kCVPixelBufferIOSurfacePropertiesKey as String:[:]])
+        let adaptorPixelFormat: OSType = transfer == nil ? kCVPixelFormatType_32BGRA : (alpha ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
+        let adaptor=AVAssetWriterInputPixelBufferAdaptor(assetWriterInput:input,sourcePixelBufferAttributes:[kCVPixelBufferPixelFormatTypeKey as String:adaptorPixelFormat,kCVPixelBufferWidthKey as String:width,kCVPixelBufferHeightKey as String:height,kCVPixelBufferMetalCompatibilityKey as String:true,kCVPixelBufferIOSurfacePropertiesKey as String:[:]])
         writer.add(input); _ = try confine(silent); guard writer.startWriting() else { throw writer.error ?? ReelBackend.APIError("Cannot start the processed video.") }; writer.startSession(atSourceTime:.zero)
-        let length=spec.duration/spec.speed, frames=max(1,Int(ceil(length*spec.fps)))
+        let length = spec.duration / spec.speed
+        let rawFrames = ceil(length * spec.fps)
+        guard length.isFinite, length > 0, length <= 72_000, rawFrames.isFinite, rawFrames >= 1, rawFrames <= Double(Int.max / 4) else {
+            throw ReelBackend.APIError("The processed video duration or frame count is out of range.")
+        }
+        let frames = max(1, Int(rawFrames))
         if mode=="stabilize" {guard Double(frames)*216<Double(NativeAudioMixer.memoryLimitBytes)*0.35 else {throw ReelBackend.APIError("This motion path exceeds the device's processing memory budget. Use a shorter range or lower frame rate.")}}
         var camera:[simd_double3x3]=[], stabilization:NativeStabilization.Path?
         if mode=="stabilize" {
@@ -128,20 +145,33 @@ public enum NativeVideoProcessing {
             for frame in 0..<frames {
                 try Task.checkCancellation()
                 let image=frame==0 ? first : try await generator.image(at:CMTime(seconds:min(sourceLength-1/sourceFPS,spec.from+Double(frame)/spec.fps),preferredTimescale:60000)).image
-                if frame>0 {
-                    current=try NativeStabilization.validated(NativeStabilization.alignment(reference:image,floating:previous,model:spec.stabilization.model)*current,width:width,height:height)
+                try autoreleasepool {
+                    if frame>0 {
+                        current=try NativeStabilization.validated(NativeStabilization.alignment(reference:image,floating:previous,model:spec.stabilization.model)*current,width:width,height:height)
+                    }
+                    camera.append(current); previous=image
                 }
-                camera.append(current); previous=image; progress(0.3*Double(frame+1)/Double(frames))
+                progress(0.3*Double(frame+1)/Double(frames))
             }
             stabilization=try NativeStabilization.path(camera,width:width,height:height,fps:spec.fps,options:spec.stabilization,zoom:spec.zoom)
         }
         var pairIndex = -1, left=first, right=first, forward:[Float]=[], backward:[Float]=[]
+        var hdrLeft: CIImage?, hdrRight: CIImage?
+        var hdrDenoiseWindow: [(key: Int64, image: CIImage)] = []
         guard let device=MTLCreateSystemDefaultDevice() else { throw ReelBackend.APIError("Native rendered processing needs a Metal device.") }
         let ci=CIContext(mtlDevice:device,options:[.cacheIntermediates:false,.workingColorSpace:transfer==nil ? CGColorSpace(name:CGColorSpace.extendedLinearSRGB)!:NativeHDR.workingSpace])
         let denoiser=mode=="denoise" ? try NativeVideoDenoiser(colorSpace:transfer==nil ? CGColorSpace(name:CGColorSpace.extendedLinearSRGB)!:NativeHDR.workingSpace) : nil
         let hdrDecoder=transfer==nil ? nil:try await NativeHDRDecoder.make(url:file)
         let maximum=transfer==nil ? 1:NativeHDR.relativeMaximum(nits:10000,context:ci)
         let segmentation = VNGeneratePersonSegmentationRequest()
+        var hdrWorkBuffer: CVPixelBuffer?
+        if transfer != nil {
+            let attrs: [String: Any] = [kCVPixelBufferMetalCompatibilityKey as String: true, kCVPixelBufferIOSurfacePropertiesKey as String: [:]]
+            guard CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_64RGBAHalf, attrs as CFDictionary, &hdrWorkBuffer) == kCVReturnSuccess, let work = hdrWorkBuffer else {
+                throw ReelBackend.APIError("Cannot allocate an HDR working frame.")
+            }
+            NativeHDR.tag(work)
+        }
         do {
             for frame in 0..<frames {
                 try Task.checkCancellation()
@@ -150,48 +180,116 @@ public enum NativeVideoProcessing {
                 if mode=="retime" {
                     let p=max(0,sourceTime*sourceFPS), index=Int(floor(p)), fraction=p-Double(index)
                     if pairIndex != index {
+                        let previousPair = pairIndex
                         left=try await generator.image(at:CMTime(seconds:Double(index)/sourceFPS,preferredTimescale:60000)).image
                         right=try await generator.image(at:CMTime(seconds:min(sourceLength-1/sourceFPS,Double(index+1)/sourceFPS),preferredTimescale:60000)).image
-                        forward=try flow(from:left,to:right); backward=try flow(from:right,to:left); pairIndex=index
+                        try autoreleasepool {
+                            forward=try flow(from:left,to:right); backward=try flow(from:right,to:left)
+                            if let hdrDecoder {
+                                let nextLeft: CIImage
+                                if previousPair >= 0 && index == previousPair + 1, let reused = hdrRight {
+                                    nextLeft = reused
+                                } else {
+                                    nextLeft = try hdrDecoder.image(at: Double(index) / sourceFPS)
+                                }
+                                let nextRight = try hdrDecoder.image(at: min(sourceLength - 1 / sourceFPS, Double(index + 1) / sourceFPS))
+                                hdrLeft = nextLeft
+                                hdrRight = nextRight
+                            }
+                        }
+                        pairIndex=index
                     }
-                    if let hdrDecoder { let a=try hdrDecoder.image(at:Double(index)/sourceFPS),b=try hdrDecoder.image(at:min(sourceLength-1/sourceFPS,Double(index+1)/sourceFPS));image=fraction<0.000001 ? a:try interpolateHDR(a,b,forward:forward,backward:backward,fraction:fraction,context:ci) }
-                    else { image=CIImage(cgImage:fraction<0.000001 ? left : try interpolate(left,right,forward:forward,backward:backward,fraction:fraction)) }
+                    image = try autoreleasepool {
+                        if let a = hdrLeft, let b = hdrRight {
+                            return fraction < 0.000001 ? a : try interpolateHDR(a, b, forward: forward, backward: backward, fraction: fraction, context: ci)
+                        }
+                        return CIImage(cgImage: fraction < 0.000001 ? left : try interpolate(left, right, forward: forward, backward: backward, fraction: fraction))
+                    }
                 } else if let denoiser {
-                    if let hdrDecoder { let center=try hdrDecoder.image(at:sourceTime);var adjacent:[CIImage]=[];for step in -spec.denoise.radius...spec.denoise.radius where step != 0 {let time=sourceTime+Double(step)/sourceFPS;if time>=spec.from,time<min(sourceLength-1/sourceFPS+0.00001,spec.from+spec.duration) {adjacent.append(try hdrDecoder.image(at:time))}};image=try denoiser.filter(center,neighbors:adjacent,options:spec.denoise) }
-                    else {
+                    if let hdrDecoder {
+                        image = try autoreleasepool {
+                            let upperBound = min(sourceLength - 1 / sourceFPS + 0.00001, spec.from + spec.duration)
+                            var needed: [(step: Int, key: Int64, time: Double)] = []
+                            for step in -spec.denoise.radius...spec.denoise.radius {
+                                let sampleTime = step == 0 ? sourceTime : sourceTime + Double(step) / sourceFPS
+                                if step == 0 || (sampleTime >= spec.from && sampleTime < upperBound) {
+                                    needed.append((step, Int64((sampleTime * 1_000_000).rounded()), sampleTime))
+                                }
+                            }
+                            if let minKey = needed.first?.key {
+                                hdrDenoiseWindow.removeAll { $0.key < minKey }
+                            }
+                            var resolved: [(step: Int, image: CIImage)] = []
+                            for entry in needed {
+                                if let cached = hdrDenoiseWindow.first(where: { $0.key == entry.key }) {
+                                    resolved.append((entry.step, cached.image))
+                                } else {
+                                    let decoded = try hdrDecoder.image(at: entry.time)
+                                    hdrDenoiseWindow.append((entry.key, decoded))
+                                    resolved.append((entry.step, decoded))
+                                }
+                            }
+                            let maxCache = spec.denoise.radius * 2 + 2
+                            if hdrDenoiseWindow.count > maxCache {
+                                hdrDenoiseWindow.removeFirst(hdrDenoiseWindow.count - maxCache)
+                            }
+                            guard let center = resolved.first(where: { $0.step == 0 })?.image else {
+                                throw ReelBackend.APIError("HDR source has no frame")
+                            }
+                            let adjacent = resolved.filter { $0.step != 0 }.map(\.image)
+                            return try denoiser.filter(center, neighbors: adjacent, options: spec.denoise)
+                        }
+                    } else {
                         let original=try await generator.image(at:CMTime(seconds:sourceTime,preferredTimescale:60000)).image
                         var neighbors:[CGImage]=[]
                         for step in -spec.denoise.radius...spec.denoise.radius where step != 0 { let time=sourceTime+Double(step)/sourceFPS;if time>=spec.from,time<min(sourceLength-1/sourceFPS+0.00001,spec.from+spec.duration) { neighbors.append(try await generator.image(at:CMTime(seconds:time,preferredTimescale:60000)).image) } }
-                        image=try denoiser.filter(original,neighbors:neighbors,options:spec.denoise)
+                        image = try autoreleasepool { try denoiser.filter(original,neighbors:neighbors,options:spec.denoise) }
                     }
                 } else if mode=="person-mask" {
                     let original=try await generator.image(at:CMTime(seconds:sourceTime,preferredTimescale:60000)).image
-                    let mask=try NativeVisionAnalysis.personMask(original,request:segmentation),base=try hdrDecoder?.image(at:sourceTime) ?? CIImage(cgImage:original),rect=base.extent
-                    let masked=base.applyingFilter("CIBlendWithMask",parameters:[kCIInputBackgroundImageKey:CIImage(color:.clear).cropped(to:rect),kCIInputMaskImageKey:mask])
-                    image=masked
+                    image = try autoreleasepool {
+                        let mask=try NativeVisionAnalysis.personMask(original,request:segmentation),base=try hdrDecoder?.image(at:sourceTime) ?? CIImage(cgImage:original),rect=base.extent
+                        return base.applyingFilter("CIBlendWithMask",parameters:[kCIInputBackgroundImageKey:CIImage(color:.clear).cropped(to:rect),kCIInputMaskImageKey:mask])
+                    }
                 } else {
                     let original=try await generator.image(at:CMTime(seconds:sourceTime,preferredTimescale:60000)).image
                     guard let stabilization else { throw ReelBackend.APIError("The stabilization path is missing.") }
-                    image=stabilization.image(try hdrDecoder?.image(at:sourceTime) ?? CIImage(cgImage:original),frame:frame)
+                    image = try autoreleasepool { stabilization.image(try hdrDecoder?.image(at:sourceTime) ?? CIImage(cgImage:original),frame:frame) }
                 }
                 while !input.isReadyForMoreMediaData { try Task.checkCancellation(); if writer.status == .failed { throw writer.error ?? ReelBackend.APIError("Video encoding failed.") }; try await Task.sleep(nanoseconds:2_000_000) }
                 guard let pool=adaptor.pixelBufferPool else { throw ReelBackend.APIError("No processed video buffer pool.") }
-                var buffer:CVPixelBuffer?
-                guard CVPixelBufferPoolCreatePixelBuffer(nil,pool,&buffer)==kCVReturnSuccess, let buffer else { throw ReelBackend.APIError("Cannot allocate a processed frame.") }
-                let destination=CIRenderDestination(pixelBuffer:buffer)
-                destination.colorSpace=transfer==nil ? sourceSpace:NativeHDR.workingSpace
-                let task=try ci.startTask(toRender:image,from:image.extent,to:destination,at:.zero);_=try task.waitUntilCompleted()
-                let encoded:CVPixelBuffer
-                if let transfer { NativeHDR.tag(buffer);encoded=try NativeHDR.encode(buffer,transfer:transfer,maximum:maximum,context:ci,alpha:alpha) }
-                else { CVBufferSetAttachment(buffer,kCVImageBufferCGColorSpaceKey,sourceSpace, .shouldPropagate);CVBufferSetAttachment(buffer,kCVImageBufferColorPrimariesKey,format.color[AVVideoColorPrimariesKey]! as CFString,.shouldPropagate);CVBufferSetAttachment(buffer,kCVImageBufferTransferFunctionKey,format.color[AVVideoTransferFunctionKey]! as CFString,.shouldPropagate);CVBufferSetAttachment(buffer,kCVImageBufferYCbCrMatrixKey,format.color[AVVideoYCbCrMatrixKey]! as CFString,.shouldPropagate);encoded=buffer }
-                guard adaptor.append(encoded,withPresentationTime:CMTime(seconds:t,preferredTimescale:60000)) else { throw writer.error ?? ReelBackend.APIError("Cannot append the processed frame.") }
+                try autoreleasepool {
+                    let encoded: CVPixelBuffer
+                    if let transfer, let work = hdrWorkBuffer {
+                        let destination = CIRenderDestination(pixelBuffer: work)
+                        destination.colorSpace = NativeHDR.workingSpace
+                        let task = try ci.startTask(toRender: image, from: image.extent, to: destination, at: .zero)
+                        _ = try task.waitUntilCompleted()
+                        encoded = try NativeHDR.encode(work, transfer: transfer, maximum: maximum, context: ci, alpha: alpha, pool: pool)
+                    } else {
+                        var buffer: CVPixelBuffer?
+                        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer else { throw ReelBackend.APIError("Cannot allocate a processed frame.") }
+                        let destination = CIRenderDestination(pixelBuffer: buffer)
+                        destination.colorSpace = sourceSpace
+                        let task = try ci.startTask(toRender: image, from: image.extent, to: destination, at: .zero)
+                        _ = try task.waitUntilCompleted()
+                        CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, sourceSpace, .shouldPropagate)
+                        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, format.color[AVVideoColorPrimariesKey]! as CFString, .shouldPropagate)
+                        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, format.color[AVVideoTransferFunctionKey]! as CFString, .shouldPropagate)
+                        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, format.color[AVVideoYCbCrMatrixKey]! as CFString, .shouldPropagate)
+                        encoded = buffer
+                    }
+                    guard adaptor.append(encoded, withPresentationTime: CMTime(seconds: t, preferredTimescale: 60000)) else { throw writer.error ?? ReelBackend.APIError("Cannot append the processed frame.") }
+                }
                 progress((mode=="stabilize" ? 0.3:0)+0.6*Double(frame+1)/Double(frames))
             }
             input.markAsFinished(); writer.endSession(atSourceTime:CMTime(seconds:length,preferredTimescale:60000))
+            let finish = NativeWriterFinishGate { if writer.status == .writing { writer.cancelWriting() } }
             try await withTaskCancellationHandler {
-                await withCheckedContinuation { continuation in writer.finishWriting { continuation.resume() } }
+                guard finish.begin() else { throw CancellationError() }
+                await writer.finishWriting()
                 try Task.checkCancellation()
-            } onCancel: { writer.cancelWriting() }
+            } onCancel: { finish.cancel() }
             guard writer.status == .completed else { throw writer.error ?? ReelBackend.APIError("Cannot finish the processed video.") }
             try Task.checkCancellation()
             if !(try await asset.loadTracks(withMediaType:.audio)).isEmpty {
@@ -204,7 +302,7 @@ public enum NativeVideoProcessing {
             } else { try FileManager.default.moveItem(at:confine(silent),to:confine(output)) }
             try Task.checkCancellation(); progress(1)
             return stabilization?.json ?? .object([("engine",.string(mode=="denoise" ? "metal-motion-bilateral" : mode=="retime" ? "vision-optical-flow" : "vision-person"))])
-        } catch { writer.cancelWriting(); throw error }
+        } catch { if writer.status == .writing { writer.cancelWriting() }; throw error }
     }
 
     public static func flow(from: CGImage, to: CGImage) throws -> [Float] {
@@ -284,8 +382,13 @@ public enum NativeVideoProcessing {
     }
 
     static func interpolateHDR(_ left:CIImage,_ right:CIImage,forward:[Float],backward:[Float],fraction:Double,context:CIContext) throws -> CIImage {
+        guard left.extent.width.isFinite, left.extent.height.isFinite, right.extent.width.isFinite, right.extent.height.isFinite,
+              left.extent.width > 0, left.extent.height > 0, left.extent.width <= 16384, left.extent.height <= 16384,
+              fraction.isFinite else {
+            throw ReelBackend.APIError("HDR optical flow needs valid non-empty dimensions and fraction.")
+        }
         let width=Int(left.extent.width),height=Int(left.extent.height)
-        guard width>0,height>0,fraction.isFinite else { throw ReelBackend.APIError("HDR optical flow needs valid non-empty dimensions and fraction.") }
+        guard width>0,height>0 else { throw ReelBackend.APIError("HDR optical flow needs valid non-empty dimensions and fraction.") }
         let count=width*height*4
         guard Int(right.extent.width)==width,Int(right.extent.height)==height,forward.count==width*height*2,backward.count==forward.count,Double(count)*Float64(MemoryLayout<Float>.stride)*4.5<=Double(NativeAudioMixer.memoryLimitBytes) else { throw ReelBackend.APIError("HDR optical flow exceeds the device's memory budget or has mismatched dimensions.") }
         var a=[Float](repeating:0,count:count),b=a,out=a
@@ -317,7 +420,7 @@ public enum NativeVideoProcessing {
     }
 
     public static func timeStretch(_ source: NativeAudioProcessing.PCM, speed: Double) throws -> NativeAudioProcessing.PCM {
-        guard source.count > 0, !source.channels.isEmpty, source.channels.allSatisfy({ $0.count == source.count }), speed.isFinite, speed > 0 else { throw ReelBackend.APIError("Invalid audio source or speed for time stretching.") }
+        guard source.count > 0, !source.channels.isEmpty, source.channels.allSatisfy({ $0.count == source.count }), speed.isFinite, speed >= 0.05, speed <= 100 else { throw ReelBackend.APIError("Invalid audio source or speed for time stretching.") }
         let targetFrames = (Double(source.count)/speed).rounded()
         guard targetFrames.isFinite, targetFrames >= 1, targetFrames <= Double(Int.max / 4) else { throw ReelBackend.APIError("The retimed audio length is out of range.") }
         let count = Int(targetFrames)
@@ -395,11 +498,13 @@ public enum NativeVideoProcessing {
             var advanced = false
             for i in streams.indices where !finished[i] && streams[i].input.isReadyForMoreMediaData {
                 try Task.checkCancellation()
-                if let sample = streams[i].output.copyNextSampleBuffer() {
-                    guard streams[i].input.append(sample) else { throw writer.error ?? ReelBackend.APIError("The processed mux rejected a sample.") }
-                } else {
-                    guard reader.status != .failed else { throw reader.error ?? ReelBackend.APIError("Cannot finish reading a processed track.") }
-                    streams[i].input.markAsFinished(); finished[i] = true
+                try autoreleasepool {
+                    if let sample = streams[i].output.copyNextSampleBuffer() {
+                        guard streams[i].input.append(sample) else { throw writer.error ?? ReelBackend.APIError("The processed mux rejected a sample.") }
+                    } else {
+                        guard reader.status != .failed else { throw reader.error ?? ReelBackend.APIError("Cannot finish reading a processed track.") }
+                        streams[i].input.markAsFinished(); finished[i] = true
+                    }
                 }
                 advanced = true
             }
@@ -410,10 +515,12 @@ public enum NativeVideoProcessing {
             }
         }
         writer.endSession(atSourceTime: range.duration)
+        let finish = NativeWriterFinishGate { if writer.status == .writing { writer.cancelWriting() } }
         try await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in writer.finishWriting { continuation.resume() } }
+            guard finish.begin() else { throw CancellationError() }
+            await writer.finishWriting()
             try Task.checkCancellation()
-        } onCancel: { writer.cancelWriting() }
+        } onCancel: { finish.cancel() }
         guard writer.status == .completed else { throw writer.error ?? ReelBackend.APIError("Cannot finish the processed mux.") }
     }
 

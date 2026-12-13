@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Darwin
 import ImageIO
 import ReelKit
 import Security
@@ -92,6 +93,7 @@ final class NativeAssistant: ObservableObject {
         let id: UUID
         let scope: AssistantSharingScope
         fileprivate let credentialIdentity: String
+        fileprivate let credentialSecret: String
         fileprivate let grantKey: String
         fileprivate let connection: UUID
         fileprivate let project: ObjectIdentifier
@@ -136,9 +138,12 @@ final class NativeAssistant: ObservableObject {
     private var statusID = UUID()
     private var connectionGeneration = UUID()
     private var credentialRecoveryKeys: Set<String> = []
+    private var activeRunCredential: (run: UUID, route: CredentialRoute, digest: String)?
+    private var activeRunAPISecret: String?
     #if os(macOS)
-    private var hasRequestedCredentialAccess = false
     @Published private var cachedAPIConfigured = false
+    private var apiKeyAccessError: String?
+    private var bridgeTokenAccessError: String?
     #endif
     private var pendingPair: (nonce: String, expires: Date)?
     private var task: Task<Void, Never>?
@@ -147,7 +152,11 @@ final class NativeAssistant: ObservableObject {
     private var stopID: UUID?
     private var stopHadFailure = false
     private var lastStopResult: (id: UUID, confirmed: Bool)?
+    private var applyTask: Task<Void, Never>?
+    private var applyJob: (id: String, backend: ReelBackend)?
+    private var applyGeneration = UUID()
     var isWorking: Bool { state == "working" || state == "cancelling" }
+    var usesDirectAPISession: Bool { routingMode == "manual" && ["anthropic", "chatgpt"].contains(provider) }
     private var activeJobs: [String: ReelBackend] = [:]
     private var jobOutcomes: [String: [String: Any]] = [:]
     private var toolOutcomes = AssistantToolOutcomes()
@@ -202,8 +211,14 @@ final class NativeAssistant: ObservableObject {
         effort = UserDefaults.standard.string(forKey: "assistant.effort.\(initialProvider)") ?? ""
         catalogBound = UserDefaults.standard.bool(forKey: "assistant.catalogBound.\(initialProvider)")
         credentialRecoveryKeys = Set(UserDefaults.standard.stringArray(forKey: "assistant.credentials.recovery") ?? [])
+        #if os(macOS)
+        probePassiveCredentials()
+        #endif
         refreshConfiguration()
         #if os(macOS)
+        if !endpoint.isEmpty, bridgeTokenAccessError == nil {
+            Task { await refreshStatus(refresh: true, access: .passive) }
+        }
         #else
         Task { await refreshStatus(refresh: true) }
         #endif
@@ -277,11 +292,13 @@ final class NativeAssistant: ObservableObject {
     }
 
     var snapshot: JSON {
-        .object([("available", true), ("configured", .bool(configured)), ("model", .string(model)), ("agent", .string(agent)),
+        let hasSharingPermission = (try? currentSharingReview()).map { UserDefaults.standard.string(forKey: "assistant.sharing.grant.v1") == $0.grantKey } ?? false
+        return .object([("available", true), ("configured", .bool(configured)), ("model", .string(model)), ("agent", .string(agent)),
                  ("state", .string(state)), ("reason", .string(reason)), ("provider", .string(provider)), ("providerName", .string(providerName)), ("providers", JSON(any: publicProviders)),
                  ("catalogs", JSON(any: publicCatalogs)), ("routingSupported", .bool(routingSupported)), ("routing", routingPreferences), ("selectedRoute", JSON(any: route)),
                  ("routingCapabilities", .object([("priorities", .array(NativeAssistantRoutingPolicy.priorities.map { .string($0) })), ("allowAdditionalSpend", false), ("allowAPIBilling", false), ("autoProviders", .array([.string("claude-code"), .string("codex")]))])),
-                 ("sharingConsentVersion", .int(1)), ("hasSharingPermission", .bool((try? currentSharingReview()).map { UserDefaults.standard.string(forKey: "assistant.sharing.grant.v1") == $0.grantKey } ?? false)),
+                 ("sharingConsentVersion", .int(1)), ("hasSharingPermission", .bool(hasSharingPermission)),
+                 ("sharing", .object([("approved", .bool(hasSharingPermission))])),
                  ("mode", .string(routingMode)), ("priority", .string(routingPriority)), ("effort", .string(effort)), ("catalogBound", .bool(catalogBound)), ("allowAdditionalSpend", false), ("allowAPIBilling", false),
                  ("enabledModels", .array(savedAutoModelReferences.map { .object([("provider", .string($0.provider)), ("model", .string($0.model))]) }))] + chatgptSnapshot)
     }
@@ -367,8 +384,10 @@ final class NativeAssistant: ObservableObject {
             }
             try AssistantCredential.store(value)
             #if os(macOS)
-            hasRequestedCredentialAccess = true
+            cachedAPIConfigured = true
+            apiKeyAccessError = nil
             #endif
+            activeRunCredential = nil; activeRunAPISecret = nil
             credentialRecoveryKeys.remove("api")
             persistCredentialRecovery()
         }
@@ -396,11 +415,12 @@ final class NativeAssistant: ObservableObject {
         guard task == nil, stoppingTask == nil else { throw Assistant.Failure.busy }
         guard ["claude-code", "codex", "antigravity", "gemini-cli", "custom", "anthropic"].contains(value) || value == "chatgpt" && NativeChatGPT.supported else { throw AgentBridge.Failure.invalidConfiguration }
         connectionGeneration = UUID(); pendingPair = nil
+        activeRunCredential = nil; activeRunAPISecret = nil
+        client = nil; clientID = nil; chatgptClient = nil; chatgptClientKey = nil
         statusID = UUID(); provider = value; configured = false; checking = false
         if value == "chatgpt" {
             // ChatGPT plan usage is Manual only. Auto never chooses it.
             routingMode = "manual"; UserDefaults.standard.set("manual", forKey: "assistant.routing.mode")
-            chatgptClient = nil; chatgptClientKey = nil
         }
         UserDefaults.standard.set(value, forKey: Self.providerPreference)
         model = UserDefaults.standard.string(forKey: "assistant.model.\(value)") ?? (value == "anthropic" ? Assistant.Configuration().model : value == "chatgpt" ? NativeChatGPTAccount.shared.models.first?.slug ?? "" : "")
@@ -428,8 +448,9 @@ final class NativeAssistant: ObservableObject {
         guard task == nil, stoppingTask == nil else { throw Assistant.Failure.busy }
         try BridgeCredential.store(secret)
         #if os(macOS)
-        hasRequestedCredentialAccess = true
+        bridgeTokenAccessError = nil
         #endif
+        activeRunCredential = nil
         credentialRecoveryKeys.remove("bridge")
         persistCredentialRecovery()
         UserDefaults.standard.set(address, forKey: Self.endpointPreference)
@@ -440,6 +461,10 @@ final class NativeAssistant: ObservableObject {
     func disconnectBridge() throws {
         guard task == nil, stoppingTask == nil else { throw Assistant.Failure.busy }
         connectionGeneration = UUID(); pendingPair = nil
+        activeRunCredential = nil
+        #if os(macOS)
+        bridgeTokenAccessError = nil
+        #endif
         try BridgeCredential.remove(); credentialRecoveryKeys.remove("bridge"); persistCredentialRecovery(); statusID = UUID(); checking = false
         UserDefaults.standard.removeObject(forKey: Self.endpointPreference)
         providers = []; catalogs = []; sharingConsentVersion = 0; routingSupported = false; accountStatusVerified = false; refreshConfiguration()
@@ -535,6 +560,7 @@ final class NativeAssistant: ObservableObject {
         let folder = ProjectFolder(root: support)
         let directory = try folder.output("Reel/AgentBridge")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: try folder.output(directory.path).path)
         _ = try folder.output(directory.path)
         return (folder, directory)
     }
@@ -633,22 +659,81 @@ final class NativeAssistant: ObservableObject {
     }
     #endif
 
+    #if os(macOS)
+    private func readAndRemovePairingHandshake(nonce: String) -> (port: Int, token: String)? {
+        guard nonce.count == 64, nonce.allSatisfy({ ("a"..."f").contains($0) || ("0"..."9").contains($0) }),
+              let (folder, directory) = try? prepareAgentDirectory(),
+              let target = try? folder.output(directory.appendingPathComponent(".pairing-handshake-\(nonce).json").path) else { return nil }
+        var dirStat = stat()
+        guard Darwin.lstat(directory.path, &dirStat) == 0,
+              dirStat.st_mode & S_IFMT == S_IFDIR,
+              dirStat.st_uid == Darwin.getuid(),
+              (dirStat.st_mode & 0o077) == 0 else { return nil }
+        let fd = Darwin.open(target.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer {
+            Darwin.close(fd)
+            _ = Darwin.unlink(target.path)
+        }
+        var fileStat = stat()
+        guard Darwin.fstat(fd, &fileStat) == 0,
+              fileStat.st_mode & S_IFMT == S_IFREG,
+              fileStat.st_nlink == 1,
+              fileStat.st_uid == Darwin.getuid(),
+              (fileStat.st_mode & 0o077) == 0,
+              fileStat.st_size > 0, fileStat.st_size <= 4096 else { return nil }
+        var bytes = Data(count: Int(fileStat.st_size))
+        var total = 0
+        let readOK = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            while total < buffer.count {
+                let n = Darwin.read(fd, buffer.baseAddress!.advanced(by: total), buffer.count - total)
+                if n < 0 { if errno == EINTR { continue }; return false }
+                if n == 0 { break }
+                total += n
+            }
+            return total == buffer.count
+        }
+        guard readOK,
+              let text = String(data: bytes, encoding: .utf8),
+              let fields = try? JSON.parse(text) as? [String: Any],
+              fields["nonce"] as? String == nonce,
+              let portNumber = fields["port"] as? NSNumber,
+              CFGetTypeID(portNumber) != CFBooleanGetTypeID(),
+              let port = Int(exactly: portNumber.doubleValue), (1024...65535).contains(port),
+              let token = fields["token"] as? String, !token.isEmpty else { return nil }
+        return (port, token)
+    }
+    #endif
+
     func acceptPairingURL(_ url: URL) -> Bool {
         guard url.scheme == "reelagent", url.host == "connect", url.path.isEmpty,
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.fragment == nil, parts.user == nil, parts.password == nil, parts.port == nil,
-              let items = parts.queryItems, items.count == 3,
-              items.filter({ $0.name == "port" }).count == 1, items.filter({ $0.name == "token" }).count == 1,
+              let items = parts.queryItems,
               items.filter({ $0.name == "nonce" }).count == 1,
-              let port = items.first(where: { $0.name == "port" })?.value.flatMap(Int.init), (1024...65535).contains(port),
-              let token = items.first(where: { $0.name == "token" })?.value,
               let nonce = items.first(where: { $0.name == "nonce" })?.value,
               let pendingPair, pendingPair.expires > Date(), pendingPair.nonce == nonce else { return false }
+        let resolved: (port: Int, token: String)
+        if items.count == 1 {
+            #if os(macOS)
+            guard let handshake = readAndRemovePairingHandshake(nonce: nonce) else { return false }
+            resolved = handshake
+            #else
+            return false
+            #endif
+        } else if items.count == 3,
+                  items.filter({ $0.name == "port" }).count == 1, items.filter({ $0.name == "token" }).count == 1,
+                  let port = items.first(where: { $0.name == "port" })?.value.flatMap(Int.init), (1024...65535).contains(port),
+                  let token = items.first(where: { $0.name == "token" })?.value, !token.isEmpty {
+            resolved = (port, token)
+        } else {
+            return false
+        }
         self.pendingPair = nil
         let generation = connectionGeneration
         Task {
             guard connectionGeneration == generation else { return }
-            do { try await connectBridge(endpoint: "http://127.0.0.1:\(port)", token: token, expectedGeneration: generation); session?.nativeEditor.panel = .assistant }
+            do { try await connectBridge(endpoint: "http://127.0.0.1:\(resolved.port)", token: resolved.token, expectedGeneration: generation); session?.nativeEditor.panel = .assistant }
             catch is CancellationError {}
             catch { session?.error = error.localizedDescription }
         }
@@ -656,23 +741,44 @@ final class NativeAssistant: ObservableObject {
     }
 
     #if os(macOS)
+    private func probePassiveCredentials() {
+        do {
+            cachedAPIConfigured = try AssistantCredential.readOptional(access: .passive) != nil
+            apiKeyAccessError = nil
+        } catch {
+            cachedAPIConfigured = false
+            apiKeyAccessError = error.localizedDescription
+        }
+        if !endpoint.isEmpty {
+            do {
+                _ = try BridgeCredential.readOptional(access: .passive)
+                bridgeTokenAccessError = nil
+            } catch {
+                bridgeTokenAccessError = error.localizedDescription
+            }
+        } else {
+            bridgeTokenAccessError = nil
+        }
+    }
+
     func checkSavedConnection() async {
         #if DEBUG
         if fixtureMode { return }
         #endif
         guard task == nil, stoppingTask == nil, !checking, !Task.isCancelled else { return }
         guard credentialRecoveryKeys.isEmpty else { refreshConfiguration(); return }
-        hasRequestedCredentialAccess = true
         if credentialRoute == .chatgpt {
             await NativeChatGPTAccount.shared.load(userInitiated: true)
             refreshConfiguration(); publish()
         } else if provider == "anthropic" && routingMode == "manual" {
             do {
                 cachedAPIConfigured = try AssistantCredential.readOptional(access: .userInitiated) != nil
+                apiKeyAccessError = nil
                 configured = cachedAPIConfigured
                 reason = configured ? "Claude uses your saved Anthropic API key. Review sharing permission before sending." : "No saved Anthropic API key was found. Add one in Assistant settings."
             } catch {
                 cachedAPIConfigured = false; configured = false
+                apiKeyAccessError = error.localizedDescription
                 reason = "The saved API key could not be read. Retry the saved key check. " + error.localizedDescription
             }
             publish()
@@ -685,7 +791,6 @@ final class NativeAssistant: ObservableObject {
         if fixtureMode { return }
         #endif
         #if os(macOS)
-        guard hasRequestedCredentialAccess else { refreshConfiguration(); return }
         guard !checking else { return }
         #endif
         if endpoint.isEmpty { refreshConfiguration(); return }
@@ -708,7 +813,11 @@ final class NativeAssistant: ObservableObject {
 
     private func bridgeConfiguration(access: NativeCredentialReadAccess = .passive) throws -> AgentBridge.Configuration {
         guard let url = URL(string: endpoint) else { throw AgentBridge.Failure.unavailable }
-        return try AgentBridge.Configuration(endpoint: url, token: BridgeCredential.read(access: access))
+        let token = try BridgeCredential.read(access: access)
+        #if os(macOS)
+        bridgeTokenAccessError = nil
+        #endif
+        return try AgentBridge.Configuration(endpoint: url, token: token)
     }
 
     private func acceptStatus(_ status: JSON) {
@@ -739,7 +848,9 @@ final class NativeAssistant: ObservableObject {
         try AssistantCredential.remove()
         #if os(macOS)
         cachedAPIConfigured = false
+        apiKeyAccessError = nil
         #endif
+        activeRunCredential = nil; activeRunAPISecret = nil
         credentialRecoveryKeys.remove("api")
         persistCredentialRecovery()
         connectionGeneration = UUID(); pendingPair = nil
@@ -757,7 +868,8 @@ final class NativeAssistant: ObservableObject {
         let jobs = activeJobs
         activeJobs.removeAll()
         runningTask?.cancel()
-        task = nil; activeID = nil; client = nil; clientID = nil
+        task = nil; activeID = nil; client = nil; clientID = nil; chatgptClient = nil; chatgptClientKey = nil
+        activeRunCredential = nil; activeRunAPISecret = nil
         localDiagnostic = nil
         guard wasWorking || !jobs.isEmpty else {
             state = "idle"; progress = ""; partialReply = ""; startedAt = nil; finishedAt = nil
@@ -775,11 +887,30 @@ final class NativeAssistant: ObservableObject {
             // AgentBridge.run awaits its independently owned remote cancel before returning.
             await runningTask?.value
             guard let self, self.stopID == id else { return }
+            if let stoppedRun, self.previewRunID == stoppedRun { self.previewRunID = nil }
             if let stoppedRun, let backend = stoppedBackend, let baseline = self.runBaseline, baseline.id == stoppedRun {
                 self.runBaseline = nil
                 let version = await backend.currentVersion()
                 guard self.stopID == id else { return }
-                if self.session?.backend === backend { self.lastRunEdited = version > baseline.version }
+                if self.session?.backend === backend {
+                    self.lastRunEdited = version > baseline.version
+                    if version > baseline.version, let after = await backend.currentProject(), after != baseline.project {
+                        let owners = await backend.commitOwners(after: baseline.version)
+                        let moves = await backend.historyMoves(after: baseline.version) ?? []
+                        if self.stopID == id, self.session?.backend === backend {
+                            self.lastChange = NativeAssistantChange(
+                                backend: ObjectIdentifier(backend),
+                                kind: moves.isEmpty ? "request" : "history",
+                                before: baseline.project,
+                                after: after,
+                                afterVersion: version,
+                                edits: version - baseline.version,
+                                safe: owners?.allSatisfy { ["agent", "claude"].contains($0) } ?? false,
+                                moves: moves
+                            )
+                        }
+                    }
+                }
             }
             self.lastStopResult = (id, !failed && !self.stopHadFailure)
             self.stoppingTask = nil; self.stopID = nil
@@ -802,15 +933,34 @@ final class NativeAssistant: ObservableObject {
     /// Call when a project closes so a previous conversation cannot edit the next project.
     func reset() {
         sharingReview = nil
+        applyGeneration = UUID()
+        cancelApplyProposal()
         cancel()
         state = stoppingTask == nil ? "idle" : "cancelling"
         startedAt = nil; updatedAt = nil; finishedAt = nil
-        client = nil
+        client = nil; chatgptClient = nil; chatgptClientKey = nil
+        activeRunCredential = nil; activeRunAPISecret = nil
         chat = []; historyBackend = nil
         chatHistoryStatus = .object([("restored", 0), ("warning", .null), ("savingAvailable", false)])
         outcome = ""; route = [:]
         toolOutcomes = AssistantToolOutcomes()
         clearPreviewState()
+        publish()
+    }
+
+    /// Starts a fresh live conversation and clears in-memory provider history for direct API routes.
+    func startNewDirectChat() {
+        guard !isWorking, stoppingTask == nil else { return }
+        let existingClient = client
+        let existingChatGPT = chatgptClient
+        client = nil; clientID = nil; chatgptClient = nil; chatgptClientKey = nil
+        activeRunCredential = nil; activeRunAPISecret = nil
+        if let existingClient { Task { await existingClient.reset() } }
+        if let existingChatGPT { Task { await existingChatGPT.reset() } }
+        chat = []
+        partialReply = ""; progress = ""; outcome = ""; route = [:]; localDiagnostic = nil
+        startedAt = nil; updatedAt = nil; finishedAt = nil
+        if state != "idle" { state = "idle" }
         publish()
     }
 
@@ -849,7 +999,7 @@ final class NativeAssistant: ObservableObject {
         switch route {
         case "/api/assistant/sharing/grant":
             guard let id = UUID(uuidString: b.string("reviewID")), let sharing = b["sharing"] else { throw Assistant.Failure.sharingRequired }
-            try allowSharing(reviewID: id, envelope: JSON(any: sharing)); return sharingPayload(try currentSharingReview())
+            try allowSharing(reviewID: id, envelope: JSON(any: sharing)); return sharingPayload(try currentSharingReview(access: .userInitiated))
         case "/api/assistant/sharing/revoke":
             revokeSharing()
             let ownedStop = stoppingTask, ownedStopID = stopID
@@ -1030,8 +1180,11 @@ final class NativeAssistant: ObservableObject {
             throw AssistantCredentialTransaction.Failure.rollbackFailed
         }
         #if os(macOS)
-        if !updates.isEmpty || stagedStatus != nil { hasRequestedCredentialAccess = true }
+        if apiKey != nil { cachedAPIConfigured = true; apiKeyAccessError = nil }
+        else if removeKey { cachedAPIConfigured = false; apiKeyAccessError = nil }
+        if stagedToken != nil { bridgeTokenAccessError = nil }
         #endif
+        activeRunCredential = nil; activeRunAPISecret = nil
         // No suspension points or throwing operations remain after credential commit.
         credentialRecoveryKeys.subtract(updates.map(\.key))
         persistCredentialRecovery()
@@ -1062,7 +1215,26 @@ final class NativeAssistant: ObservableObject {
         #endif
     }
 
-    private func currentSharingReview() throws -> SharingReview {
+    private static func canonicalProjectIdentity(_ root: URL) -> String {
+        root.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    #if os(macOS)
+    private func unlockCredentialForExplicitAction() {
+        if credentialRoute == .api && !cachedAPIConfigured {
+            do {
+                let value = try AssistantCredential.readOptional(access: .userInitiated)
+                cachedAPIConfigured = value != nil
+                apiKeyAccessError = nil
+            } catch {
+                cachedAPIConfigured = false
+                apiKeyAccessError = error.localizedDescription
+            }
+        }
+    }
+    #endif
+
+    private func currentSharingReview(access: NativeCredentialReadAccess = .passive) throws -> SharingReview {
         guard configured else { throw ReelBackend.APIError(reason) }
         guard let backend = session?.backend else { throw ReelBackend.APIError("Open a project before reviewing AI sharing.") }
         let scope: AssistantSharingScope, secret: String
@@ -1072,11 +1244,11 @@ final class NativeAssistant: ObservableObject {
             secret = identity
             scope = try .init(models: [.init(provider: "chatgpt", model: model)], companion: NativeChatGPT.companion)
         } else if provider == "anthropic" && routingMode == "manual" {
-            secret = try AssistantCredential.read()
+            secret = try AssistantCredential.read(access: access)
             scope = try .init(models: [.init(provider: provider, model: model)], companion: URL(string: "https://api.anthropic.com/")!)
         } else {
             guard sharingConsentVersion == 1 else { throw ReelBackend.APIError("Update the Arya companion, reconnect it, and retry the account check. This companion does not enforce AI sharing permission.") }
-            let configuration = try bridgeConfiguration()
+            let configuration = try bridgeConfiguration(access: access)
             guard AssistantSharingScope.validatesAdvertisedCompanion(configuration.endpoint, localCompanion: localCompanion, sharingCompanion: sharingCompanion) else { throw ReelBackend.APIError("The companion has not confirmed this exact sharing destination. Update and reconnect it. For a remote HTTPS connection, its operator must configure the exact public endpoint.") }
             secret = configuration.token
             let models: [AssistantSharingScope.Model]
@@ -1094,9 +1266,10 @@ final class NativeAssistant: ObservableObject {
             }
             scope = try .init(models: models, companion: configuration.endpoint)
         }
+        let projectIdentity = Self.canonicalProjectIdentity(backend.folder.root)
         let identity = Self.sharingDigest(secret)
-        let key = Self.sharingDigest(scope.canonicalText + "\n" + identity + "\n" + agent)
-        return .init(id: UUID(), scope: scope, credentialIdentity: identity, grantKey: key, connection: connectionGeneration, project: ObjectIdentifier(backend), projectVersion: session?.nativeEditor.version ?? 0, projectName: session?.nativeEditor.project?.name ?? "Open project", agentName: agent)
+        let key = Self.sharingDigest(scope.canonicalText + "\n" + identity + "\n" + agent + "\n" + projectIdentity)
+        return .init(id: UUID(), scope: scope, credentialIdentity: identity, credentialSecret: secret, grantKey: key, connection: connectionGeneration, project: ObjectIdentifier(backend), projectVersion: session?.nativeEditor.version ?? 0, projectName: session?.nativeEditor.project?.name ?? "Open project", agentName: agent)
     }
 
     /// The signed-in ChatGPT account and session, bound into sharing permission. It survives the
@@ -1111,8 +1284,11 @@ final class NativeAssistant: ObservableObject {
     }
 
     @discardableResult func reviewSharing() throws -> SharingReview {
+        #if os(macOS)
+        unlockCredentialForExplicitAction()
+        #endif
         refreshConfiguration()
-        let review = try currentSharingReview()
+        let review = try currentSharingReview(access: .userInitiated)
         sharingReview = review
         return review
     }
@@ -1150,7 +1326,7 @@ final class NativeAssistant: ObservableObject {
         guard task == nil, stoppingTask == nil else { throw Assistant.Failure.busy }
         guard let review = sharingReview, review.id == reviewID else { throw Assistant.Failure.sharingRequired }
         refreshConfiguration()
-        let current = try currentSharingReview()
+        let current = try currentSharingReview(access: .userInitiated)
         guard review.grantKey == current.grantKey, review.connection == current.connection, review.project == current.project, review.projectVersion == current.projectVersion,
               envelope.map({ current.scope.matchesEnvelope($0) }) ?? true else {
             sharingReview = nil
@@ -1159,7 +1335,8 @@ final class NativeAssistant: ObservableObject {
         sharingGeneration = UUID()
         UserDefaults.standard.set(current.grantKey, forKey: "assistant.sharing.grant.v1")
         hasSavedSharingPermission = true
-        client = nil; clientID = nil; clientSharingKey = nil
+        client = nil; clientID = nil; clientSharingKey = nil; chatgptClient = nil; chatgptClientKey = nil
+        activeRunCredential = nil; activeRunAPISecret = nil
         sharingReview = nil; publish()
     }
 
@@ -1173,7 +1350,8 @@ final class NativeAssistant: ObservableObject {
         UserDefaults.standard.removeObject(forKey: "assistant.sharing.grant.v1")
         hasSavedSharingPermission = false; sharingReview = nil; clientSharingKey = nil
         cancel()
-        client = nil; clientID = nil
+        client = nil; clientID = nil; chatgptClient = nil; chatgptClientKey = nil
+        activeRunCredential = nil; activeRunAPISecret = nil
         publish()
     }
 
@@ -1184,18 +1362,29 @@ final class NativeAssistant: ObservableObject {
         }
     }
 
+    private func currentRunAPIKey() throws -> String {
+        if let activeRunAPISecret, !activeRunAPISecret.isEmpty { return activeRunAPISecret }
+        return try AssistantCredential.read(access: .userInitiated)
+    }
+
     private func authorizeSharing(key: String, credentialIdentity: String, route: CredentialRoute, generation: UUID, connection: UUID, backend: ReelBackend, run: UUID) throws {
         try Task.checkCancellation()
         guard sharingGeneration == generation, connectionGeneration == connection, activeID == run,
-              session?.backend === backend, UserDefaults.standard.string(forKey: "assistant.sharing.grant.v1") == key,
-              let secret = try? { () throws -> String in
-                  switch route {
-                  case .api: return try AssistantCredential.read()
-                  case .bridge: return try BridgeCredential.read()
-                  case .chatgpt: guard let identity = Self.chatgptIdentity() else { throw CancellationError() }; return identity
-                  }
-              }(),
-              Self.sharingDigest(secret) == credentialIdentity else { throw CancellationError() }
+              session?.backend === backend, UserDefaults.standard.string(forKey: "assistant.sharing.grant.v1") == key else { throw CancellationError() }
+        let verifiedDigest: String
+        switch route {
+        case .chatgpt:
+            guard let identity = Self.chatgptIdentity() else { throw CancellationError() }
+            verifiedDigest = Self.sharingDigest(identity)
+        case .api, .bridge:
+            if let cached = activeRunCredential, cached.run == run, cached.route == route {
+                verifiedDigest = cached.digest
+            } else {
+                guard let secret = try? (route == .api ? AssistantCredential.read(access: .passive) : BridgeCredential.read(access: .passive)) else { throw CancellationError() }
+                verifiedDigest = Self.sharingDigest(secret)
+            }
+        }
+        guard verifiedDigest == credentialIdentity else { throw CancellationError() }
     }
 
     func send(_ text: String, refs: Any? = nil, inputKind: String? = nil) throws {
@@ -1203,6 +1392,9 @@ final class NativeAssistant: ObservableObject {
         if fixtureMode { throw ReelBackend.APIError("This is a debug fixture. Sending is off.") }
         #endif
         if let inputKind, !["prompt", "script", "screenplay"].contains(inputKind) { throw Assistant.Failure.invalidPrompt }
+        #if os(macOS)
+        unlockCredentialForExplicitAction()
+        #endif
         refreshConfiguration()
         guard configured else { throw ReelBackend.APIError(reason) }
         guard task == nil, stoppingTask == nil else { throw Assistant.Failure.busy }
@@ -1211,14 +1403,12 @@ final class NativeAssistant: ObservableObject {
         guard historyBackend === backend else { throw ReelBackend.APIError("Wait for this project’s chat history to load before sending.") }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.count <= inputCharacterLimit else { throw ReelBackend.APIError("Enter a message of at most \(inputCharacterLimit) characters.") }
-        let referenceText: String?
         if let refs {
             guard JSONSerialization.isValidJSONObject(refs) else { throw ReelBackend.APIError("Source references must be JSON objects or arrays.") }
             let serialized = JSON(any: refs).text
             guard serialized.utf8.count <= NativeAssistantRoutingPolicy.referenceByteLimit else { throw ReelBackend.APIError("This source selection is too large. Select fewer layers before asking AI.") }
-            referenceText = serialized
-        } else { referenceText = nil }
-        let sharing = try currentSharingReview()
+        }
+        let sharing = try currentSharingReview(access: .userInitiated)
         try requireSharing(sharing)
         let permissionGeneration = sharingGeneration, connection = connectionGeneration
         let credentialRoute = self.credentialRoute
@@ -1230,7 +1420,11 @@ final class NativeAssistant: ObservableObject {
         }
         if clientSharingKey != sharing.grantKey { client = nil; clientID = nil; chatgptClient = nil; chatgptClientKey = nil }
         clientSharingKey = sharing.grantKey
-        let bridge = credentialRoute != .bridge ? nil : try AgentBridge(configuration: bridgeConfiguration())
+        let bridge: AgentBridge?
+        if credentialRoute == .bridge {
+            guard let url = URL(string: endpoint) else { throw AgentBridge.Failure.unavailable }
+            bridge = AgentBridge(configuration: try AgentBridge.Configuration(endpoint: url, token: sharing.credentialSecret))
+        } else { bridge = nil }
         if credentialRoute == .chatgpt {
             guard let accountIdentity = NativeChatGPTAccount.shared.status.identity else { throw ReelBackend.APIError(reason) }
             let key = accountIdentity + "\n" + sharing.scope.models[0].model + "\n" + sharing.grantKey
@@ -1242,6 +1436,7 @@ final class NativeAssistant: ObservableObject {
                 chatgptClient = ChatGPTAssistant(configuration: .init(model: sharing.scope.models[0].model),
                     // Every turn asks for the account that started this conversation; a switch or sign-out ends it.
                     credential: { try await service.credential(expecting: accountIdentity) },
+                    refreshCredential: { try await service.credential(expecting: accountIdentity, forceRefresh: true) },
                     tool: { [weak self] method, path, body in
                         guard let self else { throw CancellationError() }
                         return try await self.runTool(backend: backend, method: method, path: path, body: body)
@@ -1256,7 +1451,10 @@ final class NativeAssistant: ObservableObject {
         if usingAPI, client == nil {
             let generation = UUID()
             clientID = generation
-            client = Assistant(configuration: .init(model: model), apiKey: { try AssistantCredential.read() }, tool: { [weak self] method, path, body in
+            client = Assistant(configuration: .init(model: model), apiKey: { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.currentRunAPIKey()
+            }, tool: { [weak self] method, path, body in
                 guard let self else { throw CancellationError() }
                 return try await self.runTool(backend: backend, method: method, path: path, body: body)
             }, still: { [weak self] options in
@@ -1267,6 +1465,8 @@ final class NativeAssistant: ObservableObject {
             }, events: { [weak self] event in await self?.receive(event, clientID: generation) })
         }
         activeID = id
+        activeRunCredential = (id, credentialRoute, sharing.credentialIdentity)
+        activeRunAPISecret = usingAPI ? sharing.credentialSecret : nil
         lastRunEdited = nil
         outcome = ""
         route = [:]
@@ -1279,14 +1479,18 @@ final class NativeAssistant: ObservableObject {
         // Names what this request carries. Tool calls then say what is read next, such as a rendered frame.
         progress = NativeAskAryaSentChips.reading(refs)
         publish()
-        let requestText = NativeAssistantRoutingPolicy.composePrompt(text, referenceText: referenceText)
         let client = self.client, chatgptClient = credentialRoute == .chatgpt ? self.chatgptClient : nil
         let selectedProvider = provider, selectedModel = routingMode == "manual" ? sharing.scope.models[0].model : model, selectedAgent = agent, selectedMode = routingMode
+        let bridgeProvider = selectedMode == "auto" ? (sharing.scope.models.first?.provider ?? "codex") : (selectedProvider == "anthropic" ? "codex" : selectedProvider)
+        let bridgeModel: String? = selectedMode == "auto" ? nil : (selectedModel.isEmpty ? nil : selectedModel)
         var selectedRouting: JSON? = routingMode == "auto" || catalogBound || !effort.isEmpty ? .some(routingPreferences) : .none
         if let value = selectedRouting, var fields = try JSON.parse(value.text) as? [String: Any] {
             // Freeze current eligible recipients. A later catalog refresh cannot revive saved rows.
-            if routingMode == "auto" { fields["enabledModels"] = sharing.scope.models.map { ["provider": $0.provider, "model": $0.model] } }
-            else { fields["model"] = selectedModel }
+            if routingMode == "auto" {
+                fields["provider"] = bridgeProvider
+                fields["model"] = ""
+                fields["enabledModels"] = sharing.scope.models.map { ["provider": $0.provider, "model": $0.model] }
+            } else { fields["model"] = selectedModel }
             selectedRouting = JSON(any: fields)
         }
         let editor = session.nativeEditor
@@ -1311,7 +1515,7 @@ final class NativeAssistant: ObservableObject {
                 self?.runBaseline = (id, await backend.currentProject() ?? "", initialVersion)
                 let reply: Assistant.Reply
                 if let bridge {
-                    reply = try await bridge.run(text, provider: selectedProvider == "anthropic" ? "codex" : selectedProvider, model: selectedModel.isEmpty ? nil : selectedModel, agent: selectedAgent.isEmpty ? nil : selectedAgent, routing: selectedRouting, sharing: sharing.scope, authorize: authorize, routed: { [weak self] value in
+                    reply = try await bridge.run(text, provider: bridgeProvider, model: bridgeModel, agent: selectedAgent.isEmpty ? nil : selectedAgent, routing: selectedRouting, sharing: sharing.scope, authorize: authorize, routed: { [weak self] value in
                         await self?.receiveRoute(value, clientID: eventGeneration)
                     }, context: context,
                         tool: { [weak self] method, path, body in
@@ -1321,8 +1525,8 @@ final class NativeAssistant: ObservableObject {
                         }, diagnostics: { [weak self] error in
                             await self?.recordLocalDiagnostic(error, backend: backend, clientID: eventGeneration)
                         }, events: { [weak self] event in await self?.receive(event, clientID: eventGeneration) })
-                } else if let chatgptClient { reply = try await chatgptClient.run(requestText, sharing: sharing.scope, authorize: authorize, requestContext: context, review: preview) }
-                else if let client { reply = try await client.run(requestText, sharing: sharing.scope, authorize: authorize, requestContext: context, review: preview) }
+                } else if let chatgptClient { reply = try await chatgptClient.run(text, sharing: sharing.scope, authorize: authorize, requestContext: context, review: preview) }
+                else if let client { reply = try await client.run(text, sharing: sharing.scope, authorize: authorize, requestContext: context, review: preview) }
                 else { throw Assistant.Failure.unconfigured }
                 guard let self, self.activeID == id else { return }
                 if !self.activeJobs.isEmpty {
@@ -1359,6 +1563,8 @@ final class NativeAssistant: ObservableObject {
             }
             guard let self, self.activeID == id else { return }
             await self.recordRunChange(id: id, backend: backend)
+            self.activeRunCredential = nil
+            self.activeRunAPISecret = nil
             self.activeID = nil
             self.task = nil
             self.publish()
@@ -1379,25 +1585,40 @@ final class NativeAssistant: ObservableObject {
         }
         if credentialRoute == .chatgpt { refreshChatGPTConfiguration(); return }
         #if os(macOS)
-        guard hasRequestedCredentialAccess else {
-            configured = false
-            reason = provider == "anthropic" ? "Check your saved API key or add one in Assistant settings." : "Choose Claude Code or Codex in Assistant settings, then turn on the assistant."
-            return
+        if provider == "anthropic" && routingMode == "manual" {
+            if let apiKeyAccessError {
+                configured = false
+                reason = "Keychain did not allow Arya to read your saved API key. Check the saved API key in Assistant settings. " + apiKeyAccessError
+                return
+            }
+            if !cachedAPIConfigured { probePassiveCredentials() }
         }
-        cachedAPIConfigured = AssistantCredential.exists()
         #endif
         if routingMode == "auto" {
-            configured = routingSupported && !autoModels.isEmpty && (try? bridgeConfiguration()) != nil
+            #if os(macOS)
+            if let bridgeTokenAccessError {
+                configured = false
+                reason = "Keychain did not allow Arya to read your companion token. Check the saved connection in Assistant settings. " + bridgeTokenAccessError
+                return
+            }
+            #endif
+            configured = routingSupported && !autoModels.isEmpty && (try? bridgeConfiguration(access: .passive)) != nil
             if !configured { reason = "Connect a supported subscription account and refresh its models before using Auto." }
         } else if provider == "anthropic" {
             configured = apiConfigured
             reason = configured ? "Claude uses your Anthropic API account. Requests include the project outline and frames you ask Claude to inspect." : "Check your saved Anthropic API key or add one in Assistant settings to direct edits with Claude."
-        } else if (try? bridgeConfiguration()) == nil {
+        } else if (try? bridgeConfiguration(access: .passive)) == nil {
             configured = false
-            #if os(iOS)
-            reason = "Pair with Arya running on your Mac, or add an Anthropic API key (billed separately) in Assistant settings."
+            #if os(macOS)
+            if let bridgeTokenAccessError {
+                reason = "Keychain did not allow Arya to read your companion token. Check the saved connection in Assistant settings. " + bridgeTokenAccessError
+            } else {
+                reason = "Open Assistant settings to turn on the assistant with your \(providerName) account."
+            }
+            #elseif targetEnvironment(macCatalyst)
+            reason = "Connect a companion in Assistant settings, or add an Anthropic API key (billed separately)."
             #else
-            reason = "Open Assistant settings to turn on the assistant with your \(providerName) account."
+            reason = "Pair with Arya running on your Mac, or add an Anthropic API key (billed separately) in Assistant settings."
             #endif
         } else {
             let selected = providers.first { $0.string("id") == provider }
@@ -1418,6 +1639,7 @@ final class NativeAssistant: ObservableObject {
         switch status.storage {
         case .unchecked: reason = "Checking for a saved ChatGPT sign-in."; return
         case .unavailable: reason = "Keychain did not allow Arya to read your ChatGPT sign-in. Check the saved connection in Assistant settings."; return
+        case .unreadable: reason = "The saved ChatGPT sign-in in Keychain could not be decoded. Check again or sign in again in Assistant settings."; return
         default: break
         }
         if !status.signedIn { reason = status.warning ?? "Continue with ChatGPT in Assistant settings to use your ChatGPT plan."; return }
@@ -1469,6 +1691,7 @@ final class NativeAssistant: ObservableObject {
             partialReply = String((partialReply + text).prefix(128_000))
             progress = "Generating a response"
         case .tool(let name): progress = Self.toolProgressLabel(name)
+        case .progress(let label): if !label.isEmpty { progress = label }
         }
         publish()
     }
@@ -1508,11 +1731,70 @@ final class NativeAssistant: ObservableObject {
         session?.push("claude", claude.text)
     }
 
+    static func isAllowedFigmaAssetURL(_ raw: String) -> Bool {
+        guard let components = URLComponents(string: raw),
+              components.user == nil, components.password == nil,
+              let scheme = components.scheme?.lowercased(),
+              let rawHost = components.host?.lowercased(), !rawHost.isEmpty else { return false }
+        let host = rawHost.hasPrefix("[") && rawHost.hasSuffix("]") ? String(rawHost.dropFirst().dropLast()) : rawHost
+        if scheme == "https" {
+            return host == "figma.com" || host.hasSuffix(".figma.com") || host == "figma-alpha-api.s3.us-west-2.amazonaws.com"
+        }
+        if scheme == "http" {
+            return ["127.0.0.1", "localhost", "::1"].contains(host) && components.port == 3845
+        }
+        return false
+    }
+
+    static func validateFigmaMCPAssets(_ body: String?, folder: ProjectFolder) throws {
+        guard let fields = try JSON.parse(body ?? "{}") as? [String: Any] else {
+            throw ReelBackend.APIError("Figma import expects a JSON object.")
+        }
+        guard let rawAssets = fields["assets"], !(rawAssets is NSNull) else { return }
+        guard let assets = rawAssets as? [String: Any] else {
+            throw ReelBackend.APIError("Figma assets must be an object mapping node IDs to URLs, data: URLs or project files.")
+        }
+        for (_, rawValue) in assets {
+            guard let source = rawValue as? String else {
+                throw ReelBackend.APIError("Figma asset values must be URLs, data: URLs or project file paths.")
+            }
+            let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !trimmed.contains("\0") else {
+                throw ReelBackend.APIError("Figma asset values must be non-empty URLs, data: URLs or project file paths.")
+            }
+            let lowered = trimmed.lowercased()
+            if lowered.hasPrefix("http:") || lowered.hasPrefix("https:") {
+                guard isAllowedFigmaAssetURL(trimmed) else {
+                    throw ReelBackend.APIError("Agents can download Figma assets only from Figma or the Figma desktop app.")
+                }
+            } else if lowered.hasPrefix("data:") {
+                continue
+            } else if trimmed.range(of: #"^[a-zA-Z][a-zA-Z0-9+.-]*:"#, options: .regularExpression) != nil {
+                throw ReelBackend.APIError("Agents can download Figma assets only from Figma or the Figma desktop app.")
+            } else {
+                guard !trimmed.contains("\\") else {
+                    throw ReelBackend.APIError("Use a file inside this project.")
+                }
+                _ = try folder.resolve(trimmed)
+            }
+        }
+    }
+
     private func runTool(backend: ReelBackend, method: String, path: String, body: String?) async throws -> JSON {
         try Task.checkCancellation()
         guard let session, session.backend === backend else { throw CancellationError() }
         let route = URLComponents(string: path)?.path ?? path
         if let answer = try await assistantRoute(backend: backend, method: method, path: path, route: route, body: body) { return answer }
+        if method == "POST", ["/api/jobs/cancel", "/api/analysis/jobs/cancel"].contains(route) {
+            guard let fields = try JSON.parse(body ?? "{}") as? [String: Any],
+                  let id = fields["id"] as? String, !id.isEmpty,
+                  activeJobs[id] === backend else {
+                throw ReelBackend.APIError("Agents can cancel only processing jobs created by their own run.")
+            }
+        }
+        if method == "POST", route == "/api/figma/import-mcp" {
+            try Self.validateFigmaMCPAssets(body, folder: backend.folder)
+        }
         let body = Self.agentBody(route: route, body: body)
         if method == "POST", ["/api/export", "/api/video/denoise", "/api/stabilize/render", "/api/retime", "/api/analysis/person-mask", "/api/analyze", "/api/captions/from-transcript", "/api/audio/clean", "/api/audio/loudnorm", "/api/multicam/sync", "/api/analysis/track", "/api/analysis/saliency", "/api/analysis/autoreframe"].contains(route) {
             guard var request = try JSON.parse(body ?? "{}") as? [String: Any] else { throw ReelBackend.APIError("Processing needs a JSON object.") }
@@ -1548,7 +1830,10 @@ final class NativeAssistant: ObservableObject {
         } else { result = try await backend.handleAssistant(method: method, path: path, body: body) }
         try Task.checkCancellation()
         guard session.backend === backend else { throw CancellationError() }
-        if method == "GET", ["/api/jobs", "/api/jobs/wait", "/api/analysis/jobs", "/api/analysis/jobs/wait"].contains(route) { retireFinishedJobs(result) }
+        if (method == "GET" && ["/api/jobs", "/api/jobs/wait", "/api/analysis/jobs", "/api/analysis/jobs/wait"].contains(route))
+            || (method == "POST" && ["/api/jobs/cancel", "/api/analysis/jobs/cancel"].contains(route)) {
+            retireFinishedJobs(result)
+        }
         if method == "POST", ["/api/audio/compose", "/api/audio/compose/place"].contains(route),
            let fields = try JSON.parse(result.text) as? [String: Any], let request = try JSON.parse(body ?? "{}") as? [String: Any] {
             toolOutcomes.record(method: method, path: route, body: request, result: fields)
@@ -1934,8 +2219,12 @@ struct NativeChatGPTSettings: View {
             Button("Got it") { run { try await account.service.acknowledgeWelcome(); await account.sync() } }
                 .frame(minHeight: 44).disabled(working)
         }
-        if status.storage == .unreadable || status.storage == .unavailable {
+        if status.storage == .unavailable {
             Text("Keychain could not be read. Unlock this device, then check again. Your saved ChatGPT sign-in was not changed.")
+                .font(.caption).fixedSize(horizontal: false, vertical: true)
+            Button("Check again") { run { await account.load(userInitiated: true) } }.frame(minHeight: 44).disabled(working)
+        } else if status.storage == .unreadable {
+            Text("Your saved ChatGPT sign-in in Keychain could not be decoded. Check again after unlocking this device, or sign in again to replace the damaged entry.")
                 .font(.caption).fixedSize(horizontal: false, vertical: true)
             Button("Check again") { run { await account.load(userInitiated: true) } }.frame(minHeight: 44).disabled(working)
         }
@@ -2102,7 +2391,10 @@ struct NativeAssistantSettings: View {
         var title: String {
             switch self {
             case .chatgpt: return "Use your ChatGPT plan"
-            #if os(iOS)
+            #if targetEnvironment(macCatalyst)
+            case .companion: return "Connect a companion"
+            case .accounts: return "Choose how to connect"
+            #elseif os(iOS)
             case .companion: return "Connect to your Mac"
             case .accounts: return "Choose how to connect"
             #else
@@ -2153,7 +2445,9 @@ struct NativeAssistantSettings: View {
             return .init(title: "Review sharing before Send", detail: "Your ChatGPT plan is selected. Requests go directly to OpenAI; Send checks the exact sharing scope.", section: .sharing)
         }
         if facts.mode == "manual" && ["custom", "gemini-cli"].contains(facts.provider) { return .init(title: "Choose a supported editing connection", detail: "This connection cannot send project data here. Use Claude Code or Codex, or continue manual editing.", section: .accounts) }
-        #if os(iOS)
+        #if targetEnvironment(macCatalyst)
+        if facts.endpointEmpty { return .init(title: "Connect a companion", detail: "Enter the address and pairing token of an Arya companion, or use Continue with ChatGPT above to sign in with one tap.", section: .companion) }
+        #elseif os(iOS)
         if facts.endpointEmpty { return .init(title: "Connect to your Mac", detail: "Enter the address and pairing token of Arya on your Mac. Or use Continue with ChatGPT above to sign in with one tap.", section: .companion) }
         #else
         if facts.endpointEmpty { return .init(title: "Turn on the assistant", detail: "Choose your account and sign in below, then turn on the helper to check its status.", section: .companion) }
@@ -2449,10 +2743,19 @@ struct NativeAssistantSettings: View {
                         try assistant.setRouting(mode: "manual", effort: ""); loadFields()
                     } catch { message = error.localizedDescription }
                 } label: {
+                    #if targetEnvironment(macCatalyst)
+                    Label("Your Claude or ChatGPT subscription · through a companion", systemImage: phoneUsesMac ? "checkmark.circle.fill" : "circle")
+                    #else
                     Label("Your Claude or ChatGPT subscription · through your Mac", systemImage: phoneUsesMac ? "checkmark.circle.fill" : "circle")
+                    #endif
                 }.frame(minHeight: 44).disabled(busy)
+                #if targetEnvironment(macCatalyst)
+                Text("Anthropic does not let other apps sign in to Claude subscriptions. Use an Anthropic API key here, or Claude Code through a companion.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                #else
                 Text("Anthropic does not let other apps sign in to Claude subscriptions. Use an Anthropic API key here, or Claude Code on your Mac.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                #endif
             }
             if phoneUsesAPIKey {
                 Section("Add your Anthropic API key") {
@@ -2462,12 +2765,20 @@ struct NativeAssistantSettings: View {
                     SecureField(assistant.apiConfigured ? "Replace Anthropic API key" : "Anthropic API key", text: $key)
                         .textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .frame(minHeight: 44).disabled(busy)
+                    TextField("Anthropic API model ID", text: $model)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .frame(minHeight: 44).disabled(busy)
                     Button("Save API key") {
                         defer { key = "" }
-                        do { try assistant.update(apiKey: key, model: assistant.model.isEmpty ? Assistant.Configuration().model : assistant.model); message = "API key saved in this device's Keychain." }
+                        let targetModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (assistant.model.isEmpty ? Assistant.Configuration().model : assistant.model) : model
+                        do { try assistant.update(apiKey: key, model: targetModel); loadFields(); message = "API key saved in this device's Keychain." }
                         catch { message = error.localizedDescription }
                     }.frame(minHeight: 44).disabled(key.isEmpty || busy)
-                    Link("Get an API key from Anthropic", destination: URL(string: "https://console.anthropic.com/settings/keys")!).frame(minHeight: 44)
+                    Button("Save model") {
+                        do { try assistant.update(apiKey: nil, model: model); loadFields(); message = "Anthropic API model saved." }
+                        catch { message = error.localizedDescription }
+                    }.frame(minHeight: 44).disabled(model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
+                    Link("Get an API key from Anthropic", destination: URL(string: "https://platform.claude.com/settings/keys")!).frame(minHeight: 44)
                     if assistant.apiConfigured {
                         Button("Remove API key", role: .destructive) {
                             do { try assistant.removeAPIKey(); message = "API key removed." }
@@ -2477,6 +2788,25 @@ struct NativeAssistantSettings: View {
                     if !message.isEmpty { Text(message).font(.caption).fixedSize(horizontal: false, vertical: true) }
                 }
             } else if phoneUsesMac {
+                #if targetEnvironment(macCatalyst)
+                Section("Use a subscription through a companion") {
+                    Text("An Arya companion runs the app you choose with your own account sign-in. Connect to it below.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    ForEach(["claude-code", "codex", "antigravity"], id: \.self) { id in
+                        Button {
+                            do { try assistant.selectProvider(id); try assistant.setRouting(mode: "manual", effort: ""); loadFields() }
+                            catch { message = error.localizedDescription }
+                        } label: {
+                            Label(id == "claude-code" ? "Claude Code · Claude account" : id == "codex" ? "Codex · ChatGPT account" : "Google Antigravity · Google account", systemImage: assistant.provider == id ? "checkmark.circle.fill" : "circle")
+                        }.frame(minHeight: 44).disabled(busy)
+                    }
+                    DisclosureGroup("Account and model details") {
+                        ForEach(["claude-code", "codex", "antigravity"], id: \.self) { id in accountRow(id, proxy: proxy) }
+                    }
+                    if !message.isEmpty { Text(message).font(.caption).fixedSize(horizontal: false, vertical: true) }
+                    inlineResult(.accounts, next: assistant.accountStatusVerified ? .models : nil, proxy: proxy)
+                }
+                #else
                 Section("Use a subscription from your Mac") {
                     Text("Arya on your Mac runs the app you choose with your own account sign-in. Connect this device to it below.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -2494,6 +2824,7 @@ struct NativeAssistantSettings: View {
                     if !message.isEmpty { Text(message).font(.caption).fixedSize(horizontal: false, vertical: true) }
                     inlineResult(.accounts, next: assistant.accountStatusVerified ? .models : nil, proxy: proxy)
                 }
+                #endif
             }
         }
     }
@@ -2549,6 +2880,9 @@ struct NativeAssistantSettings: View {
                 if let result = visibleSetupResult(accountSignInResults[assistant.provider], key: "sign-in.\(assistant.provider)") {
                     Text(result).font(.caption).fixedSize(horizontal: false, vertical: true)
                 }
+                #elseif targetEnvironment(macCatalyst)
+                Text("CLI accounts run through a companion. Pair below, or add an Anthropic API key in Advanced (billed separately).")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 #else
                 Text("CLI accounts run on your Mac. Pair below, or add an Anthropic API key in Advanced (billed separately).")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -2615,7 +2949,10 @@ struct NativeAssistantSettings: View {
                     Text(reason).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if id == "claude-code" {
-                    #if os(iOS)
+                    #if targetEnvironment(macCatalyst)
+                    Text("Anthropic does not let other apps offer Claude sign-in without its approval, so Arya has no Claude sign-in button. Sign in to Claude Code where your companion runs. Arya runs it there and never sees your password or tokens.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    #elseif os(iOS)
                     Text("Anthropic does not let other apps offer Claude sign-in without its approval, so Arya has no Claude sign-in button. Sign in to Claude Code on your Mac. Arya there runs it and never sees your password or tokens.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     #else
@@ -2646,6 +2983,9 @@ struct NativeAssistantSettings: View {
                     Text(result).font(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     nextButton(to: .accounts, proxy: proxy, receipt: resultReceipts["sign-in.\(id)"])
                 }
+                #elseif targetEnvironment(macCatalyst)
+                Text("This CLI runs through a companion outside the App Store sandbox. Sign in to it where your companion runs.")
+                    .font(.caption).foregroundStyle(.secondary)
                 #else
                 Text("This app runs on your Mac, not on this device. Sign in to it there.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -2947,7 +3287,10 @@ struct NativeAssistantSettings: View {
     }
 
     @ViewBuilder private func companionSettings(proxy: ScrollViewProxy) -> some View {
-        #if os(iOS)
+        #if targetEnvironment(macCatalyst)
+        // A saved pairing stays manageable even after switching to ChatGPT, an API key or Auto.
+        if phoneUsesMac || !assistant.endpoint.isEmpty || assistant.routingMode == "auto" { Section("Connect a companion") { companionContent(proxy: proxy) } }
+        #elseif os(iOS)
         // A saved pairing stays manageable even after switching to ChatGPT, an API key or Auto.
         if phoneUsesMac || !assistant.endpoint.isEmpty || assistant.routingMode == "auto" { Section("Connect to your Mac") { companionContent(proxy: proxy) } }
         #else
@@ -3001,6 +3344,11 @@ struct NativeAssistantSettings: View {
             manualCompanionSettings(proxy: proxy)
             mobilePairingGuide
             }
+            #elseif targetEnvironment(macCatalyst)
+            Text("Enter the secure HTTPS address and pairing token of your Arya companion. An address link does not connect or include a token.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("A localhost address points to this Mac. AI sharing is reviewed separately before Send.")
+                .font(.caption).foregroundStyle(.secondary)
             #else
             Text("Enter the secure HTTPS address and pairing token of Arya on your Mac. An address link does not connect this device or include a token.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -3181,7 +3529,16 @@ struct NativeAssistantSettings: View {
     }
 
     private func refreshIfIdle(userInitiated: Bool = false) async {
-        guard !busy, !assistant.checking, !assistant.endpoint.isEmpty, !Task.isCancelled else { return }
+        guard !busy, !Task.isCancelled else { return }
+        if assistant.provider == "chatgpt" && assistant.routingMode == "manual" {
+            if userInitiated, [.unavailable, .unreadable, .unchecked].contains(NativeChatGPTAccount.shared.status.storage) {
+                await NativeChatGPTAccount.shared.load(userInitiated: true)
+            }
+            if NativeChatGPTAccount.shared.status.planUsage {
+                await NativeChatGPTAccount.shared.refreshModels()
+            }
+        }
+        guard !assistant.checking, !assistant.endpoint.isEmpty, !Task.isCancelled else { return }
         #if os(macOS)
         if userInitiated { await assistant.checkSavedConnection() }
         else { await assistant.refreshStatus(refresh: true) }
@@ -3231,7 +3588,7 @@ struct NativeAssistantSharingReview: View {
                         }
                         Text("Data the assistant can receive").font(.subheadline.weight(.semibold))
                         Text("Your prompt and prior API conversation when using the Anthropic API or your ChatGPT plan; project name, outline, timeline, selection, layer IDs and attached references; full project content, text, file names and paths; tool results including transcripts and analysis; rendered project frames, project images and imported reference images requested by its tools.")
-                        Text("Tools can read data across the open project, beyond the selected layers, and edit the project with undo. This permission covers the same data classes for future sends to this exact scope. Changed recipients, Auto models, destination or credentials require another review.")
+                        Text("Tools can read data across the open project, beyond the selected layers, and edit the project with undo. This permission covers the same data classes for future sends in this project to this exact scope. Opening another project or changing recipients, Auto models, destination or credentials requires another review.")
                             .font(.caption).foregroundStyle(.secondary)
                         Text("Provider and companion retention depend on their services. Allowing sharing does not confirm model access, remaining usage or price. You can withdraw in Assistant settings. Withdrawal stops further sends and requests Stop; data already received cannot be recalled.")
                             .font(.caption).foregroundStyle(.secondary)
@@ -3325,6 +3682,7 @@ extension NativeAssistant {
     /// Routes that change the project only with apply:true.
     private static let previewWhenNotApplied: Set<String> = ["/api/shorts/build", "/api/captions/from-transcript", "/api/transcript/edit", "/api/interchange/import", "/api/looks/match", "/api/analysis/track", "/api/analysis/autoreframe"]
     private static let agentAttributed: Set<String> = ["/api/ops", "/api/undo", "/api/redo", "/api/new", "/api/import", "/api/captions/from-transcript", "/api/shorts/build", "/api/transcript/edit", "/api/luts/apply", "/api/looks/match", "/api/interchange/import",
+                                                       "/api/figma/import", "/api/figma/import-mcp",
                                                        "/api/stabilize/render", "/api/retime", "/api/video/denoise", "/api/analysis/person-mask", "/api/audio/clean", "/api/audio/loudnorm",
                                                        "/api/analysis/track", "/api/analysis/autoreframe", "/api/audio/compose", "/api/audio/compose/place"]
 
@@ -3561,6 +3919,32 @@ extension NativeAssistant {
     var currentRunID: UUID? { activeID }
     func dismissApplyFailure() { if applyingProposal?.finished == true { applyingProposal = nil } }
 
+    /// Starts applying the staged preview inside a tracked task so Stop or project close cancels it.
+    func startApplyProposal() {
+        guard applyTask == nil, proposal != nil, !isWorking, applyingProposal.map({ $0.finished }) ?? true else { return }
+        let generation = applyGeneration
+        applyTask = Task { [weak self] in
+            defer {
+                if let self, self.applyGeneration == generation {
+                    self.applyTask = nil
+                    self.applyJob = nil
+                }
+            }
+            await self?.applyProposal()
+        }
+    }
+
+    func cancelApplyProposal() {
+        let running = applyTask
+        let job = applyJob
+        applyTask = nil
+        applyJob = nil
+        running?.cancel()
+        if let job {
+            Task { _ = try? await job.backend.handle(method: "POST", path: "/api/jobs/cancel", body: JSON.object([("id", .string(job.id))]).text) }
+        }
+    }
+
     /// Commits the preview's ops, then runs each step in order, then records one undoable change.
     func applyProposal() async {
         guard let staged = proposal, !isWorking, applyingProposal.map({ $0.finished }) ?? true, let session, let backend = session.backend else { return }
@@ -3570,17 +3954,20 @@ extension NativeAssistant {
             session.nativeEditor.status = "The project changed after this preview. Ask the assistant again for a current preview."
             return
         }
+        let generation = applyGeneration
         let before = staged.baseProject
         proposal = nil
         applyingProposal = NativeAssistantApplying(summary: staged.summary, total: staged.steps.count, index: -1, title: "", error: "", finished: false)
         var failure = ""
         do {
             if !staged.ops.isEmpty {
+                try Task.checkCancellation()
                 let body = JSON(any: ["ops": staged.ops, "who": "agent", "summary": String("Applied preview: \(staged.summary.isEmpty ? "\(staged.ops.count) assistant ops" : staged.summary)".prefix(300)),
                                       "expectedVersion": staged.baseVersion, "returnProject": false] as [String: Any]).text
                 _ = try await backend.handle(method: "POST", path: "/api/ops", body: body)
             }
             for (index, step) in staged.steps.enumerated() {
+                try Task.checkCancellation()
                 let path = step.string("path"), title = staged.previews[index]["title"] ?? path
                 applyingProposal?.index = index; applyingProposal?.title = title
                 var request = step["body"] as? [String: Any] ?? [:]
@@ -3589,9 +3976,11 @@ extension NativeAssistant {
                 if ["/api/stabilize/render", "/api/retime", "/api/video/denoise"].contains(path) { request["wait"] = false }
                 var result = (try JSON.parse(try await backend.handle(method: "POST", path: path, body: JSON(any: request).text).text) as? [String: Any]) ?? [:]
                 while let id = result["id"] as? String, ["running", "queued"].contains(result.string("state")) {
+                    applyJob = (id, backend)
                     try Task.checkCancellation()
                     result = (try JSON.parse(try await backend.handle(method: "GET", path: "/api/jobs/wait?id=\(id)&timeout=20000", body: nil).text) as? [String: Any]) ?? [:]
                 }
+                applyJob = nil
                 let problem = ["failed", "cancelled"].contains(result.string("state")) ? result.string("error", "The step was \(result.string("state")).")
                     : result.string("state") == "asset_ready" ? result.string("applyError", "The music is saved in Media, but it was not placed.")
                     : result["applied"] as? Bool == false ? result.string("applyError", "The result was not applied.") : ""
@@ -3601,11 +3990,24 @@ extension NativeAssistant {
                     break
                 }
             }
-        } catch { failure = error.localizedDescription }
+        } catch {
+            if let job = applyJob {
+                applyJob = nil
+                let cleanup = Task { _ = try? await job.backend.handle(method: "POST", path: "/api/jobs/cancel", body: JSON.object([("id", .string(job.id))]).text) }
+                await cleanup.value
+            }
+            if Task.isCancelled || error is CancellationError {
+                failure = "Stopped applying the preview. Review or undo any completed steps."
+            } else {
+                failure = error.localizedDescription
+            }
+        }
+        applyJob = nil
         let version = await backend.currentVersion()
         let after = await backend.currentProject(), owners = await backend.commitOwners(after: staged.baseVersion)
         // A project closed or switched during the apply: its state was cleared and stays cleared.
         guard self.session?.backend === backend else { return }
+        guard self.applyGeneration == generation else { return }
         if version > staged.baseVersion, let after {
             lastChange = NativeAssistantChange(backend: ObjectIdentifier(backend), kind: "preview", before: before, after: after, afterVersion: version, edits: version - staged.baseVersion,
                                                safe: owners?.allSatisfy { ["agent", "claude"].contains($0) } ?? false)

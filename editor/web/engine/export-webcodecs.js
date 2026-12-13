@@ -27,8 +27,10 @@ function renderer(project, width, height) {
     canvas, comp, media, audio, player,
     async close() {
       media.closeDecoders()
-      for (const v of media.videos.values()) { v.el.pause(); v.el.removeAttribute('src'); v.el.load() }
+      for (const v of media.videos.values()) { v.el.pause(); v.el.removeAttribute('src'); v.el.load(); v.el.remove() }
+      media.videos.clear()
       audio.stop()
+      audio.buffers?.clear()
       await audio.ctx?.close().catch(() => {})
       comp.clearLuts()
       comp.gl.getExtension('WEBGL_lose_context')?.loseContext()
@@ -94,7 +96,12 @@ export async function runNativeExport(project, job) {
     const audioOnly = preset.startsWith('audio')
     const wavOnly = preset === 'audio-wav'
     const codec = preset === 'hevc' ? 'hevc' : 'avc'
-    const quality = new Quality({ bitrate: Math.max(1_000_000, Math.round(width * height * fps * (preset === 'h264-web' ? 0.08 : 0.18))) })
+    const pixels = width * height
+    const maxBitrate = pixels <= 1280 * 720 ? 10_000_000
+      : pixels <= 1920 * 1080 ? 16_000_000
+      : pixels <= 2560 * 1440 ? 25_000_000
+      : 40_000_000
+    const quality = new Quality({ bitrate: Math.min(maxBitrate, Math.max(1_000_000, Math.round(pixels * fps * (preset === 'h264-web' ? 0.08 : 0.18)))) })
     // Mediabunny 1.x selects AVC levels by frame size/bitrate, not frame rate.
     // Keep its WebKit constrained-baseline workaround when requesting level 5.2.
     const webkit = /apple/i.test(navigator.vendor ?? '') || (/AppleWebKit/.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent)) || /\b(iPad|iPhone|iPod)\b/.test(navigator.userAgent)
@@ -102,33 +109,64 @@ export async function runNativeExport(project, job) {
     const encoderOptions = codec === 'avc' && macroblocks <= 36864 && macroblocks * fps > 983040 && macroblocks * fps <= 2073600
       ? { fullCodecString: webkit ? 'avc1.424034' : 'avc1.640034' } : {}
     const audioQuality = new Quality({ bitrate: 256_000 })
-    if (!audioOnly && !(await canEncodeVideo(codec, { width, height, frameRate: fps, quality, ...encoderOptions, latencyMode: 'realtime' }))) {
-      throw new Error(`${preset === 'hevc' ? 'HEVC' : 'H.264'} encoding is unavailable at ${width}×${height}. Choose another preset or resolution.`)
+    if (!audioOnly && !(await canEncodeVideo(codec, { width, height, frameRate: fps, quality, ...encoderOptions, latencyMode: 'realtime' }).catch(() => false))) {
+      throw new Error(`${preset === 'hevc' ? 'HEVC' : 'H.264'} encoding is unavailable at ${width}×${height} ${fps}fps. Choose another preset, resolution or frame rate.`)
     }
-    if (!wavOnly && !(await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: RATE, quality: audioQuality }))) throw new Error('AAC encoding is unavailable on this device. Use the WAV audio preset.')
+    const canAAC = !wavOnly && await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: RATE, quality: audioQuality }).catch(() => false)
+    const hasTimelineAudio = typeof AudioEngine.hasAudioInRange === 'function' ? AudioEngine.hasAudioInRange(project, range.in, range.out) : true
+    if (audioOnly && !wavOnly && !canAAC) throw new Error('AAC encoding is unavailable on this device. Use the WAV audio preset.')
+    if (!audioOnly && hasTimelineAudio && !canAAC) throw new Error('AAC encoding is unavailable on this device. Mute audio tracks or use the WAV audio preset.')
+    const includeAudio = !wavOnly && (audioOnly || canAAC)
     r = renderer(project, width, height)
     drain.trackMedia(r.media)
     r.lutSnapshot = await wait(loadLuts(r.comp, project, { pin: true, from: range.in, frames: audioOnly ? 0 : frames, fps }))
     // The shared mixer applies clip, track and master processing, including latency.
     if (wavOnly) {
-      const wav = await wait(r.audio.renderWav(project, range.in, range.out, { processingJob: job.id }))
-      await check(0.9, true)
-      await write(new Uint8Array(await wav.arrayBuffer()), 0)
+      const channels = await wait(r.audio.renderBuffer(project, range.in, range.out, { processingJob: job.id }))
+      r.audio.buffers?.clear()
+      await check(0.5, true)
+      const len = channels[0].length, ch = 2, byteLen = len * ch * 2
+      const header = new Uint8Array(44), view = new DataView(header.buffer)
+      const str = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)) }
+      str(0, 'RIFF'); view.setUint32(4, 36 + byteLen, true); str(8, 'WAVE'); str(12, 'fmt ')
+      view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, ch, true)
+      view.setUint32(24, RATE, true); view.setUint32(28, RATE * ch * 2, true); view.setUint16(32, ch * 2, true); view.setUint16(34, 16, true)
+      str(36, 'data'); view.setUint32(40, byteLen, true)
+      await write(header, 0)
+      const framesPerChunk = 262144
+      const chunk = new Uint8Array(Math.min(framesPerChunk, Math.max(1, len)) * ch * 2)
+      const chunkView = new DataView(chunk.buffer)
+      let pos = 44
+      for (let offset = 0; offset < len; offset += framesPerChunk) {
+        await check(0.5 + 0.45 * offset / Math.max(1, len))
+        const count = Math.min(framesPerChunk, len - offset)
+        for (let i = 0; i < count; i++) {
+          for (let c = 0; c < ch; c++) {
+            const v = Math.max(-1, Math.min(1, channels[c][offset + i]))
+            chunkView.setInt16((i * ch + c) * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true)
+          }
+        }
+        await write(chunk.subarray(0, count * ch * 2), pos)
+        pos += count * ch * 2
+      }
+      await check(0.95, true)
     } else {
       const target = new StreamTarget(new WritableStream({ write: chunk => write(chunk.data, chunk.position) }), { chunked: true, chunkSize: 1024 * 1024 })
       output = new Output({ target, format: new Mp4OutputFormat({ fastStart: false }) })
       // WebKit's quality-mode H.264 encoder can stall without producing packets.
       const video = !audioOnly ? new CanvasSource(r.canvas, { codec, quality, ...encoderOptions, keyFrameInterval: 2, latencyMode: 'realtime' }) : null
-      const audio = new AudioBufferSource({ codec: 'aac', quality: audioQuality })
+      const audio = includeAudio ? new AudioBufferSource({ codec: 'aac', quality: audioQuality }) : null
       if (video) output.addVideoTrack(video, { frameRate: fps })
-      output.addAudioTrack(audio)
+      if (audio) output.addAudioTrack(audio)
       await output.start()
-      const channels = await wait(r.audio.renderBuffer(project, range.in, range.out, { processingJob: job.id }))
+      const channels = includeAudio ? await wait(r.audio.renderBuffer(project, range.in, range.out, { processingJob: job.id })) : null
+      r.audio.buffers?.clear()
       await check(0.1, true)
       let audioOffset = 0
       // Interleave one second of audio with the corresponding video. The muxer can
       // flush packets instead of retaining a complete encoded soundtrack in memory.
       const addAudioThrough = async seconds => {
+        if (!audio || !channels) return
         const end = Math.min(channels[0].length, Math.ceil(seconds * RATE))
         while (audioOffset < end) {
           await check()
@@ -140,6 +178,11 @@ export async function runNativeExport(project, job) {
           if (audioOnly) await check(0.1 + 0.85 * audioOffset / channels[0].length)
         }
       }
+      const assertContext = () => {
+        if (r.comp.contextLost || r.comp.gl?.isContextLost?.()) {
+          throw new Error('The GPU context was lost during export. Keep this tab active and retry.')
+        }
+      }
       if (video) {
         if (typeof r.media.planDecoders === 'function') {
           const plans = await wait(buildDecoderPlans(job.spec, project, neededVideos, frameCenter, { check: () => { if (cancelled) throw new Error('cancelled') } }))
@@ -147,7 +190,9 @@ export async function runNativeExport(project, job) {
         }
         for (let i = 0; i < frames; i++) {
           await check(0.1 + 0.85 * i / frames)
+          assertContext()
           await wait(r.player.renderExact(range.in + (i + 0.0001) / fps))
+          assertContext()
           await wait(video.add(i / fps, Math.min(1 / fps, range.out - range.in - i / fps)))
           if (i % Math.max(1, Math.round(fps)) === 0) await addAudioThrough((i + fps) / fps)
         }

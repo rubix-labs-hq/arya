@@ -62,12 +62,22 @@ export function assistantActivity(run = {}, { connected = true, pending = false,
   return { state, active, terminal, writing, quiet, label, stage, detail, warning: outcomeWarning({ ...run, state }), connectionNotice: !connected && terminal ? 'Reconnecting. Showing the last confirmed result.' : '', elapsed, canStop: connected && active && !['sending', 'cancelling'].includes(state) }
 }
 
+/** In-memory Apple platform detection for tailoring native-app handoff copy outside Android TWA. */
+export function applePlatform(nav = globalThis.navigator) {
+  const ua = String(nav?.userAgent ?? '')
+  const platform = String(nav?.platform ?? '')
+  const touch = Number(nav?.maxTouchPoints ?? 0) > 1
+  if (/\b(iPhone|iPad|iPod)\b/i.test(ua) || (/Mac/i.test(platform) && touch)) return 'ios'
+  if (/\bMac\b/i.test(platform) || /\bMacintosh\b/i.test(ua)) return 'mac'
+  return 'other'
+}
+
 /**
  * The one status word the Ask Arya entry and the panel header both show, in the order the Mac,
- * iPad and iPhone apps use. `hosted` is the beta browser editor, where the assistant is not offered.
+ * iPad and iPhone apps use. `hosted` is the browser editor, where the assistant is not offered.
  */
-export function assistantStatusWord({ hosted = false, connected = true, run = {}, pending = false, ready = false, checking = false, proposal = false } = {}) {
-  if (hosted) return 'Mac app'
+export function assistantStatusWord({ hosted = false, platform = applePlatform(), connected = true, run = {}, pending = false, ready = false, checking = false, proposal = false } = {}) {
+  if (hosted) return platform === 'ios' ? 'iPhone, iPad & Mac app' : 'Mac app'
   if (!connected) return 'Reconnecting'
   const { state, active } = assistantActivity(run, { connected, pending })
   if (state === 'cancelling') return 'Stopping'
@@ -79,3 +89,4 @@ export function assistantStatusWord({ hosted = false, connected = true, run = {}
 }
 // The status word travels with the activity, so a page that already has the one has the other.
 assistantActivity.statusWord = assistantStatusWord
+assistantActivity.applePlatform = applePlatform

@@ -22,7 +22,7 @@ enum NativeProjectPersistence {
         guard let result else { throw ReelBackend.APIError("The project file could not be coordinated for writing.") }
         try result.get()
     }
-    static func replace(_ data: Data, store: NativeProjectRecovery.Store, expected: Data?, expectedIdentity: NativeProjectRecovery.Read? = nil, preserveOriginal: Bool, fileAccess: ProjectFileAccess = ProjectFileAccess(),
+    static func replace(_ data: Data, store: any NativeProjectPublisher, expected: Data?, expectedIdentity: NativeProjectRecovery.Read? = nil, preserveOriginal: Bool, fileAccess: ProjectFileAccess = ProjectFileAccess(),
                         admission: () throws -> Void, validate: (String) throws -> Void) throws -> [String] {
         let file = store.folder.projectFile
         return try fileAccess.coordinate(for: file) { access in

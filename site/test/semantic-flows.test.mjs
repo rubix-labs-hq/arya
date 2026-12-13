@@ -312,3 +312,43 @@ test('install page emits HowTo JSON-LD only when a Mac release is ready', async 
   assert.ok(howTo);
   assert.equal(howTo.step.length, 5);
 });
+
+test('iOS hero release line swaps to App Store version and bottom download clicks show notice in-section', async () => {
+  const heroRelease = new Element({ textContent: 'Free Mac download · Version 1.4.11 · macOS 14 or later.' });
+  const heroMeta = new Element({ dataset: { iosRelease: 'Free on App Store · Version 1.4.10 · iOS 17+' } });
+  const inserted = [];
+  const actions = new Element({ after: node => inserted.push(node) });
+  const section = new Element({ querySelector: () => null });
+  const bottomButton = new Element({
+    href: 'https://github.com/rubix-labs-hq/arya/releases/download/v1.4.11/Arya-1.4.11.dmg',
+    closest: sel => (sel === '.actions' ? actions : section),
+  });
+  const topNotice = new Element({ hidden: true });
+  const selectors = { '#hero-release': heroRelease, '.hero-meta': heroMeta, '#download-next': topNotice };
+  const docEl = new Element();
+  const document = {
+    documentElement: docEl,
+    querySelector: s => selectors[s] ?? null,
+    querySelectorAll: s => (s === '[data-direct-download]' ? [bottomButton] : []),
+    addEventListener() {},
+    createTextNode: textContent => new Element({ textContent }),
+    createElement: tag => new Element({ tagName: tag.toUpperCase() }),
+  };
+  const context = {
+    document,
+    navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', platform: 'iPhone', maxTouchPoints: 5 },
+    contributionAmount, checkoutDestination, releaseDestination, safeDestination, AbortController,
+    fetch: async () => ({ ok: true, json: async () => shipped }),
+    setTimeout: () => 1, clearTimeout() {},
+  };
+  vm.createContext(context);
+  vm.runInContext(`${source}\nglobalThis.loaded = configLoad;`, context);
+  await context.loaded;
+  assert.equal(docEl.dataset.visitorPlatform, 'ios');
+  assert.equal(heroRelease.textContent, `Free on App Store · Version ${shipped.mobileRelease.version} · iOS 17+`);
+  bottomButton.listeners.click();
+  assert.equal(topNotice.hidden, true, 'off-screen top notice is not used when clicking a lower section button');
+  assert.equal(inserted.length, 1, 'a local .download-next notice is inserted beside the clicked actions');
+  assert.equal(inserted[0].className, 'download-next');
+  assert.match(inserted[0].textContent, /Download started\./);
+});

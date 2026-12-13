@@ -1,5 +1,19 @@
 import { contributionAmount, checkoutDestination, releaseDestination, safeDestination } from './config.mjs';
-const isAndroidApp = typeof location !== 'undefined' && /(?:^\?|&)app=android(?:&|$)/.test(String(location.search || ''));
+const EMAIL_RE = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
+const isAndroidApp = (() => {
+  if (typeof document !== 'undefined' && document.documentElement?.dataset?.app === 'android') return true;
+  const fromQuery = typeof location !== 'undefined' && /(?:^\?|&)app=android(?:&|$)/.test(String(location.search || ''));
+  const fromReferrer = typeof document !== 'undefined' && String(document.referrer || '').startsWith('android-app://app.editwitharya/');
+  let fromSession = false;
+  try {
+    if (fromQuery || fromReferrer) {
+      if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('arya_app', 'android');
+    } else if (typeof sessionStorage !== 'undefined') {
+      fromSession = sessionStorage.getItem('arya_app') === 'android';
+    }
+  } catch { /* ignore unavailable storage */ }
+  return fromQuery || fromReferrer || fromSession;
+})();
 const menuButton = document.querySelector('.menu-button');
 const menu = document.querySelector('#site-nav');
 const navigationHeader = document.querySelector('.header-inner');
@@ -95,7 +109,19 @@ const copyChecksum = document.querySelector('#copy-checksum');
 const copyChecksumStatus = document.querySelector('#copy-checksum-status');
 const showDownloadNext = anchor => {
   if (!anchor?.href || !/^https:\/\//.test(anchor.href)) return;
-  const notice = document.querySelector('#download-next') || document.querySelector('#home-download-next');
+  const scope = anchor.closest?.('section, .edition, .hero-cta');
+  let notice = scope?.querySelector?.('.download-next');
+  if (!notice && scope) {
+    const actions = anchor.closest?.('.actions') || anchor;
+    if (typeof actions?.after === 'function') {
+      notice = document.createElement('p');
+      notice.className = 'download-next';
+      notice.setAttribute('role', 'status');
+      notice.setAttribute('aria-live', 'polite');
+      actions.after(notice);
+    }
+  }
+  notice = notice || document.querySelector('#download-next') || document.querySelector('#home-download-next');
   if (!notice) return;
   notice.hidden = false;
   const prefix = document.createTextNode('Download started. Open the DMG and drag Arya into Applications. ');
@@ -162,15 +188,46 @@ for (const row of brewRows) {
   bindBrewCopy(row.querySelector?.('[data-brew-copy]'), row.querySelector?.('[data-brew-command]'), row.querySelector?.('[data-brew-status]'));
 }
 bindBrewCopy(document.querySelector('#copy-brew'), document.querySelector('#brew-command'), document.querySelector('#copy-brew-status'));
+const heroMeta = document.querySelector('.hero-meta');
+const heroRelease = document.querySelector('#hero-release');
+const visitorPlatform = (() => {
+  if (isAndroidApp) return null;
+  const preset = document.documentElement?.dataset?.visitorPlatform;
+  if (preset === 'ios' || preset === 'mac' || preset === 'other') return preset;
+  if (typeof navigator === 'undefined') return null;
+  const ua = String(navigator.userAgent || '');
+  const plat = String(navigator.platform || '');
+  const touch = Number(navigator.maxTouchPoints || 0);
+  return /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && touch > 1)
+    ? 'ios'
+    : /Mac/i.test(plat) || /Macintosh|Mac OS X/i.test(ua)
+      ? 'mac'
+      : 'other';
+})();
+const syncIosHeroRelease = version => {
+  if (visitorPlatform !== 'ios' || !heroRelease) return;
+  const text = version ? `Free on App Store · Version ${version} · iOS 17+` : heroMeta?.dataset?.iosRelease;
+  if (text) heroRelease.replaceChildren(document.createTextNode(text));
+};
+syncIosHeroRelease(null);
 // The generated links also work without JavaScript. While refreshing their destinations,
 // send early clicks to the release information instead of an installer that may be stale.
 directDownloads.forEach(anchor => { anchor.href = '/download/#mac'; });
 if (currentDownload) currentDownload.href = '#release-state';
+const needsConfig = Boolean(
+  directDownloads.length ||
+  releaseAction ||
+  releaseDetails ||
+  document.querySelector('#release-state') ||
+  heroRelease ||
+  document.querySelector('#contribution-form') ||
+  document.querySelector('#access-form')
+);
 // Say so when the check is slow. A quick check never changes the label.
-const slowCheck = currentDownload ? setTimeout(() => { currentDownload.textContent = 'Checking release…'; }, 400) : 0;
+const slowCheck = currentDownload && needsConfig && !isAndroidApp ? setTimeout(() => { currentDownload.textContent = 'Checking release…'; }, 400) : 0;
 const configController=new AbortController();
-const configTimeout=setTimeout(()=>configController.abort(),8000);
-const configLoad=isAndroidApp ? Promise.resolve(null) : fetch('/config.json',{cache:'no-store',signal:configController.signal}).then(async response=>{
+const configTimeout=needsConfig && !isAndroidApp ? setTimeout(()=>configController.abort(),8000) : 0;
+const configLoad=(isAndroidApp || !needsConfig) ? Promise.resolve(null) : fetch('/config.json',{cache:'no-store',signal:configController.signal}).then(async response=>{
   if(!response.ok)throw new Error('Configuration unavailable');
   const loaded=await response.json();
   if (typeof loaded?.release?.ready !== 'boolean' || typeof loaded?.release?.notarized !== 'boolean' ||
@@ -201,7 +258,7 @@ const configLoad=isAndroidApp ? Promise.resolve(null) : fetch('/config.json',{ca
     }
   } else {
     directDownloads.forEach(anchor => { anchor.textContent = 'Check Mac availability'; });
-    document.querySelector('#hero-release')?.replaceChildren(document.createTextNode('Check the download page for the Mac release.'));
+    heroRelease?.replaceChildren(document.createTextNode('Check the download page for the Mac release.'));
     brewRows.forEach(row => row.setAttribute('hidden', ''));
     document.querySelector('#hero-release-chip')?.setAttribute('hidden', '');
     document.querySelector('#release-state')?.replaceChildren(document.createTextNode('Release validation in progress'));
@@ -210,11 +267,14 @@ const configLoad=isAndroidApp ? Promise.resolve(null) : fetch('/config.json',{ca
     if (releaseDetails) releaseDetails.hidden = true;
     releaseAction?.replaceChildren();
   }
+  if (config.mobileRelease?.ready === true && config.mobileRelease?.version) {
+    syncIosHeroRelease(config.mobileRelease.version);
+  }
   return config;
 }).catch(()=>{
   config=null;
   directDownloads.forEach(anchor => { anchor.textContent = 'Check Mac availability'; });
-  document.querySelector('#hero-release')?.replaceChildren(document.createTextNode('Check the download page for the Mac release.'));
+  heroRelease?.replaceChildren(document.createTextNode('Check the download page for the Mac release.'));
   brewRows.forEach(row => row.setAttribute('hidden', ''));
   document.querySelector('#hero-release-chip')?.setAttribute('hidden', '');
   document.querySelector('#release-state')?.replaceChildren(document.createTextNode('Release status unavailable'));
@@ -307,7 +367,7 @@ accessForm?.addEventListener('submit',event=>{
   event.preventDefault();
   if(!accessEmail||!accessState)return;
   accessState.classList.remove('error');
-  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(accessEmail.value).trim())){
+  if(!EMAIL_RE.test(String(accessEmail.value).trim())){
     accessState.textContent='Enter an email address, for example name@example.com.';
     accessState.classList.add('error');accessEmail.setAttribute('aria-invalid','true');accessEmail.focus();return;
   }
@@ -352,7 +412,7 @@ if (feedbackForm) {
       feedbackMessage.focus();
       return;
     }
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    if (email && !EMAIL_RE.test(email)) {
       feedbackState.textContent = 'Enter a valid email address, or leave it blank.';
       feedbackState.classList.add('error');
       feedbackEmail?.setAttribute('aria-invalid', 'true');
@@ -376,7 +436,7 @@ if (feedbackForm) {
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        feedbackState.textContent = result.message || (isAndroidApp ? 'Could not send feedback right now. Please try again or email hello@pulsarcampaigns.app.' : 'Could not send feedback right now. Please try again or use the GitHub issue tracker below.');
+        feedbackState.textContent = result.message || (isAndroidApp ? 'Could not send feedback right now. Please try again or email support@editwitharya.app.' : 'Could not send feedback right now. Please try again or use the GitHub issue tracker below.');
         feedbackState.classList.add('error');
         return;
       }
@@ -385,7 +445,7 @@ if (feedbackForm) {
         ? `Thanks. Your feedback was sent (reference ${result.id}).`
         : 'Thanks. Your feedback was sent.';
     } catch {
-      feedbackState.textContent = isAndroidApp ? 'Could not reach the feedback server. Please try again or email hello@pulsarcampaigns.app.' : 'Could not reach the feedback server. Please try again or use the GitHub issue tracker below.';
+      feedbackState.textContent = isAndroidApp ? 'Could not reach the feedback server. Please try again or email support@editwitharya.app.' : 'Could not reach the feedback server. Please try again or use the GitHub issue tracker below.';
       feedbackState.classList.add('error');
     } finally {
       feedbackSubmit.disabled = false;
@@ -412,15 +472,7 @@ if (railLinks.length && typeof IntersectionObserver === 'function') {
 
 // Privacy-preserving device detection in memory only (no storage, cookies or network calls).
 // Highlights the matching edition on /download/ and prioritizes the right primary CTA for iPad and non-Mac visitors.
-if (!isAndroidApp && typeof navigator !== 'undefined' && document.documentElement?.dataset) {
-  const ua = String(navigator.userAgent || '');
-  const plat = String(navigator.platform || '');
-  const touch = Number(navigator.maxTouchPoints || 0);
-  const visitorPlatform = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && touch > 1)
-    ? 'ios'
-    : /Mac/i.test(plat) || /Macintosh|Mac OS X/i.test(ua)
-      ? 'mac'
-      : 'other';
+if (visitorPlatform && document.documentElement?.dataset) {
   document.documentElement.dataset.visitorPlatform = visitorPlatform;
   const preferredEdition = visitorPlatform === 'ios' ? 'ios' : visitorPlatform === 'mac' ? 'mac' : 'browser';
   const editionHeading = document.querySelector(`[data-edition="${preferredEdition}"]`);
@@ -524,6 +576,17 @@ if (isAndroidApp) {
         document.createTextNode(', choose a format and destination, and check the available space. Exports check every media file used on the timeline or in compositions, while unused files in Media do not block an export. Wait for export to finish before closing Arya or moving the file.'),
       );
     }
+    const purchasesHeading = document.getElementById('purchases');
+    if (purchasesHeading) {
+      document.querySelector('.article-aside a[href="#purchases"]')?.remove?.();
+      let cursor = purchasesHeading.nextElementSibling;
+      while (cursor && cursor.tagName !== 'H2') {
+        const next = cursor.nextElementSibling;
+        cursor.remove?.();
+        cursor = next;
+      }
+      purchasesHeading.remove?.();
+    }
     const contactHeading = document.getElementById('contact');
     if (contactHeading) {
       contactHeading.textContent = 'Email support';
@@ -532,8 +595,8 @@ if (isAndroidApp) {
       const contactCopy = contactHeading.nextElementSibling;
       if (contactCopy) {
         const mail = document.createElement('a');
-        mail.setAttribute('href', 'mailto:hello@pulsarcampaigns.app');
-        mail.textContent = 'hello@pulsarcampaigns.app';
+        mail.setAttribute('href', 'mailto:support@editwitharya.app');
+        mail.textContent = 'support@editwitharya.app';
         contactCopy.replaceChildren(
           document.createTextNode('Need direct help? Email '),
           mail,

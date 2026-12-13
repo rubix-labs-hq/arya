@@ -19,9 +19,13 @@ static _Thread_local const char *failed_operation;
 const char *arya_project_io_error_operation(void) { return failed_operation; }
 static int failure(const char *operation) { failed_operation = operation; return -1; }
 static int invalid(void) { errno = EINVAL; return failure("verify project metadata equality and limits"); }
-// iOS, and macOS in iCloud-synced folders, mark documents with UF_TRACKED for document-ID tracking,
-// including files this code just created. It changes no access rights, so it is the one flag allowed.
-static int unsupported_flags(const struct stat *info) { return (info->st_flags & ~(uint32_t)UF_TRACKED) != 0; }
+// Allow benign metadata/storage flags (UF_TRACKED, UF_COMPRESSED, UF_NODUMP, UF_HIDDEN)
+// while rejecting security- or integrity-altering flags (immutable, append-only, opaque,
+// datavault, and all superuser/system SF_* flags).
+static int unsupported_flags(const struct stat *info) {
+    const uint32_t rejected = (uint32_t)(UF_IMMUTABLE | UF_APPEND | UF_OPAQUE | UF_DATAVAULT) | ~(uint32_t)UF_SETTABLE;
+    return (info->st_flags & rejected) != 0;
+}
 static acl_t get_acl(int fd) {
     acl_t acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
     if (!acl && errno == ENOENT) {
@@ -303,6 +307,15 @@ int arya_copy_project_metadata(int original_fd, int staged_fd) {
         unsupported_flags(&staged) || (staged.st_mode & 07000) ||
         (staged.st_mode & 0777) != (original.st_mode & 0777)) { invalid(); goto done; }
 #if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+    int original_class = fcntl(original_fd, F_GETPROTECTIONCLASS);
+    if (original_class >= 0) {
+        int staged_class = fcntl(staged_fd, F_GETPROTECTIONCLASS);
+        if (staged_class >= 0 && original_class != staged_class &&
+            fcntl(staged_fd, F_SETPROTECTIONCLASS, original_class) < 0) {
+            failure("fcntl set staged Data Protection class");
+            goto done;
+        }
+    }
     if (verify_protection_class(original_fd, staged_fd)) goto done;
 #endif
     result = 0;

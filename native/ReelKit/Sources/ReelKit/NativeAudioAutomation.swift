@@ -307,7 +307,7 @@ enum NativeAudioAutomation {
                                                validationCheckpoint: (@Sendable (Int) -> Void)? = nil) throws -> Double {
         try Task.checkCancellation()
         guard (1...2).contains(audio.count), !audio[0].isEmpty,
-              audio.allSatisfy({ $0.count == audio[0].count }), (1...192000).contains(rate), from.isFinite, from >= 0,
+              audio.allSatisfy({ $0.count == audio[0].count }), (1...192000).contains(rate), from.isFinite, from >= 0, from <= 86_400,
               audio[0].count <= 172_800_000, (from + Double(audio[0].count) / Double(rate)).isFinite else {
             throw ReelBackend.APIError("The true-peak verifier needs a bounded, finite, equal-channel signal.")
         }
@@ -348,7 +348,7 @@ enum NativeAudioAutomation {
                       ceiling: (Double) -> Double, lookahead: (Double) -> Double, release: (Double) -> Double,
                       refinementCheckpoint: (@Sendable (Int) -> Void)? = nil) throws {
         try Task.checkCancellation()
-        guard (1...2).contains(audio.count), rate > 0, rate <= 192000, from.isFinite, from >= 0,
+        guard (1...2).contains(audio.count), rate > 0, rate <= 192000, from.isFinite, from >= 0, from <= 86_400,
               audio.allSatisfy({ $0.count == audio[0].count }) else { throw ReelBackend.APIError("The limiter needs equal mono or stereo channels and a finite sample rate and origin.") }
         let count = audio[0].count
         guard count > 0 else { return }
@@ -448,7 +448,7 @@ enum NativeAudioAutomation {
     static func verifyLimited(_ audio: [[Float]], rate: Int, from: Double, ceiling: (Double) -> Double) throws {
         try Task.checkCancellation()
         guard (1...2).contains(audio.count), !audio[0].isEmpty,
-              audio.allSatisfy({ $0.count == audio[0].count }), rate > 0, from.isFinite, from >= 0 else { throw ReelBackend.APIError("The true-peak verifier needs a finite, equal-channel signal.") }
+              audio.allSatisfy({ $0.count == audio[0].count }), rate > 0, from.isFinite, from >= 0, from <= 86_400 else { throw ReelBackend.APIError("The true-peak verifier needs a finite, equal-channel signal.") }
         let ratio = try peakRatio(audio, rate: rate, from: from, ceiling: ceiling)
         guard ratio.isFinite, ratio <= 1.000001 else { throw ReelBackend.APIError("The native true-peak limiter invariant failed. The audio result was discarded.") }
     }
@@ -456,7 +456,7 @@ enum NativeAudioAutomation {
     static func peakRatio(_ audio: [[Float]], rate: Int, from: Double, ceiling: (Double) -> Double) throws -> Double {
         try Task.checkCancellation()
         guard (1...2).contains(audio.count), !audio[0].isEmpty,
-              audio.allSatisfy({ $0.count == audio[0].count }), (1...192000).contains(rate), from.isFinite, from >= 0,
+              audio.allSatisfy({ $0.count == audio[0].count }), (1...192000).contains(rate), from.isFinite, from >= 0, from <= 86_400,
               audio[0].count <= 172_800_000, (from + Double(audio[0].count) / Double(rate)).isFinite else {
             throw ReelBackend.APIError("The true-peak verifier needs a bounded, finite, equal-channel signal.")
         }
@@ -505,8 +505,13 @@ enum NativeAudioAutomation {
     static func reverb(_ audio: inout [[Float]], rate: Int, from: Double, changingKernel: Bool, corners: [Double] = [],
                        size: (Double) -> Double, decay: (Double) -> Double, predelay: (Double) -> Double, mix: (Double) -> Double,
                        impulse: (Double, Double) throws -> [[Float]]) throws {
+        guard !audio.isEmpty, (1...192000).contains(rate), from.isFinite, from >= 0, from <= 86_400,
+              audio.allSatisfy({ $0.count == audio[0].count }) else {
+            throw ReelBackend.APIError("Reverb requires a bounded finite start time, valid sample rate, and equal channels.")
+        }
         let count = audio[0].count
         guard count > 0 else { return }
+        guard count <= 172_800_000 else { throw ReelBackend.APIError("Reverb exceeds its supported sample range.") }
         func kernel(_ time: Double) throws -> [[Float]] {
             var result = try impulse(size(time), decay(time))
             var energy = 0.0
@@ -529,8 +534,9 @@ enum NativeAudioAutomation {
         } else {
             // Each output segment has complete causal IR history for both bounding kernels.
             // Crossfades use absolute time, so partial render ranges retain the same controls.
-            let start = floor(from / reverbStep) * reverbStep, finish = ceil((from + Double(count) / Double(rate)) / reverbStep) * reverbStep
-            var times = Set(corners.filter { $0 >= start && $0 <= finish }.map { time in
+            let start = floor(from / reverbStep) * reverbStep
+            let finish = max(start + reverbStep, ceil((from + Double(count) / Double(rate)) / reverbStep) * reverbStep)
+            var times = Set(corners.filter { $0.isFinite && $0 >= start && $0 <= finish }.map { time in
                 let grid = (time / reverbStep).rounded() * reverbStep
                 return abs(time - grid) < 1e-9 ? grid : time
             })
@@ -538,7 +544,10 @@ enum NativeAudioAutomation {
                 if index % 8192 == 0 { try Task.checkCancellation() }
                 times.insert(time)
             }
+            times.insert(start)
+            times.insert(finish)
             let anchors = times.sorted()
+            guard !anchors.isEmpty else { return }
             var index = anchors.lastIndex(where: { $0 <= from }) ?? 0
             var anchor = anchors[index], left = try kernel(anchors[index])
             var begin = 0
@@ -548,8 +557,17 @@ enum NativeAudioAutomation {
                 let previous = index
                 while index + 1 < anchors.count && anchors[index + 1] <= sampleTime { index += 1 }
                 if index != previous { anchor = anchors[index]; left = try kernel(anchor) }
+                guard index + 1 < anchors.count else {
+                    for ch in audio.indices {
+                        let tail = try convolveRange(audio[ch], left[ch], range: begin..<count)
+                        for i in begin..<count { wet[ch][i] = tail[i - begin] }
+                    }
+                    break
+                }
                 let next = anchors[index + 1]
-                let end = min(count, max(begin + 1, Int(ceil((next - from) * Double(rate) - 1e-8))))
+                let rawEnd = ceil((next - from) * Double(rate) - 1e-8)
+                let end = Int(min(Double(count), max(Double(begin + 1), rawEnd.isFinite ? rawEnd : Double(count))))
+                let span = max(1e-9, next - anchor)
                 let equal = size(anchor) == size(next) && decay(anchor) == decay(next)
                 let right = try (equal ? left : kernel(next))
                 for ch in audio.indices {
@@ -557,7 +575,7 @@ enum NativeAudioAutomation {
                     let b = try (equal ? a : convolveRange(audio[ch], right[ch], range: begin..<end))
                     for i in begin..<end {
                         if i % 8192 == 0 { try Task.checkCancellation() }
-                        let fraction = Float(max(0, min(1, (from + Double(i) / Double(rate) - anchor) / (next - anchor))))
+                        let fraction = Float(max(0, min(1, (from + Double(i) / Double(rate) - anchor) / span)))
                         wet[ch][i] = a[i - begin] * (1 - fraction) + b[i - begin] * fraction
                     }
                 }
@@ -566,8 +584,10 @@ enum NativeAudioAutomation {
         }
         for ch in audio.indices { for i in 0..<count {
             if i % 8192 == 0 { try Task.checkCancellation() }
-            let time = from + Double(i) / Double(rate), amount = Float(max(0, min(1, mix(time))))
-            let read = Double(i) - max(0, min(250, predelay(time))) / 1000 * Double(rate)
+            let time = from + Double(i) / Double(rate)
+            let rawMix = mix(time), amount = Float(rawMix.isFinite ? max(0, min(1, rawMix)) : 0)
+            let rawPredelay = predelay(time), clampedPredelay = rawPredelay.isFinite ? max(0, min(250, rawPredelay)) : 0
+            let read = Double(i) - clampedPredelay / 1000 * Double(rate)
             let at = Int(floor(read)), fraction = Float(read - Double(at))
             let delayed = at >= 0 ? wet[ch][at] + (wet[ch][min(count - 1, at + 1)] - wet[ch][at]) * fraction : 0
             audio[ch][i] = audio[ch][i] * (1 - amount) + delayed * amount

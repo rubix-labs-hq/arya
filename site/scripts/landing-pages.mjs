@@ -29,6 +29,7 @@ export function landingPages({
   const minimumOS = esc(config.release.minimumOS);
   const architectures = esc(config.release.architectures);
   const size = config.release.size ? esc(config.release.size) : '';
+  const storeLabel = scope.macVersion ? 'App Store for iPhone, iPad and Mac' : 'App Store for iPhone and iPad';
   const macButton = (label = 'Download Arya for Mac', style = '', placement = null) =>
     releaseReady && releaseURL
       ? `<a class="button${style ? ` ${style}` : ''}"${placement ? ` data-placement="${placement}"` : ''} href="${esc(releaseURL)}" data-direct-download>${label}</a>`
@@ -50,7 +51,8 @@ export function landingPages({
   const nativeFigure = id => {
     const item = shot(id);
     if (!item) return '';
-    return `<figure class="landing-figure"><a class="figure-link" href="${item.src}"><img src="${item.src}" alt="${item.alt}" width="${item.width}" height="${item.height}" loading="lazy" decoding="async"></a><figcaption><span class="plate-label">${item.label}</span> ${item.caption || item.alt}${pictured(item)}</figcaption></figure>`;
+    const caption = item.caption ? ` ${item.caption}` : '';
+    return `<figure class="landing-figure"><a class="figure-link" href="${item.src}"><img src="${item.src}" alt="${item.alt}" width="${item.width}" height="${item.height}" loading="lazy" decoding="async"></a><figcaption><span class="plate-label">${item.label}</span>${caption}${pictured(item)}</figcaption></figure>`;
   };
   const browserFigure = (id, label = 'Browser editor') => {
     const item = figures[id];
@@ -92,18 +94,19 @@ ${note ? `<p class="landing-cta-note">${note}</p>` : ''}
     releaseReady ? `macOS ${minimumOS.replace(/^macOS\s*/i, '')}+ · Free direct download` : 'macOS · Release status',
     'Free, open-source video editor for <em>Mac.</em>',
     'Cut on a magnetic multitrack timeline, grade with color nodes and live scopes, animate keyframes and expressions, mix audio to LUFS and export with no watermarks or subscriptions.',
-    `${macButton('Download Arya for Mac', '', 'site-mac-hero')}${iosButton('site-mac', 'Also on iPhone & iPad', 'secondary')}${button('/install/', 'Installation guide', 'secondary')}`,
-    `${releaseReady ? `Arya ${version} · ${size ? `${size} ` : ''}signed & notarized universal DMG · ${minimumOS}+ · ` : ''}${trustLine}`,
+    `${macButton('Download Arya for Mac', '', 'site-mac-hero')}${iosButton('site-mac', 'Also on iPhone &amp; iPad', 'secondary')}${button('/install/', 'Installation guide', 'secondary')}`,
+    `${releaseReady ? `Arya ${version} · ${size ? `${size} ` : ''}signed &amp; notarized universal DMG · ${minimumOS}+ · ` : ''}${trustLine}`,
     releaseReady && publicSource ? brewRowMarkup({ placement: 'site-mac-hero' }) : ''
   ) + article([
     ['overview', 'Why Arya on Mac'],
-    ['tools', 'Editing, color, motion & audio'],
+    ['tools', 'Editing, color, motion &amp; audio'],
     ['assistant', 'Optional Ask Arya assistant'],
-    ['specs', 'Requirements & checksum'],
+    ['specs', 'Requirements &amp; checksum'],
     ['faq', 'Mac FAQ'],
   ], `
 <h2 id="overview">Native speed, local folders, no lock-in</h2>
 <p>Arya for Mac is built with SwiftUI and Metal so timeline scrubbing, live skimming and playback stay responsive on Apple silicon and Intel Macs. Every project lives in an ordinary folder you control, with no cloud lock-in, no account sign-in wall and no background analytics.</p>
+${mobileReady && scope.macVersion ? '<p><strong>Direct Mac vs Mac App Store.</strong> The direct download from this page includes every export format free and runs local CLI assistants; the Mac App Store build is sandboxed with automatic Apple updates.</p>' : ''}
 <ul>
 <li><strong>No watermarks or paywalls.</strong> The direct Mac download exports every supported format free, including ProRes 422, 422 HQ and 4444, PNG sequences, H.264, HEVC, WAV and AAC.</li>
 <li><strong>Magnetic or freeform timeline.</strong> Toggle the magnetic timeline on to close gaps automatically, or turn it off for traditional track placement. Blade, ripple, roll, slip, slide, nested compositions and 9-angle multicam are built in.</li>
@@ -137,7 +140,7 @@ ${ctaBand(
   releaseReady
     ? `Download Arya ${version} for Mac (${minimumOS}+, ${architectures}). Free, notarized and MIT licensed.`
     : 'Check Mac availability and explore the browser editor.',
-  `${macButton('Download Arya for Mac', '', 'site-mac-closing')}${button('/download/', 'All downloads & checksums', 'secondary')}`,
+  `${macButton('Download Arya for Mac', '', 'site-mac-closing')}${button('/download/', 'All downloads &amp; checksums', 'secondary')}`,
   browserEditor ? `Not on a Mac right now? <a data-placement="site-mac-closing" href="${browserEditor}">Open the browser editor</a> in Chrome or Edge. ${assistantCopy.hostedLimit}` : ''
 )}`);
 
@@ -153,7 +156,7 @@ ${ctaBand(
     ['Does the AI assistant work on iPhone and iPad?', 'Yes. Sign in with ChatGPT, add your own Anthropic API key, or connect to Arya on your Mac over HTTPS to use Claude Code, Codex or Google Antigravity.'],
   ];
   const iosBody = hero(
-    mobileReady ? `iOS 17+ & iPadOS 17+ · App Store v${esc(mobileVersion)}` : 'iPhone & iPad',
+    mobileReady ? `iOS 17+ &amp; iPadOS 17+ · App Store v${esc(mobileVersion)}` : 'iPhone &amp; iPad',
     'Free video editor for <em>iPhone &amp; iPad.</em>',
     pro
       ? 'Full timeline editing, color grading, motion graphics, audio mixing and captions in one native app. Editing and 1080p export are free with no watermark, ads or account.'
@@ -163,11 +166,11 @@ ${ctaBand(
       ? `Arya ${esc(mobileVersion)} · Requires iOS 17 or iPadOS 17+ · ${pro ? proCopy.short : 'No watermark · No ads · No account'}`
       : 'Check the download page for App Store release status.'
   ) + article([
-    ['overview', 'Made for touch & iPad'],
-    ['pricing', pro ? 'Free tier & Arya Pro' : 'Free editing'],
+    ['overview', 'Made for touch &amp; iPad'],
+    ['pricing', pro ? 'Free tier &amp; Arya Pro' : 'Free editing'],
     ['assistant', 'Ask Arya on mobile'],
     ['files', 'Shared projects with Mac'],
-    ['faq', 'iPhone & iPad FAQ'],
+    ['faq', 'iPhone &amp; iPad FAQ'],
   ], `
 <h2 id="overview">Desktop editing tools, built natively for iPhone and iPad</h2>
 <p>Arya brings a native SwiftUI and Metal editor to iPhone and iPad with multitrack timeline controls, local Files storage and no watermarks, ads or accounts.</p>
@@ -179,6 +182,15 @@ ${ctaBand(
 ${mobileReady ? nativeFigure('iphone-edit') : ''}
 <h2 id="pricing">${pro ? 'Free to edit and export, with Arya Pro for 4K, ProRes and HDR' : 'Free editing with no watermarks'}</h2>
 ${pro ? `<p>${proCopy.free} ${proCopy.adds}</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Free tier and Arya Pro comparison"><table><thead><tr><th scope="col">Capability</th><th scope="col">Free</th><th scope="col">Arya Pro</th></tr></thead><tbody>
+<tr><th scope="row">Timeline, color, motion, audio &amp; captions</th><td>Included</td><td>Included</td></tr>
+<tr><th scope="row">Watermark, ads &amp; account</th><td>None</td><td>None</td></tr>
+<tr><th scope="row">Ask Arya AI (your own account)</th><td>Included</td><td>Included</td></tr>
+<tr><th scope="row">Export resolution</th><td>Up to 1080p</td><td>4K and up to 8K</td></tr>
+<tr><th scope="row">Apple ProRes (422, 422 HQ, 4444)</th><td>Not included</td><td>Included</td></tr>
+<tr><th scope="row">HDR delivery (HDR10 PQ &amp; HLG)</th><td>Not included</td><td>Included</td></tr>
+<tr><th scope="row">Plans</th><td>Free download</td><td>Monthly, yearly (1-week free trial) or lifetime in the app</td></tr>
+</tbody></table></div>
 <p>${[scope.universal, proCopy.plans].filter(Boolean).join(' ')}</p>
 <p>${proCopy.early} ${proCopy.direct}</p>` : `<p>Editing and export on iPhone and iPad stay free with no watermarks, ads or account required.</p>`}
 ${mobileReady ? nativeFigure('ipad-color-inspector') : ''}
@@ -209,8 +221,8 @@ ${ctaBand(
     'Ask Arya · Bring your own AI account',
     'An AI video editor where <em>every edit stays editable.</em>',
     'Select clips, a title or a range and describe what should change. Ask Arya inspects your timeline, transcript and rendered frames, makes non-destructive edits with a receipt and lets you adjust or undo every move.',
-    `${macButton('Download Arya for Mac', '', 'site-ai-editor-hero')}${iosButton('site-ai-editor', 'App Store for iPhone & iPad', 'secondary')}${button('/install/#accounts', 'Assistant setup guide', 'secondary')}`,
-    'No AI credit markup · Works with ChatGPT, Claude Code, Codex, Antigravity & Anthropic API · Always optional'
+    `${macButton('Download Arya for Mac', '', 'site-ai-editor-hero')}${iosButton('site-ai-editor', storeLabel, 'secondary hero-ios')}${button('/install/#accounts', 'Assistant setup guide', 'secondary')}`,
+    'No AI credit markup · Works with ChatGPT, Claude Code, Codex, Antigravity &amp; Anthropic API · Always optional'
   ) + article([
     ['how-it-works', 'How Ask Arya works'],
     ['byok', 'Bring your own AI account'],
@@ -242,7 +254,7 @@ ${faq(aiFaq)}
 ${ctaBand(
   'Try Ask Arya on your next edit.',
   'Download Arya free and connect your own AI account whenever you want help on the timeline.',
-  `${macButton('Download Arya for Mac', '', 'site-ai-editor-closing')}${iosButton('site-ai-editor-closing', 'Download on the App Store', 'secondary')}${button('/install/#accounts', 'Setup guide', 'secondary')}`
+  `${macButton('Download Arya for Mac', '', 'site-ai-editor-closing')}${iosButton('site-ai-editor-closing', 'Download on the App Store', 'secondary closing-ios')}${button('/install/#accounts', 'Setup guide', 'secondary')}`
 )}`);
 
   // 4. /compare/ - Compare Arya & Switch from Final Cut, Resolve, Premiere, CapCut, Opus Clip
@@ -257,17 +269,17 @@ ${ctaBand(
       : `Yes. Download Arya free for Mac${mobileReady ? ' or iPhone and iPad' : ''} with no account required.`],
   ];
   const compareBody = hero(
-    'Compare & switch',
+    'Compare &amp; switch',
     'How Arya compares, and <em>what carries over.</em>',
     'How Arya fits beside Final Cut Pro, DaVinci Resolve, Premiere Pro, After Effects, CapCut and Opus Clip, including what imports cleanly and what Arya does not do yet.',
-    `${macButton('Download Arya for Mac', '', 'site-compare-hero')}${iosButton('site-compare', 'App Store for iPhone & iPad', 'secondary')}${browserButton('Try browser editor', 'secondary', 'site-compare-hero')}`,
+    `${macButton('Download Arya for Mac', '', 'site-compare-hero')}${iosButton('site-compare', storeLabel, 'secondary hero-ios')}${browserButton('Try browser editor', 'secondary', 'site-compare-hero')}`,
     `${trustLine}${browserEditor ? ` · ${assistantCopy.hostedLimit}` : ''}`
   ) + article([
     ['at-a-glance', 'At a glance'],
     ['final-cut', 'From Final Cut Pro'],
     ['resolve', 'From DaVinci Resolve'],
-    ['premiere-ae', 'From Premiere & After Effects'],
-    ['capcut-opus', 'From CapCut & Opus Clip'],
+    ['premiere-ae', 'From Premiere &amp; After Effects'],
+    ['capcut-opus', 'From CapCut &amp; Opus Clip'],
     ['faq', 'Switching FAQ'],
   ], `
 <h2 id="at-a-glance">What sets Arya apart</h2>
@@ -295,7 +307,7 @@ ${faq(compareFaq)}
 ${ctaBand(
   'Test Arya on your next project.',
   'Export an FCPXML or OTIO from your current editor, or drop clips straight into Arya with no account needed.',
-  `${macButton('Download Arya for Mac', '', 'site-compare-closing')}${iosButton('site-compare-closing', 'Download on the App Store', 'secondary')}${browserButton('Open browser editor', 'secondary', 'site-compare-closing')}`,
+  `${macButton('Download Arya for Mac', '', 'site-compare-closing')}${iosButton('site-compare-closing', 'Download on the App Store', 'secondary closing-ios')}${browserButton('Open browser editor', 'secondary', 'site-compare-closing')}`,
   browserEditor ? assistantCopy.hostedLimit : ''
 )}`);
 
@@ -307,17 +319,17 @@ ${ctaBand(
     ['Do short suggestion scores predict views?', 'No. Passage suggestions quote the transcript lines they come from, and their scores rank structure only. They do not predict views.'],
   ];
   const shortsBody = hero(
-    'Shorts, captions & local transcription',
+    'Shorts, captions &amp; local transcription',
     'Cut long recordings into <em>editable shorts.</em>',
     'Transcribe speech locally, find passages by topic or duration, reframe into 9:16, 1:1 or 16:9 compositions and style captions, without watermarks, cloud queues or monthly credit limits.',
-    `${macButton('Download Arya for Mac', '', 'site-shorts-hero')}${iosButton('site-shorts', 'App Store for iPhone & iPad', 'secondary')}`,
-    `Mac${mobileReady ? ', iPhone, iPad' : ''} & local browser editor · On-device speech transcription · No watermark`
+    `${macButton('Download Arya for Mac', '', 'site-shorts-hero')}${iosButton('site-shorts', storeLabel, 'secondary hero-ios')}`,
+    `Mac${mobileReady ? ', iPhone, iPad' : ''} &amp; local browser editor · On-device speech transcription · No watermark`
   ) + article([
     ['workflow', 'From long video to shorts'],
-    ['captions', 'Four caption styles & SRT'],
-    ['reframe', 'Reframing & tracking'],
+    ['captions', 'Four caption styles &amp; SRT'],
+    ['reframe', 'Reframing &amp; tracking'],
     ['local', 'Runs on your device'],
-    ['faq', 'Shorts & captions FAQ'],
+    ['faq', 'Shorts &amp; captions FAQ'],
   ], `
 <h2 id="workflow">Every short stays an editable timeline composition</h2>
 <p>Arya turns each selected passage into its own editable 9:16, 1:1 or 16:9 composition with linked audio, color grades, titles and captions you can adjust down to the frame.</p>
@@ -344,7 +356,7 @@ ${faq(shortsFaq)}
 ${ctaBand(
   'Cut your next batch of shorts locally.',
   'Download Arya free with no watermarks, no ads and no export credit caps.',
-  `${macButton('Download Arya for Mac', '', 'site-shorts-closing')}${iosButton('site-shorts-closing', 'Download on the App Store', 'secondary')}${button('/download/', 'All downloads', 'secondary')}`
+  `${macButton('Download Arya for Mac', '', 'site-shorts-closing')}${iosButton('site-shorts-closing', 'Download on the App Store', 'secondary closing-ios')}${button('/download/', 'All downloads', 'secondary')}`
 )}`);
 
   // 6. /figma/ - Figma to Video
@@ -358,11 +370,11 @@ ${ctaBand(
     'Figma to video',
     'Bring Figma frames in as <em>editable video layers.</em>',
     'Import frames from Figma into Arya as live vector text, shapes and nested layers. Turn two frames into Smart Animate transitions, refine motion curves and export up to ProRes 4444 or PNG sequences.',
-    `${macButton('Download Arya for Mac', '', 'site-figma-hero')}${iosButton('site-figma', 'App Store for iPhone & iPad', 'secondary')}`,
-    `Mac${mobileReady ? ', iPhone, iPad' : ''} & local browser editor · Personal access token or Figma MCP · Local token storage`
+    `${macButton('Download Arya for Mac', '', 'site-figma-hero')}${iosButton('site-figma', storeLabel, 'secondary hero-ios')}`,
+    `Mac${mobileReady ? ', iPhone, iPad' : ''} &amp; local browser editor · Personal access token or Figma MCP · Local token storage`
   ) + article([
     ['how-it-works', 'Import Figma frames'],
-    ['smart-animate', 'Smart Animate & motion curves'],
+    ['smart-animate', 'Smart Animate &amp; motion curves'],
     ['layers', 'Editable layers vs images'],
     ['setup', 'Private local connection'],
     ['faq', 'Figma to video FAQ'],
@@ -394,7 +406,7 @@ ${faq(figmaFaq)}
 ${ctaBand(
   'Animate your Figma designs in Arya.',
   'Download Arya free and turn your frames into crisp, editable motion graphics.',
-  `${macButton('Download Arya for Mac', '', 'site-figma-closing')}${iosButton('site-figma-closing', 'Download on the App Store', 'secondary')}${button('/install/', 'Installation guide', 'secondary')}`
+  `${macButton('Download Arya for Mac', '', 'site-figma-closing')}${iosButton('site-figma-closing', 'Download on the App Store', 'secondary closing-ios')}${button('/install/', 'Installation guide', 'secondary')}`
 )}`);
 
   return [

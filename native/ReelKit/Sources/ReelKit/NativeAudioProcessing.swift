@@ -1,7 +1,8 @@
 import Accelerate
 import AVFoundation
-import Foundation
 import CoreFoundation
+import Darwin
+import Foundation
 
 public enum NativeAudioProcessing {
     public struct PCM: Sendable {
@@ -235,32 +236,87 @@ public enum NativeAudioProcessing {
         guard seconds <= 3600, bytes <= Double(limit) else { throw ReelBackend.APIError(String(format: "This audio range needs about %.0f MB of processing memory; this device's budget is %.0f MB. Select a shorter source or range.", bytes / 1048576, Double(limit) / 1048576)) }
     }
 
+    static func validateSourceMemory(_ file: URL, rate: Int = 48000, channels: Int = 2, limit: UInt64 = NativeAudioMixer.memoryLimitBytes) async throws -> Double {
+        try Task.checkCancellation()
+        let asset = AVURLAsset(url: file)
+        guard try await asset.loadTracks(withMediaType: .audio).first != nil else {
+            throw ReelBackend.APIError("\(file.lastPathComponent) has no audio.")
+        }
+        let assetDuration = try await asset.load(.duration)
+        try Task.checkCancellation()
+        guard assetDuration.isNumeric, assetDuration.epoch == 0, assetDuration.seconds.isFinite, assetDuration.seconds > 0 else {
+            throw ReelBackend.APIError("The audio source has no finite asset duration.")
+        }
+        try validateMemory(seconds: assetDuration.seconds, rate: rate, channels: channels, limit: limit)
+        return assetDuration.seconds
+    }
+
+    private static func writeWAVStaged(
+        to file: URL,
+        header: Data,
+        totalFrames: Int,
+        bytesPerFrame: Int,
+        encodeChunk: (_ startFrame: Int, _ endFrame: Int, _ buffer: inout [UInt8]) throws -> Int
+    ) throws {
+        try Task.checkCancellation()
+        let parent = file.deletingLastPathComponent()
+        let stage = parent.appendingPathComponent(".\(file.lastPathComponent).\(UUID().uuidString.lowercased()).tmp")
+        let fd = stage.path.withCString { Darwin.open($0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600) }
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        var published = false
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer {
+            try? handle.close()
+            if !published { _ = stage.path.withCString { Darwin.unlink($0) } }
+        }
+        try handle.write(contentsOf: header)
+        let chunkByteTarget = 64 * 1024
+        let framesPerChunk = max(1, chunkByteTarget / max(1, bytesPerFrame))
+        var buffer = [UInt8](repeating: 0, count: framesPerChunk * bytesPerFrame)
+        var frame = 0
+        while frame < totalFrames {
+            try Task.checkCancellation()
+            let end = min(totalFrames, frame + framesPerChunk)
+            let byteCount = try encodeChunk(frame, end, &buffer)
+            if byteCount > 0 {
+                try buffer.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress else { return }
+                    try handle.write(contentsOf: Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: byteCount, deallocator: .none))
+                }
+            }
+            frame = end
+        }
+        try Task.checkCancellation()
+        try handle.close()
+        let renamed = stage.path.withCString { src in
+            file.path.withCString { dst in Darwin.rename(src, dst) }
+        }
+        guard renamed == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        published = true
+    }
+
     public static func write(_ pcm: PCM, to file: URL) throws {
         let channelCount = pcm.channels.count
-        guard pcm.count > 0, channelCount > 0, pcm.channels.allSatisfy({ $0.count == pcm.count }),
+        guard pcm.count > 0, channelCount > 0, pcm.rate > 0, pcm.rate <= 384_000,
+              pcm.channels.allSatisfy({ $0.count == pcm.count }),
               pcm.count <= Int(UInt32.max - 44) / (channelCount * 2) else {
             throw ReelBackend.APIError("The processed audio is empty or has uneven channels.")
         }
         let dataBytes = pcm.count * channelCount * 2
-        var out = MediaDerivatives.wavHeader(dataBytes: dataBytes, sampleRate: pcm.rate, channels: channelCount)
-        let headerSize = out.count
-        out.count = headerSize + dataBytes
-        try out.withUnsafeMutableBytes { raw in
-            guard let dst = raw.baseAddress?.assumingMemoryBound(to: UInt8.self).advanced(by: headerSize) else { return }
+        let header = MediaDerivatives.wavHeader(dataBytes: dataBytes, sampleRate: pcm.rate, channels: channelCount)
+        try writeWAVStaged(to: file, header: header, totalFrames: pcm.count, bytesPerFrame: channelCount * 2) { start, end, buffer in
             var offset = 0
-            for i in 0..<pcm.count {
-                if i % 8192 == 0 { try Task.checkCancellation() }
+            for i in start..<end {
                 for channel in pcm.channels {
                     let sample = channel[i].isFinite ? max(-1, min(1, channel[i])) : 0
                     let bits = UInt16(bitPattern: Int16((sample * (sample >= 0 ? 32767 : 32768)).rounded()))
-                    dst[offset] = UInt8(truncatingIfNeeded: bits)
-                    dst[offset + 1] = UInt8(truncatingIfNeeded: bits >> 8)
+                    buffer[offset] = UInt8(truncatingIfNeeded: bits)
+                    buffer[offset + 1] = UInt8(truncatingIfNeeded: bits >> 8)
                     offset += 2
                 }
             }
+            return offset
         }
-        try Task.checkCancellation()
-        try out.write(to: file, options: .atomic)
     }
 
     private static func float32WAVHeader(frames: Int, sampleRate: Int, channels: Int, dataBytes: Int) -> Data {
@@ -285,27 +341,22 @@ public enum NativeAudioProcessing {
             throw ReelBackend.APIError("The processed audio is empty, has uneven channels, or exceeds the WAV size limit.")
         }
         let dataBytes = pcm.count * channelCount * 4
-        var out = float32WAVHeader(frames: pcm.count, sampleRate: pcm.rate, channels: channelCount, dataBytes: dataBytes)
-        let headerSize = out.count
-        out.count = headerSize + dataBytes
-        try out.withUnsafeMutableBytes { raw in
-            guard let dst = raw.baseAddress?.assumingMemoryBound(to: UInt8.self).advanced(by: headerSize) else { return }
+        let header = float32WAVHeader(frames: pcm.count, sampleRate: pcm.rate, channels: channelCount, dataBytes: dataBytes)
+        try writeWAVStaged(to: file, header: header, totalFrames: pcm.count, bytesPerFrame: channelCount * 4) { start, end, buffer in
             var offset = 0
-            for i in 0..<pcm.count {
-                if i % 8192 == 0 { try Task.checkCancellation() }
+            for i in start..<end {
                 for channel in pcm.channels {
                     let sample: Float = channel[i].isFinite ? max(-1, min(1, channel[i])) : 0
                     let bits = sample.bitPattern
-                    dst[offset] = UInt8(truncatingIfNeeded: bits)
-                    dst[offset + 1] = UInt8(truncatingIfNeeded: bits >> 8)
-                    dst[offset + 2] = UInt8(truncatingIfNeeded: bits >> 16)
-                    dst[offset + 3] = UInt8(truncatingIfNeeded: bits >> 24)
+                    buffer[offset] = UInt8(truncatingIfNeeded: bits)
+                    buffer[offset + 1] = UInt8(truncatingIfNeeded: bits >> 8)
+                    buffer[offset + 2] = UInt8(truncatingIfNeeded: bits >> 16)
+                    buffer[offset + 3] = UInt8(truncatingIfNeeded: bits >> 24)
                     offset += 4
                 }
             }
+            return offset
         }
-        try Task.checkCancellation()
-        try out.write(to: file, options: .atomic)
     }
 
     /// Cleanup intermediates retain Float32 samples, including headroom above full scale.
@@ -315,27 +366,22 @@ public enum NativeAudioProcessing {
         guard pcm.count > 0, (1...2).contains(channelCount), (4000...192000).contains(pcm.rate),
               pcm.channels.allSatisfy({ $0.count == pcm.count }), pcm.count <= Int(UInt32.max - 50) / (channelCount * 4) else { throw ReelBackend.APIError("Cleanup needs equally sized mono or stereo channels within the WAV size limit.") }
         let dataBytes = pcm.count * channelCount * 4
-        var out = float32WAVHeader(frames: pcm.count, sampleRate: pcm.rate, channels: channelCount, dataBytes: dataBytes)
-        let headerSize = out.count
-        out.count = headerSize + dataBytes
-        try out.withUnsafeMutableBytes { raw in
-            guard let dst = raw.baseAddress?.assumingMemoryBound(to: UInt8.self).advanced(by: headerSize) else { return }
+        let header = float32WAVHeader(frames: pcm.count, sampleRate: pcm.rate, channels: channelCount, dataBytes: dataBytes)
+        try writeWAVStaged(to: file, header: header, totalFrames: pcm.count, bytesPerFrame: channelCount * 4) { start, end, buffer in
             var offset = 0
-            for i in 0..<pcm.count {
-                if i % 8192 == 0 { try Task.checkCancellation() }
+            for i in start..<end {
                 for channel in pcm.channels {
                     guard channel[i].isFinite else { throw ReelBackend.APIError("Cleanup contains a non-finite sample.") }
                     let bits = channel[i].bitPattern
-                    dst[offset] = UInt8(truncatingIfNeeded: bits)
-                    dst[offset + 1] = UInt8(truncatingIfNeeded: bits >> 8)
-                    dst[offset + 2] = UInt8(truncatingIfNeeded: bits >> 16)
-                    dst[offset + 3] = UInt8(truncatingIfNeeded: bits >> 24)
+                    buffer[offset] = UInt8(truncatingIfNeeded: bits)
+                    buffer[offset + 1] = UInt8(truncatingIfNeeded: bits >> 8)
+                    buffer[offset + 2] = UInt8(truncatingIfNeeded: bits >> 16)
+                    buffer[offset + 3] = UInt8(truncatingIfNeeded: bits >> 24)
                     offset += 4
                 }
             }
+            return offset
         }
-        try Task.checkCancellation()
-        try out.write(to: file, options: .atomic)
     }
 
     /// Cancels the worker and waits for it to stop before releasing its captured PCM.
@@ -430,6 +476,11 @@ public enum NativeAudioProcessing {
 
     public static func silence(_ pcm: PCM, noise: Double = -32, minimum: Double = 0.45) throws -> [[Double]] {
         try Task.checkCancellation()
+        guard pcm.rate > 0, pcm.rate <= 384_000, !pcm.channels.isEmpty,
+              pcm.channels.allSatisfy({ $0.count == pcm.count }) else {
+            throw ReelBackend.APIError("Silence analysis requires a positive sample rate and equally sized channels.")
+        }
+        guard pcm.count > 0 else { return [] }
         let hop = max(1, pcm.rate / 100)
         var ranges: [[Double]] = [], start: Int?
         for offset in stride(from: 0, to: pcm.count, by: hop) {
@@ -450,6 +501,11 @@ public enum NativeAudioProcessing {
 
     public static func beats(_ pcm: PCM) throws -> (times: [Double], bpm: Int?) {
         try Task.checkCancellation()
+        guard pcm.rate > 0, pcm.rate <= 384_000, !pcm.channels.isEmpty,
+              pcm.channels.allSatisfy({ $0.count == pcm.count }) else {
+            throw ReelBackend.APIError("Beat analysis requires a positive sample rate and equally sized channels.")
+        }
+        guard pcm.count > 0 else { return ([], nil) }
         let hop = max(1, Int(Double(pcm.rate) * 256 / 11025))
         var filter = Biquad.make("lowpass", fs: Double(pcm.rate), frequency: 180), envelope: [Double] = []
         var square = 0.0, n = 0
@@ -746,7 +802,11 @@ struct Biquad {
     static func make(_ type: String, fs: Double, freq: Double, gain: Double = 0, q: Double = 0.7071067811865476) -> Biquad { make(type, fs: fs, frequency: freq, q: q, gain: gain) }
     mutating func next(_ x: Double) -> Double { let y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y }
     static func make(_ type: String, fs: Double, frequency: Double, q: Double = 0.7071067811865476, gain: Double = 0) -> Biquad {
-        let w = 2 * Double.pi * max(10, min(fs * 0.49, frequency)) / fs, c = cos(w), s = sin(w), a = s / (2 * max(0.05, q)), A = pow(10, gain / 40)
+        guard fs.isFinite, fs > 0 else { return .identity }
+        let safeFreq = frequency.isFinite ? max(10, min(fs * 0.49, frequency)) : min(fs * 0.49, 1000)
+        let safeQ = q.isFinite ? max(0.05, min(100, q)) : 0.7071067811865476
+        let safeGain = gain.isFinite ? max(-36, min(36, gain)) : 0
+        let w = 2 * Double.pi * safeFreq / fs, c = cos(w), s = sin(w), a = s / (2 * safeQ), A = pow(10, safeGain / 40)
         var b0 = 1.0, b1 = 0.0, b2 = 0.0, a0 = 1.0, a1 = 0.0, a2 = 0.0
         switch type {
         case "highpass": b0 = (1+c)/2; b1 = -1-c; b2 = b0; a0 = 1+a; a1 = -2*c; a2 = 1-a
@@ -763,7 +823,9 @@ struct Biquad {
             a0=(A+1)-(A-1)*c+d; a1=2*((A-1)-(A+1)*c); a2=(A+1)-(A-1)*c-d
         default: break
         }
-        return Biquad(b0:b0/a0,b1:b1/a0,b2:b2/a0,a1:a1/a0,a2:a2/a0)
+        guard a0.isFinite, abs(a0) > 1e-12 else { return .identity }
+        let filter = Biquad(b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0)
+        return [filter.b0, filter.b1, filter.b2, filter.a1, filter.a2].allSatisfy(\.isFinite) ? filter : .identity
     }
 }
 

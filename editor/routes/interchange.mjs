@@ -119,7 +119,8 @@ export default ctx => {
     routes: {
       'POST /api/interchange/export': async body => {
         const project = current()
-        const composition = body.comp ? project.comps?.[body.comp] : null
+        const composition = body.comp && Object.hasOwn(project.comps ?? {}, body.comp) ? project.comps[body.comp] : null
+        if (body.comp && !composition) throw new Error(`no composition ${body.comp}`)
         const p = body.comp ? { ...compView(project, body.comp), name: composition.name } : project
         const format = String(body.format ?? '').toLowerCase()
         if (!EXTENSIONS[format]) throw new Error('format must be fcpxml, otio, edl, srt or vtt')

@@ -390,9 +390,10 @@ function MulticamBrowser({ project: p }) {
     if (mounted.current) setBusy(false)
   }
 
+  const android = s.caps.host === 'browser-local' && (s.androidApp === true || globalThis.document?.documentElement?.dataset?.app === 'android')
   return html`
     <div class="tab-body">
-      <div class="mc-note">Pick two to nine camera angles in order. ${canSync ? 'Arya lines them up by their sound and builds a multicam clip at the playhead.' : s.caps.host === 'browser-local' ? 'The hosted beta starts angles at zero offset. Adjust each offset in the Multicam inspector, or use Arya for Mac or the local editor to sync by audio.' : 'The native app starts them at zero offset. Adjust each offset in the Multicam inspector, or open the browser editor to sync by audio.'}</div>
+      <div class="mc-note">Pick two to nine camera angles in order. ${canSync ? 'Arya lines them up by their sound and builds a multicam clip at the playhead.' : s.caps.host === 'browser-local' ? (android ? 'This app starts angles at zero offset. Adjust each offset in the Multicam inspector.' : 'The browser editor starts angles at zero offset. Adjust each offset in the Multicam inspector, or use Arya for Mac or the local editor to sync by audio.') : 'The native app starts them at zero offset. Adjust each offset in the Multicam inspector, or open the browser editor to sync by audio.'}</div>
       <div class="mc-list">
         ${videosList.map(([src, a]) => {
           const i = picked.indexOf(src)
@@ -475,7 +476,7 @@ function MulticamInspector({ clip }) {
       <div class="row gap">
         <label class="row gap mc-note"><input type="checkbox" checked=${s.mcViewer !== false} onChange=${e => set({ mcViewer: e.target.checked })} /> Angle viewer</label>
         <span style=${{ flex: 1 }}></span>
-        <button class="ghost" disabled=${busy || !canSync} title=${canSync ? '' : s.caps.host === 'browser-local' ? 'Audio sync needs Arya for Mac or the local editor' : 'Open the browser editor to sync by audio'} onClick=${resync}>${busy ? 'Syncing…' : 'Re-sync by audio'}</button>
+        <button class="ghost" disabled=${busy || !canSync} title=${canSync ? '' : s.caps.host === 'browser-local' ? (s.androidApp === true || globalThis.document?.documentElement?.dataset?.app === 'android' ? 'Audio sync is not available on this device' : 'Audio sync needs Arya for Mac or the local editor') : 'Open the browser editor to sync by audio'} onClick=${resync}>${busy ? 'Syncing…' : 'Re-sync by audio'}</button>
       </div>
       <h4 style=${{ margin: '4px 0 0' }}>Angles</h4>
       <div class="mc-list">

@@ -4,6 +4,11 @@ plugins {
 
 // Signing inputs come from Gradle properties or the environment, never from this repository.
 fun secret(name: String): String? = (findProperty(name) as String?) ?: System.getenv(name)
+fun repoVersion(): String? {
+    val pkg = rootProject.file("../editor/package.json")
+    if (!pkg.isFile) return null
+    return Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(pkg.readText())?.groupValues?.get(1)
+}
 
 android {
     namespace = "app.editwitharya"
@@ -14,7 +19,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = (secret("ARYA_ANDROID_VERSION_CODE") ?: "1").toInt()
-        versionName = "1.0.0"
+        versionName = secret("ARYA_ANDROID_VERSION_NAME") ?: repoVersion() ?: "1.0.0"
     }
 
     signingConfigs {
