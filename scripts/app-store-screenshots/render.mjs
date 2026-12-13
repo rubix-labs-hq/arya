@@ -24,7 +24,7 @@ function findChrome() {
   throw new Error('No headless Chromium/Chrome binary found. Set ARYA_CHROME_BIN to a Chrome executable.');
 }
 
-function readPngInfo(filePath) {
+export function readPngInfo(filePath) {
   const bytes = readFileSync(filePath);
   if (bytes.length < 33 || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' || bytes.toString('ascii', 12, 16) !== 'IHDR') {
     throw new Error(`Invalid PNG generated at ${filePath}`);
@@ -34,6 +34,16 @@ function readPngInfo(filePath) {
     height: bytes.readUInt32BE(20),
     colorType: bytes.readUInt8(25), // 2 = RGB (opaque), 6 = RGBA
   };
+}
+
+export function verifyPngInfo(info, { width, height, stripAlpha = true, outPath = 'output.png' }) {
+  if (info.width !== width || info.height !== height) {
+    throw new Error(`Expected ${width}x${height} at ${outPath}, got ${info.width}x${info.height}`);
+  }
+  if (stripAlpha && info.colorType !== 2) {
+    throw new Error(`Expected opaque RGB PNG (colorType=2) at ${outPath}, got colorType=${info.colorType}`);
+  }
+  return info;
 }
 
 function stripAlphaInPlace(pngPath) {
@@ -68,16 +78,13 @@ function renderHtmlToPng({ chrome, htmlPath, outPath, width, height, stripAlpha 
   }
   if (stripAlpha) stripAlphaInPlace(outPath);
   const info = readPngInfo(outPath);
-  if (info.width !== width || info.height !== height) {
-    throw new Error(`Expected ${width}x${height} at ${outPath}, got ${info.width}x${info.height}`);
-  }
-  return info;
+  return verifyPngInfo(info, { width, height, stripAlpha, outPath });
 }
 
 function parseArgs(argv) {
   const options = {
     outDir: resolve(REPO_ROOT, 'build/app-store-screenshots'),
-    targets: ['ios-6.7', 'ios-6.9', 'macos'],
+    targets: ['ios-6.7', 'ios-6.9', 'ipad-13', 'macos'],
     previewPath: null,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -89,7 +96,7 @@ function parseArgs(argv) {
   return options;
 }
 
-export function renderAll({ outDir, targets = ['ios-6.7', 'ios-6.9', 'macos'], previewPath = null } = {}) {
+export function renderAll({ outDir, targets = ['ios-6.7', 'ios-6.9', 'ipad-13', 'macos'], previewPath = null } = {}) {
   const chrome = findChrome();
   const targetDir = resolve(outDir || join(REPO_ROOT, 'build/app-store-screenshots'));
   mkdirSync(targetDir, { recursive: true });

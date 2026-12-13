@@ -158,6 +158,29 @@ test('hosted assistant explains the limit with working destinations and no compo
   ])
 })
 
+test('hosted assistant tailors iOS and iPadOS handoff to the App Store when not on Android', () => {
+  const previousNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', platform: 'iPhone', maxTouchPoints: 5 },
+    })
+    const tree = render(setupStatus, { caps: { host: 'browser-local' } })
+    assert.match(text(tree), /iPhone, iPad & Mac app/)
+    const primary = walk(tree).find(node => node.props?.class === 'button primary')
+    assert.equal(text([primary]), 'Download on the App Store')
+    assert.equal(primary.props.href, 'https://apps.apple.com/app/arya-video-editor/id6826357116?pt=127784283&ct=web-editor-assistant&mt=8')
+    assert.deepEqual(walk(tree).filter(node => node.type === 'a').map(node => node.props.href), [
+      'https://apps.apple.com/app/arya-video-editor/id6826357116?pt=127784283&ct=web-editor-assistant&mt=8',
+      'https://editwitharya.app/download/#mac',
+      'https://editwitharya.app/install/#accounts',
+    ])
+  } finally {
+    if (previousNav) Object.defineProperty(globalThis, 'navigator', previousNav)
+    else delete globalThis.navigator
+  }
+})
+
 test('unconfigured composer preserves the editable draft and shows one setup action', () => {
   const tree = render(setupStatus, { assistantDraft: { root: '/copy-fixture', text: 'Keep this draft', inputKind: 'prompt' } })
   assert.equal(walk(tree).find(node => node.props['aria-label'] === 'Send message').props.disabled, true)

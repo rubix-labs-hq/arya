@@ -496,13 +496,17 @@ function drawBand(band, force = false) {
 const art = $('.closing-art');
 const artCanvas = art && $('canvas', art);
 const artStill = art && $('img', art);
-const artDither = !reduce && artCanvas && artStill
-  ? new Dither(artCanvas, artStill.getAttribute('src'), { cell: 10, gain: 1.35, lift: 0 })
-  : null;
+let artDither = null;
 let reveal = null, artLoop = false, pointer = null, hinted = false;
+function ensureArtDither() {
+  if (!artDither && !reduce && artCanvas && artStill) {
+    artDither = new Dither(artCanvas, artStill.getAttribute('src'), { cell: 10, gain: 1.35, lift: 0 });
+  }
+  return artDither;
+}
 function artFrame() {
   const d = artDither;
-  if (!d.cols) { artLoop = false; return; }
+  if (!d?.cols) { artLoop = false; return; }
   if (!reveal || reveal.length !== d.cols * d.rows) reveal = new Float32Array(d.cols * d.rows);
   if (pointer) {
     const R = Math.max(6, Math.round(d.cols / 14));
@@ -520,16 +524,18 @@ function artFrame() {
   d.draw(i => reveal[i] < .25 + d.rand[i] * .5);
   if (live) requestAnimationFrame(artFrame); else artLoop = false;
 }
-if (artDither) {
-  // The dither is drawn once the closing is near, so the frame decodes only when it is needed.
+if (!reduce && artCanvas && artStill) {
+  // Create and draw the dither lazily once the closing is near, so the frame decodes only when needed.
   const artIO = new IntersectionObserver(([entry]) => {
     if (!entry.isIntersecting) return;
     artIO.disconnect();
-    artDither.ready.then(() => artDither.draw());
+    const d = ensureArtDither();
+    d?.ready.then(() => d.draw());
   }, { rootMargin: '400px 0px' });
   artIO.observe(art);
   art.parentElement.addEventListener('pointermove', event => {
     if (event.pointerType === 'touch') return;
+    ensureArtDither();
     const rect = art.getBoundingClientRect();
     pointer = [event.clientX - rect.left, event.clientY - rect.top];
     if (!hinted) { hinted = true; $('.closing-hint', art)?.style.setProperty('opacity', '0'); }

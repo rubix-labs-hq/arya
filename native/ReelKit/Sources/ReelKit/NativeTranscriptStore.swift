@@ -131,6 +131,7 @@ public enum NativeTranscriptStore {
         guard old["status"] as? String != "stale" || replacingStaleRecognition else { throw ReelBackend.APIError("The source changed. Transcribe it again before saving corrections.") }
         let revision = old["revision"] as? Int ?? 0
         if let expectedRevision, expectedRevision != revision { throw ReelBackend.APIError("The transcript changed. Reload it before saving corrections.") }
+        guard revision >= 0, revision < 1_000_000_000 else { throw ReelBackend.APIError("The transcript revision limit was reached.") }
         var fields = old.merging(metadata) { _, new in new }
         if old["status"] as? String == "stale" { fields.removeValue(forKey: "warning") }
         fields["src"] = src; fields["locale"] = locale; fields["words"] = checked; fields["revision"] = revision + 1

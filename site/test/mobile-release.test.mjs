@@ -105,8 +105,8 @@ test('mobile release destination helper enforces literal ready boolean, non-empt
   assert.equal(mobileReleaseDestination({ mobileRelease: { ...live, appStoreURL: 'https://user:pass@apps.apple.com/app/id6826357116' } }), null);
   assert.equal(mobileReleaseDestination({ mobileRelease: { ...live, appStoreURL: 'http://apps.apple.com/app/id6826357116' } }), null);
 
-  // The shipped config links the public listing; pending config has no destination link
-  assert.equal(mobileReleaseDestination(shipped), 'https://apps.apple.com/us/app/arya-video-editor/id6826357116');
+  // The shipped config links the storefront-neutral public listing; pending config has no destination link
+  assert.equal(mobileReleaseDestination(shipped), 'https://apps.apple.com/app/arya-video-editor/id6826357116');
   assert.equal(mobileReleaseDestination(pending), null);
   assert.equal(mobileReleaseDestination({ mobileRelease: { ...live, ready: false } }), null);
 });

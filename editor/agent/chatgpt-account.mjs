@@ -91,11 +91,24 @@ export function createChatGPTAccount(options = {}) {
   let attempt = null, refreshing = null, jwks = new Map(), closed = false
 
   const file = name => path.join(directory, name)
-  const ensureDirectory = () => { fs.mkdirSync(directory, { recursive: true, mode: 0o700 }); fs.chmodSync(directory, 0o700) }
+  const checkOwner = stat => typeof process.getuid !== 'function' || stat.uid === process.getuid()
+  const ensureDirectory = () => {
+    let stat = null
+    try { stat = fs.lstatSync(directory) } catch (error) { if (error.code !== 'ENOENT') throw error }
+    if (!stat) {
+      fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
+      stat = fs.lstatSync(directory)
+    }
+    if (!stat.isDirectory() || !checkOwner(stat)) throw failure(UNREADABLE, 500)
+    fs.chmodSync(directory, 0o700)
+  }
   const readFile = (name, fallback) => {
+    let dirStat
+    try { dirStat = fs.lstatSync(directory) } catch (error) { if (error.code === 'ENOENT') return fallback; throw error }
+    if (!dirStat.isDirectory() || !checkOwner(dirStat) || (typeof process.getuid === 'function' && (dirStat.mode & 0o077) !== 0)) throw failure(UNREADABLE, 500)
     let stat
     try { stat = fs.lstatSync(file(name)) } catch (error) { if (error.code === 'ENOENT') return fallback; throw error }
-    if (!stat.isFile() || stat.size > 512 * 1024) throw failure(UNREADABLE, 500)
+    if (!stat.isFile() || stat.size > 512 * 1024 || !checkOwner(stat) || (typeof process.getuid === 'function' && (stat.mode & 0o077) !== 0)) throw failure(UNREADABLE, 500)
     try { return JSON.parse(fs.readFileSync(file(name), 'utf8')) } catch { throw failure(UNREADABLE, 500) }
   }
   const writeFile = (name, value) => {
@@ -142,7 +155,10 @@ export function createChatGPTAccount(options = {}) {
     for (;;) {
       try { fs.writeFileSync(lock, `${process.pid}\n`, { flag: 'wx', mode: 0o600 }); break } catch (error) {
         if (error.code !== 'EEXIST') throw error
-        try { if (Date.now() - fs.statSync(lock).mtimeMs > 60000) { fs.unlinkSync(lock); continue } } catch {}
+        try {
+          const lockStat = fs.lstatSync(lock)
+          if (!lockStat.isFile() || Date.now() - lockStat.mtimeMs > 60000) { fs.unlinkSync(lock); continue }
+        } catch {}
         if (Date.now() > deadline) throw failure('Another Arya window is updating your ChatGPT sign-in. Try again.', 503, 'chatgpt_busy')
         await sleep(25)
       }
@@ -185,12 +201,13 @@ export function createChatGPTAccount(options = {}) {
     const parts = idToken.split('.')
     if (parts.length !== 3) throw failure('OpenAI returned an unreadable identity token.', 502)
     const header = parseSegment(parts[0]), claims = parseSegment(parts[1])
-    if (header.alg !== 'RS256' || typeof header.kid !== 'string') throw failure('OpenAI returned an identity token Arya cannot verify.', 502)
+    if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid || header.crit !== undefined) throw failure('OpenAI returned an identity token Arya cannot verify.', 502)
     const key = await signingKey(header.kid)
     if (!verify('RSA-SHA256', Buffer.from(`${parts[0]}.${parts[1]}`), key, Buffer.from(parts[2], 'base64url'))) throw failure('The ChatGPT identity token signature is invalid.', 502)
-    const seconds = Math.floor(now() / 1000), audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud]
-    if (claims.iss !== endpoints.issuer || !audience.includes(clientID)) throw failure('The ChatGPT identity token was not issued to Arya.', 502)
-    if (!Number.isFinite(claims.exp) || !Number.isFinite(claims.iat) || claims.exp + SKEW_SECONDS < seconds || Number.isFinite(claims.nbf) && claims.nbf - SKEW_SECONDS > seconds) throw failure('The ChatGPT identity token has expired. Try again.', 502)
+    const seconds = Math.floor(now() / 1000)
+    const audience = typeof claims.aud === 'string' ? [claims.aud] : Array.isArray(claims.aud) ? claims.aud.filter(item => typeof item === 'string') : []
+    if (claims.iss !== endpoints.issuer || !audience.includes(clientID) || (audience.length > 1 && claims.azp !== clientID)) throw failure('The ChatGPT identity token was not issued to Arya.', 502)
+    if (!Number.isFinite(claims.exp) || !Number.isFinite(claims.iat) || claims.exp + SKEW_SECONDS < seconds || claims.iat - SKEW_SECONDS > seconds || (claims.nbf !== undefined && (!Number.isFinite(claims.nbf) || claims.nbf - SKEW_SECONDS > seconds))) throw failure('The ChatGPT identity token has expired. Try again.', 502)
     if (typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 256 || claims.sid !== undefined && (typeof claims.sid !== 'string' || !claims.sid.trim())) throw failure('The ChatGPT identity token has no usable account identity.', 502)
     if (nonce !== undefined && !same(claims.nonce, nonce)) throw failure('The ChatGPT sign-in did not match this attempt. Try again.', 502)
     if (subject !== undefined && claims.sub !== subject) throw failure('ChatGPT returned a different account than the one you chose. Arya kept your saved connection. Choose Use a different account to add another one.', 409, 'chatgpt_account_mismatch')
@@ -370,16 +387,16 @@ export function createChatGPTAccount(options = {}) {
   const credential = account => ({ accessToken: account.access_token, expiresAt: account.expires_at, planUsage: (account.scopes ?? []).includes(CHATGPT_PLAN_SCOPE), account: accountID(account.client_id), identity: identityFor(account) })
   const signInRequired = message => failure(message, 401, 'chatgpt_sign_in_required')
 
-  async function renew() {
+  async function renew({ force = false } = {}) {
     const peek = load(), quick = byClient(peek, peek.active)
     if (!hasSession(quick)) throw signInRequired('Sign in to ChatGPT in Arya Settings to use your plan.')
-    if (fresh(quick)) return credential(quick)
+    if (!force && fresh(quick)) return credential(quick)
     return withFileLock(async () => {
       // Another process may have renewed while this one waited for the lock.
       const saved = load(), account = byClient(saved, saved.active)
       if (!hasSession(account)) throw signInRequired('Sign in to ChatGPT in Arya Settings to use your plan.')
-      if (fresh(account)) return credential(account)
-      const stillValid = account.expires_at - now() > 60000
+      if (!force && fresh(account)) return credential(account)
+      const stillValid = !force && account.expires_at - now() > 60000
       if (!account.refresh_token) {
         if (stillValid) return credential(account)
         clearSession(account, { keepHint: true }); writeFile('accounts.json', saved); emit({ kind: 'expired' })
@@ -447,21 +464,33 @@ export function createChatGPTAccount(options = {}) {
     })
   }
   // One renewal at a time in this process; the file lock covers other processes.
-  function accessToken() {
-    if (!refreshing) refreshing = renew().finally(() => { refreshing = null })
+  function accessToken({ force = false } = {}) {
+    if (force) {
+      const prior = refreshing ? refreshing.catch(() => {}) : Promise.resolve()
+      const tracked = prior.then(() => renew({ force: true })).finally(() => { if (refreshing === tracked) refreshing = null })
+      refreshing = tracked
+      return tracked
+    }
+    if (!refreshing) {
+      const tracked = renew().finally(() => { if (refreshing === tracked) refreshing = null })
+      refreshing = tracked
+    }
     return refreshing
   }
 
   async function models() {
-    const current = await accessToken()
-    if (!current.planUsage) throw failure('ChatGPT plan usage is off for this sign-in. Turn it on in Arya Settings.', 403, 'chatgpt_plan_disabled')
-    const response = await fetchImpl(`${endpoints.api}/models`, { headers: { authorization: `Bearer ${current.accessToken}`, accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15000) })
-    const body = await readJSON(response, 2 * 1024 * 1024)
-    if (!response.ok) throw failure(`OpenAI did not list ChatGPT models (${safeCode(body.error?.code) || response.status}).`, response.status === 401 ? 401 : 502)
-    if (!Array.isArray(body.models)) throw failure('OpenAI returned an unreadable model list.', 502)
-    // Keep display models in the server's order. Show display_name; send slug.
-    return body.models.filter(item => item && item.visibility === 'list' && typeof item.slug === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(item.slug)).slice(0, 256)
-      .map(item => ({ slug: item.slug, display_name: typeof item.display_name === 'string' && item.display_name.trim() ? item.display_name.trim().slice(0, 160) : item.slug }))
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const current = await accessToken({ force: attempt > 0 })
+      if (!current.planUsage) throw failure('ChatGPT plan usage is off for this sign-in. Turn it on in Arya Settings.', 403, 'chatgpt_plan_disabled')
+      const response = await fetchImpl(`${endpoints.api}/models`, { headers: { authorization: `Bearer ${current.accessToken}`, accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15000) })
+      const body = await readJSON(response, 2 * 1024 * 1024)
+      if (response.status === 401 && attempt === 0) continue
+      if (!response.ok) throw failure(`OpenAI did not list ChatGPT models (${safeCode(body.error?.code) || response.status}).`, response.status === 401 ? 401 : 502)
+      if (!Array.isArray(body.models)) throw failure('OpenAI returned an unreadable model list.', 502)
+      // Keep display models in the server's order. Show display_name; send slug.
+      return body.models.filter(item => item && item.visibility === 'list' && typeof item.slug === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(item.slug)).slice(0, 256)
+        .map(item => ({ slug: item.slug, display_name: typeof item.display_name === 'string' && item.display_name.trim() ? item.display_name.trim().slice(0, 160) : item.slug }))
+    }
   }
 
   function status() {

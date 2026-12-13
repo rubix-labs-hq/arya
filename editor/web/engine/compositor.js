@@ -365,6 +365,10 @@ export class Compositor {
     })
   }
 
+  isContextLost() {
+    return this.contextLost || Boolean(this.gl?.isContextLost?.())
+  }
+
   _initGL() {
     const gl = this.gl
     const alpha = this.alpha

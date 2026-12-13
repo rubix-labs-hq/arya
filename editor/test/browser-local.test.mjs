@@ -757,3 +757,149 @@ test('downloads of untyped files get a binary type so Android Chrome keeps the .
   assert.equal(backup.type, 'application/octet-stream'); assert.equal(await backup.text(), 'backup')
   assert.equal(movie.type, 'video/mp4'); assert.equal(movie.name, 'cut.mp4')
 })
+
+test('BrowserStorage.open rejects browsers lacking FileSystemFileHandle.createWritable cleanly', async () => {
+  const prevSecure = Object.getOwnPropertyDescriptor(globalThis, 'isSecureContext')
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  const prevIDB = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB')
+  const prevHandle = Object.getOwnPropertyDescriptor(globalThis, 'FileSystemFileHandle')
+  Object.defineProperty(globalThis, 'isSecureContext', { configurable: true, value: true })
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { storage: { getDirectory: async () => ({}) } } })
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: {} })
+  Object.defineProperty(globalThis, 'FileSystemFileHandle', { configurable: true, value: class {} })
+  try {
+    await assert.rejects(new BrowserStorage().open(), /writable local project storage/i)
+  } finally {
+    if (prevSecure) Object.defineProperty(globalThis, 'isSecureContext', prevSecure); else delete globalThis.isSecureContext
+    if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav); else delete globalThis.navigator
+    if (prevIDB) Object.defineProperty(globalThis, 'indexedDB', prevIDB); else delete globalThis.indexedDB
+    if (prevHandle) Object.defineProperty(globalThis, 'FileSystemFileHandle', prevHandle); else delete globalThis.FileSystemFileHandle
+  }
+})
+
+test('BrowserStorage.read tolerates lastModified drift, status guards estimate, and temporaryWriter.dispose aborts before removeEntry', async () => {
+  const storage = new BrowserStorage()
+  const stored = new File(['hello'], 'clip.mp4', { type: 'video/mp4', lastModified: 99999 })
+  storage.folder = async () => ({ getFileHandle: async () => ({ getFile: async () => stored }) })
+  const readBack = await storage.read({ project: 'p1', key: 'k1', name: 'clip.mp4', type: 'video/mp4', size: 5, modified: 12345 })
+  assert.equal(readBack.size, 5)
+  await assert.rejects(storage.read({ project: 'p1', key: 'k1', name: 'clip.mp4', type: 'video/mp4', size: 99, modified: 12345 }), /Stored media changed/)
+
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  const order = []
+  const locks = { async request(_n, _o, cb) { const fn = typeof _o === 'function' ? _o : cb; return fn({ name: _n }) } }
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks, storage: { estimate: async () => { throw new Error('blocked') } } } })
+  try {
+    const status = await storage.status()
+    assert.equal(status.usage, null); assert.equal(status.quota, null); assert.equal(status.persisted, false)
+    storage.folder = async () => ({
+      getDirectoryHandle: async () => ({
+        getFileHandle: async () => ({ createWritable: async () => ({ write: async () => {}, close: async () => {}, abort: async () => { order.push('abort') } }), getFile: async () => new File([], 'b') }),
+        removeEntry: async () => { order.push('remove') },
+      }),
+    })
+    const writer = await storage.temporaryWriter('p1', 'backup-1')
+    await writer.dispose()
+    assert.deepEqual(order, ['abort', 'remove'])
+  } finally {
+    if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav); else delete globalThis.navigator
+  }
+})
+
+test('hydrate quarantines unreadable unused OPFS entries and opens projects with missing referenced media in recovery mode', async () => {
+  const f = await started()
+  const good = await imported(f)
+  const missingUpload = await copied(f, 'missing.mp4')
+  await f.backend.request('/api/import', { paths: [missingUpload.path] })
+  await f.backend.request('/api/ops', { ops: [{ op: 'append', src: good }, { op: 'append', src: missingUpload.path }] })
+  const unusedUpload = await copied(f, 'broken-unused.mp4')
+  // Corrupt both the unused copy and the referenced missing asset in storage.
+  for (const [id, row] of [...f.files]) {
+    if (row.path === missingUpload.path || row.path === unusedUpload.path) f.files.delete(id)
+  }
+  const origFiles = f.storage.files.bind(f.storage)
+  const missingRow = { id: `${f.backend.record.id}:m`, project: f.backend.record.id, key: 'm', path: missingUpload.path, name: 'missing.mp4', size: 26, modified: 1 }
+  const unusedRow = { id: `${f.backend.record.id}:u`, project: f.backend.record.id, key: 'u', path: unusedUpload.path, name: 'broken-unused.mp4', size: 26, modified: 1 }
+  f.storage.files = async project => [...(await origFiles(project)), missingRow, unusedRow]
+
+  const reopened = await f.backend.openProject(f.backend.record.id)
+  assert.equal(reopened.missingMedia.length, 1)
+  assert.equal(reopened.missingMedia[0].path, missingUpload.path)
+  assert.equal(f.backend.quarantinedFiles.length, 1)
+  assert.equal(f.backend.quarantinedFiles[0].path, unusedUpload.path)
+
+  // Intact-media backup succeeds without mutating the live project.
+  const backup = await writeBackup(f.backend, new AbortController().signal, { omitMissing: true })
+  assert.deepEqual(backup.omittedMissing, [missingUpload.path])
+  const parsed = await readBackup(backup.file)
+  assert.deepEqual(Object.keys(parsed.project.assets), [good])
+  await backup.dispose()
+
+  // Editing (e.g. removing the broken clip) is allowed while in offline-media recovery state.
+  const badClip = f.backend.record.project.tracks.flatMap(t => t.clips).find(c => c.src === missingUpload.path)
+  await f.backend.request('/api/ops', { ops: [{ op: 'delete', ids: [badClip.id] }], expectedVersion: f.backend.record.version })
+
+  // Relinking restores the missing media and clears offline-media state.
+  await f.backend.relink(missingUpload.path, new File(['replacement bytes'], 'missing.mp4', { type: 'video/mp4' }))
+  assert.deepEqual(f.backend.missingMedia, [])
+  assert.equal(await f.backend.file(missingUpload.path).text(), 'replacement bytes')
+})
+
+test('Android TWA BrowserBackend capability and error messages omit Mac/iOS/native wording', async () => {
+  const f = fixture()
+  f.backend.android = true
+  await f.backend.initialize()
+  await f.backend.request('/api/new', { name: 'Android' })
+  for (const text of [
+    f.backend.snapshot().claude.reason,
+    f.backend.assistantStatus().reason,
+    f.backend.caps().transcription.reason,
+    f.backend.caps().assistant.reason,
+  ]) {
+    assert.match(text, /Not available on this device/)
+    assert.doesNotMatch(text, /Mac app|iPhone|iPad|native/i)
+  }
+  await assert.rejects(f.backend.request('/api/analyze', {}), /Not available on this device/)
+})
+
+test('/api/peaks caches results with duration guards and prepareSourceAudio works without AudioContext', async () => {
+  const f = await started(), path = await imported(f)
+  let peakCalls = 0
+  f.media.peaks = async () => { peakCalls++; return { peaks: [10, 20], perSec: 2 } }
+  const first = await f.backend.request(`/api/peaks?src=${encodeURIComponent(path)}`)
+  const second = await f.backend.request(`/api/peaks?src=${encodeURIComponent(path)}`)
+  assert.deepEqual(first, { peaks: [10, 20], perSec: 2 })
+  assert.deepEqual(second, first)
+  assert.equal(peakCalls, 1, 'second /api/peaks call hits backend.resources cache')
+  // Long asset (>900s) is guarded without decoding.
+  f.backend.record.project.assets[path].duration = 1200
+  f.backend.resources.delete(`peaks:${path}`)
+  assert.deepEqual(await f.backend.request(`/api/peaks?src=${encodeURIComponent(path)}`), { peaks: [] })
+  assert.equal(peakCalls, 1)
+  // prepareSourceAudio constructs AudioBuffer directly without AudioContext.
+  const prevAC = globalThis.AudioContext, prevAB = globalThis.AudioBuffer
+  let createdAC = 0, createdAB = 0
+  globalThis.AudioContext = class { constructor() { createdAC++ } }
+  globalThis.AudioBuffer = class { constructor(opts) { createdAB++; Object.assign(this, opts) } }
+  f.media.audioBuffer = async (_file, _from, _dur, ctx) => ctx.createBuffer(2, 480, 48000)
+  f.media.wav = () => new Blob(['wav'])
+  try {
+    const url = await f.backend.prepareSourceAudio(path, 0, 1)
+    assert.ok(url.startsWith('blob:'))
+    assert.equal(createdAC, 0)
+    assert.equal(createdAB, 1)
+  } finally {
+    globalThis.AudioContext = prevAC
+    globalThis.AudioBuffer = prevAB
+  }
+  // revokeResources safely ignores non-URL cached entries like peaks.
+  f.backend.revokeResources()
+  assert.equal(f.backend.resources.size, 0)
+})
+
+test('browser-local media strip returns interval and verifyVideoElement sets playsInline + loadedmetadata', async () => {
+  const source = await readFile(new URL('../web/browser-local/media.js', import.meta.url), 'utf8')
+  assert.match(source, /element\.playsInline = true/)
+  assert.match(source, /element\.onloadedmetadata = \(\) => finish\(\)/)
+  assert.match(source, /interval: asset\.still \? 0 : asset\.duration \/ count/)
+})

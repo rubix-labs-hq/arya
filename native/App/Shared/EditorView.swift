@@ -240,6 +240,7 @@ struct StartView: View {
     var newProject: () -> Void
     #if os(iOS)
     @AppStorage("newProject.format") private var preferredFormatRaw = ""
+    @ObservedObject private var proStore = NativeProStore.shared
     var openAssistantSettings: (() -> Void)? = nil
     var openSupport: (() -> Void)? = nil
     #endif
@@ -379,9 +380,16 @@ struct StartView: View {
                         }
                         if let openSupport {
                             Button(action: openSupport) {
-                                Label("Arya Pro", systemImage: "film.stack")
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
+                                HStack(spacing: 6) {
+                                    Label("Arya Pro", systemImage: "film.stack")
+                                    if proStore.subscriptionStatus?.hasBillingIssue == true {
+                                        Text("Billing issue")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(NativeEditorStyle.warning)
+                                    }
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                             .accessibilityHint("4K, ProRes and HDR export. Editing and 1080p export stay free.")
                             .accessibilityIdentifier("welcome.pro")
@@ -512,7 +520,9 @@ struct NativeNewProjectSheet: View {
     @AccessibilityFocusState private var errorFocused: Bool
     @AppStorage("newProject.format") private var storedFormatRaw = ""
     @ObservedObject private var proStore = NativeProStore.shared
-    @State private var name = "Untitled Arya"
+    @State private var name = NativeProjectCreation.defaultName(
+        in: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    )
     @State private var format = Self.defaultFormat
     @State private var fps = 30.0
     @State private var creating = false
@@ -561,7 +571,7 @@ struct NativeNewProjectSheet: View {
                     }
                     .accessibilityIdentifier("newProject.frameRate")
                     Text("\(format.width) × \(format.height)").foregroundStyle(.secondary)
-                    if format.isUHD && !proStore.access.isPro {
+                    if format.isUHD && !proStore.isProOrCachedPro {
                         Text("Editing in 4K is free. Exporting in 4K requires Arya Pro, or export at 1080p free.")
                             .font(.footnote).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -617,7 +627,11 @@ struct NativeNewProjectSheet: View {
                 .foregroundStyle(NativeEditorStyle.accentInk)
                 .disabled(!canSubmit)
                 .keyboardShortcut(.defaultAction)
+                #if targetEnvironment(macCatalyst)
+                .accessibilityHint("Creates a project on this Mac with the selected name and video format.")
+                #else
                 .accessibilityHint("Creates a project on this device with the selected name and video format.")
+                #endif
                 .accessibilityIdentifier("newProject.create")
                 .padding(12)
                 .background(.bar)

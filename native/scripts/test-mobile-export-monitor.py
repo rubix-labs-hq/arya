@@ -71,7 +71,8 @@ struct FixtureError: Error { let message: String }
     var malformed = false
     var cancelled = false
     var returned: [String] = []
-    init(id: String, replies: [String?]) { self.id = id; self.replies = replies }
+    var errorMessage: String?
+    init(id: String, replies: [String?], errorMessage: String? = nil) { self.id = id; self.replies = replies; self.errorMessage = errorMessage }
     func handle(method: String, path: String, body: String?) async throws -> JSON {
         if method == "POST" {
             guard path == "/api/jobs/cancel" else { throw FixtureError(message: "Unexpected POST") }
@@ -96,6 +97,7 @@ struct FixtureError: Error { let message: String }
         if let state { fields["state"] = state; returned.append(state) }
         else { returned.append("<missing>") }
         if state == "done" { fields["output"] = "renders/owned.mp4" }
+        if let errorMessage, state == "failed" { fields["error"] = errorMessage }
         return JSON(any: fields)
     }
     func releaseForCleanup() { cancelled = true; held?.resume(); held = nil }
@@ -112,6 +114,7 @@ struct FixtureError: Error { let message: String }
 @MainActor final class MonitorOwner {
     struct Request { let id: String }
     var session: EditorSession?
+    var sessionsByBackend: [ObjectIdentifier: EditorSession] = [:]
     var request: Request?
     var fallbackJobs: [String: ReelBackend] = [:]
     var running = false
@@ -120,6 +123,9 @@ struct FixtureError: Error { let message: String }
     var clears = 0
     var userCancels: Set<String> = []
     var systemStops: Set<String> = []
+    func session(for backend: ReelBackend) -> EditorSession? {
+        sessionsByBackend[ObjectIdentifier(backend)] ?? session
+    }
     func clear() { request = nil; clears += 1 }
     MONITOR_BODY
     LEASE_BODY
@@ -140,17 +146,21 @@ struct FixtureError: Error { let message: String }
                 !owner.running && owner.fallbackJobs[backend.id] == nil && owner.leases[backend.id] == nil
             }
         }
-        @MainActor func terminal(_ state: String?, lookupError: Bool = false, malformed: Bool = false) async throws {
-            let backend = ReelBackend(id: "terminal-\(cases)", replies: [state]); backend.lookupError = lookupError; backend.malformed = malformed
+        @MainActor func terminal(_ state: String?, errorMessage: String? = nil, lookupError: Bool = false, malformed: Bool = false) async throws {
+            let backend = ReelBackend(id: "terminal-\(cases)", replies: [state], errorMessage: errorMessage); backend.lookupError = lookupError; backend.malformed = malformed
             let owner = MonitorOwner(); owner.request = .init(id: "request"); owner.start(backend, requestID: "request")
             let lease = owner.leases[backend.id]!
             do {
                 try await finish(owner, backend)
                 try expect(backend.polls == 1, "Terminal/error/unknown response must stop polling")
                 try expect(backend.cancelIDs == [backend.id], "Noncompletion must cancel only its owned job")
-                try expect(owner.clears == 0 && owner.request?.id == "request", "Failure must preserve resumable request")
-                let said = state == "failed" || state == "cancelled" || state == "unknown"
-                try expect(owner.message == (said ? "The export did not finish. Resume or discard it in Deliver." : ""), "A job that ended by itself says how to continue; a lost lookup says nothing new")
+                try expect(owner.clears == 1 && owner.request == nil, "Non-system failure must clear pending request so future exports stay unblocked")
+                let expectedMessage: String
+                if state == "failed" { expectedMessage = (errorMessage?.isEmpty == false ? errorMessage! : "The export failed. Try again from Deliver.") }
+                else if state == "cancelled" { expectedMessage = "Export cancelled." }
+                else if state == "unknown" { expectedMessage = "The export did not finish. Try again from Deliver." }
+                else { expectedMessage = "" }
+                try expect(owner.message == expectedMessage, "Terminal failure preserves concrete error or fallback copy; lost lookup says nothing new (got: \(owner.message))")
                 try expect(owner.userCancels.isEmpty && owner.systemStops.isEmpty, "Stop records are released")
                 try expect(UIApplication.shared.ended.filter { $0 == lease }.count == 1, "Lease must end exactly once")
             } catch { backend.releaseForCleanup(); try? await finish(owner, backend); throw error }
@@ -215,6 +225,7 @@ struct FixtureError: Error { let message: String }
             } catch { backend.releaseForCleanup(); try? await finish(owner, backend); throw error }
             cases += 1
         }
+        try await terminal("failed", errorMessage: "No space left on device")
         try await terminal("failed"); try await terminal("cancelled"); try await terminal("unknown"); try await terminal(nil)
         try await terminal(nil, lookupError: true); try await terminal(nil, malformed: true)
         do {

@@ -31,8 +31,8 @@ assert warning, 'memory warning handler not found'
 assert warning.group(1) == 'model.releasePreview(redraw: scenePhase == .active)', \
     f'memory warning must redraw while the scene is active, found: {warning.group(1)}'
 scene = re.search(r'\.onChange\(of: scenePhase\) \{ _, phase in ([^\n]*) \}', view)
-assert scene and 'model.releasePreview()' in scene.group(1) and 'model.requestFrame()' in scene.group(1), \
-    'scene changes must still release in the background and redraw when active'
+assert scene and 'phase == .background { model.releasePreview() }' in scene.group(1) and 'model.requestFrame()' in scene.group(1) and 'model.pause(); model.pauseSource()' in scene.group(1), \
+    'scene changes must release in background, pause without wiping on inactive, and redraw when active'
 
 source = '''import Foundation
 actor Renderer {

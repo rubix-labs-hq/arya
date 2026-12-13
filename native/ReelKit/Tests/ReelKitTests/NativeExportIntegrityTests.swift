@@ -213,4 +213,44 @@ final class NativeExportIntegrityTests: XCTestCase {
             XCTAssertThrowsError(try NativeExportSources.capture(project: missingUsed, folder: folder))
         }
     }
+
+    func testPublishExclusiveFallsBackOnENOTSUPForFilesAndDirectories() throws {
+        let root = try Support.tempFolder("export-enotsup-fallback")
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let stage = root.appendingPathComponent("stage", isDirectory: true)
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+        let stageFD = Darwin.open(stage.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let parentFD = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        XCTAssertGreaterThanOrEqual(stageFD, 0); XCTAssertGreaterThanOrEqual(parentFD, 0)
+        defer { Darwin.close(stageFD); Darwin.close(parentFD) }
+
+        let simulateENOTSUP: (Int32, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>, UInt32) -> Int32 = { _, _, _, _, _ in
+            errno = ENOTSUP
+            return -1
+        }
+
+        // Regular file fallback (linkat + unlinkat)
+        let stagedFile = stage.appendingPathComponent("output.part")
+        try rendered.write(to: stagedFile)
+        try NativeExportOutput.publishExclusive(stageFD: stageFD, source: "output.part", parentFD: parentFD, destination: "movie.mp4", isDirectory: false, renameExcl: simulateENOTSUP)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("movie.mp4")), rendered)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stagedFile.path))
+
+        // Existing regular file must not be overwritten on ENOTSUP fallback.
+        try original.write(to: stagedFile)
+        XCTAssertThrowsError(try NativeExportOutput.publishExclusive(stageFD: stageFD, source: "output.part", parentFD: parentFD, destination: "movie.mp4", isDirectory: false, renameExcl: simulateENOTSUP))
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("movie.mp4")), rendered)
+        try FileManager.default.removeItem(at: stagedFile)
+
+        // Directory output fallback (png-seq: fstatat + renameat)
+        let stagedDir = stage.appendingPathComponent("output.part", isDirectory: true)
+        try FileManager.default.createDirectory(at: stagedDir, withIntermediateDirectories: true)
+        try rendered.write(to: stagedDir.appendingPathComponent("frame_00001.png"))
+        try NativeExportOutput.publishExclusive(stageFD: stageFD, source: "output.part", parentFD: parentFD, destination: "frames", isDirectory: true, renameExcl: simulateENOTSUP)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("frames/frame_00001.png")), rendered)
+
+        // Existing directory must not be overwritten on ENOTSUP fallback.
+        try FileManager.default.createDirectory(at: stagedDir, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try NativeExportOutput.publishExclusive(stageFD: stageFD, source: "output.part", parentFD: parentFD, destination: "frames", isDirectory: true, renameExcl: simulateENOTSUP))
+    }
 }

@@ -100,8 +100,11 @@ public enum AppleAdsLookup: Equatable, Sendable {
     /// platform cannot make tokens.
     case giveUp
     /// Try again at a later launch with a fresh token: still 404 after the retries, 500,
-    /// another status or a network failure.
+    /// another status or a non-network failure. Counts toward the launch-attempt cap.
     case later
+    /// A transient network error (`URLError`) prevented reaching Apple. Try again on a later
+    /// launch without burning a launch attempt or permanently settling.
+    case offline
 }
 
 /// Posts a token to Apple's attribution API. Transport and sleep are injected so tests run
@@ -133,7 +136,13 @@ public struct AppleAdsAttributionClient: Sendable {
     public func lookup(token: String) async -> AppleAdsLookup {
         for attempt in 1...Self.maxAttempts {
             let data: Data, status: Int
-            do { (data, status) = try await send(Self.request(token: token)) } catch { return .later }
+            do {
+                (data, status) = try await send(Self.request(token: token))
+            } catch is URLError {
+                return .offline
+            } catch {
+                return .later
+            }
             switch status {
             case 200:
                 guard let record = try? AppleAdsAttribution.parse(data) else { return .giveUp }
@@ -180,17 +189,22 @@ public final class AppleAdsAttributionStore: @unchecked Sendable {
     public var isSettled: Bool { defaults.bool(forKey: Self.settledKey) }
     public var attempts: Int { defaults.integer(forKey: Self.attemptsKey) }
 
-    func beginAttempt() { defaults.set(attempts + 1, forKey: Self.attemptsKey) }
-
     func apply(_ lookup: AppleAdsLookup) {
         switch lookup {
         case .record(let record):
+            defaults.set(attempts + 1, forKey: Self.attemptsKey)
             if let data = try? JSONEncoder().encode(record) { defaults.set(data, forKey: Self.recordKey) }
             defaults.set(true, forKey: Self.settledKey)
         case .giveUp:
+            defaults.set(attempts + 1, forKey: Self.attemptsKey)
             defaults.set(true, forKey: Self.settledKey)
         case .later:
-            if attempts >= Self.maxLaunchAttempts { defaults.set(true, forKey: Self.settledKey) }
+            let next = attempts + 1
+            defaults.set(next, forKey: Self.attemptsKey)
+            if next >= Self.maxLaunchAttempts { defaults.set(true, forKey: Self.settledKey) }
+        case .offline:
+            // Transient network failures never burn a launch attempt or settle permanently.
+            break
         }
     }
 }
@@ -240,7 +254,6 @@ public final class AppleAdsAttributionService {
     /// Call at launch. Does nothing once settled or while a lookup runs. Never blocks launch.
     public func start() {
         guard inFlight == nil, !store.isSettled else { return }
-        store.beginAttempt()
         let store = store, client = client, token = token
         inFlight = Task { [weak self] in
             // The AdServices call is synchronous, so it runs off the main actor.

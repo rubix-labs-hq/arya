@@ -140,7 +140,8 @@ final class NativeFigma: NSObject, ObservableObject, ASWebAuthenticationPresenta
         let plan = try await service.importPlan(project: JSON(any: project).text, prepared: prepared)
         var result = try JSON.parse(plan.text) as? [String: Any] ?? [:]
         guard session.backend === backend, session.sessionID == sessionID else { throw CancellationError() }
-        let applied = try await backend.editOperations(ops: JSON(any: result["ops"]), who: (body["who"] as? String) == "claude" ? "claude" : "you",
+        let who = (body["who"] as? String).flatMap { ["agent", "claude"].contains($0) ? $0 : nil } ?? "you"
+        let applied = try await backend.editOperations(ops: JSON(any: result["ops"]), who: who,
                                                        summary: "Imported Figma \(result["name"] as? String ?? "frame")", expectedVersion: version)
         let appliedFields = try JSON.parse(applied.text) as? [String: Any] ?? [:]
         result.removeValue(forKey: "ops"); result["created"] = appliedFields["created"]; result["version"] = appliedFields["version"]
@@ -202,7 +203,9 @@ final class NativeFigma: NSObject, ObservableObject, ASWebAuthenticationPresenta
         #if os(macOS)
         return NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
         #else
-        return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.isKeyWindow } ?? ASPresentationAnchor()
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let active = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        return active?.windows.first { $0.isKeyWindow } ?? active?.windows.first ?? ASPresentationAnchor()
         #endif
     }
 }

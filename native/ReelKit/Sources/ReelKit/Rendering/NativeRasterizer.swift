@@ -64,7 +64,15 @@ struct NativeRasterizer {
             }
         }
         let text = t.string("text")
-        let all = lines(text), visible = lines(state["chars"] is NSNumber ? String(text.prefix(max(0, state.int("chars")))) : text)
+        let visibleText: String
+        if state["chars"] is NSNumber {
+            let rawChars = state.number("chars")
+            let count = rawChars.isFinite ? max(0, min(text.count, Int(rawChars))) : text.count
+            visibleText = String(text.prefix(count))
+        } else {
+            visibleText = text
+        }
+        let all = lines(text), visible = lines(visibleText)
         let full = all.map(measure), widths = visible.map(measure)
         // A shrinking box (auto-wrapped captions) is as wide as its longest line, capped at the box width.
         let textW = boxWidth.map { box.flag("shrink") ? min($0, max(1, full.max() ?? 1)) : $0 } ?? max(1, full.max() ?? 1)
@@ -198,12 +206,16 @@ struct NativeRasterizer {
         }
         if type == "line" { let w = max(0, shape.number("width", 600)); p.move(to: CGPoint(x: -w / 2, y: 0)); p.addLine(to: CGPoint(x: w / 2, y: 0)); return (p, max(1, w / 2), 1) }
         if type == "star" || type == "polygon" {
-            let n = max(3, shape.int(type == "star" ? "points" : "sides", type == "star" ? 5 : 6)), r = max(0, shape.number("radius", 180)), ri = max(0, shape.number("innerRadius", r * 0.45)), steps = type == "star" ? n * 2 : n
+            let rawCount = shape.number(type == "star" ? "points" : "sides", type == "star" ? 5 : 6)
+            let n = rawCount.isFinite ? max(3, min(256, Int(rawCount.rounded()))) : (type == "star" ? 5 : 6)
+            let rawR = shape.number("radius", 180), r = rawR.isFinite ? max(0, rawR) : 180
+            let rawRI = shape.number("innerRadius", r * 0.45), ri = rawRI.isFinite ? max(0, rawRI) : r * 0.45
+            let steps = type == "star" ? n * 2 : n
             for i in 0..<steps { let a = -Double.pi / 2 + Double(i) * Double.pi * 2 / Double(steps), rr = type == "star" && i % 2 == 1 ? ri : r; let q = CGPoint(x: cos(a) * rr, y: sin(a) * rr); if i == 0 { p.move(to: q) } else { p.addLine(to: q) } }
             p.closeSubpath(); return (p, max(1, r), max(1, r))
         }
         let path = shape.object("path")
-        let points = (path["vertices"] as? [[Double]] ?? []).filter { $0.count >= 2 && $0[0].isFinite && $0[1].isFinite }
+        let points = (path["vertices"] as? [[Double]] ?? []).prefix(8192).filter { $0.count >= 2 && $0[0].isFinite && $0[1].isFinite }
         let ins = path["in"] as? [[Double]] ?? [], outs = path["out"] as? [[Double]] ?? []
         func tangent(_ a: [[Double]], _ i: Int) -> [Double] { i < a.count && a[i].count >= 2 && a[i][0].isFinite && a[i][1].isFinite ? a[i] : [0, 0] }
         func segment(_ prev: Int, _ next: Int) { let a = points[prev], b = points[next], o = tangent(outs, prev), n = tangent(ins, next); p.addCurve(to: CGPoint(x: b[0], y: b[1]), control1: CGPoint(x: a[0] + o[0], y: a[1] + o[1]), control2: CGPoint(x: b[0] + n[0], y: b[1] + n[1])) }
@@ -264,8 +276,14 @@ struct NativeRasterizer {
         if type == "rect" {return max(0,2*(shape.number("width",400)+shape.number("height",240)))}
         if type == "ellipse" {let a=max(0,shape.number("width",300)/2),b=max(0,shape.number("height",300)/2); return Double.pi*(3*(a+b)-sqrt(max(0,(3*a+b)*(a+3*b))))}
         if type == "line" {return max(0,shape.number("width",600))}
-        if type == "polygon" || type == "star" {let r=max(0,shape.number("radius",180)),n=max(3,type == "star" ? shape.number("points",5)*2 : shape.number("sides",6));return n*2*r*sin(Double.pi/n)*(type == "star" ? 0.8 : 1)}
-        let points=(shape.object("path")["vertices"] as? [[Double]] ?? []).filter { $0.count >= 2 && $0[0].isFinite && $0[1].isFinite }
+        if type == "polygon" || type == "star" {
+            let rawR = shape.number("radius", 180), r = rawR.isFinite ? max(0, rawR) : 180
+            let rawCount = type == "star" ? shape.number("points", 5) : shape.number("sides", 6)
+            let count = rawCount.isFinite ? max(3.0, min(256.0, rawCount.rounded())) : (type == "star" ? 5.0 : 6.0)
+            let n = type == "star" ? count * 2 : count
+            return n * 2 * r * sin(Double.pi / n) * (type == "star" ? 0.8 : 1)
+        }
+        let points=(shape.object("path")["vertices"] as? [[Double]] ?? []).prefix(8192).filter { $0.count >= 2 && $0[0].isFinite && $0[1].isFinite }
         return zip(points,points.dropFirst()).reduce(0.0){sum,pair in sum+hypot(pair.1[0]-pair.0[0],pair.1[1]-pair.0[1])}*1.1
     }
 

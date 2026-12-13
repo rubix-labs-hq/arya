@@ -127,6 +127,7 @@ targets:
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": App/macOS/Reel-AppStore.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon-iOS
+        "ASSETCATALOG_COMPILER_APPICON_NAME[sdk=macosx*]": AppIcon-macOS
         CODE_SIGN_ENTITLEMENTS: App/iOS/Reel.entitlements
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""

@@ -124,10 +124,11 @@ extension ReelMetalRenderer {
                 let time = Self.videoSampleTime(clip: c, view: view)
                 source = try await hdrVideo(src, url: url, time: time, maximum: max(1920, max(width, height)), sampling: movieSampling)
             } else {
+                let key = mediaCacheKey(src, url: url)
                 let decoder: NativeVideoDecoder
-                if let cached = decoders[src] { decoder = cached } else { decoder = try await NativeVideoDecoder.make(url: url); if decoders.count >= 4 { decoders.removeAll() }; decoders[src] = decoder }
+                if let cached = decoders[key] { decoder = cached } else { decoder = try await NativeVideoDecoder.make(url: url, context: sdrContext); if decoders.count >= 4 { decoders.removeAll() }; decoders[key] = decoder }
                 let time = Self.videoSampleTime(clip: c, view: view)
-                source = !decoder.hasAlpha && decoder.transform == .identity ? try videoTexture(decoder.buffer(at: time), command: command) : try upload(decoder.frame(at: time, maximum: max(1920, max(width, height)), sampling: movieSampling))
+                source = !decoder.hasAlpha && !decoder.needsColorManagement && decoder.transform == .identity ? try videoTexture(decoder.buffer(at: time), command: command) : try upload(decoder.frame(at: time, maximum: max(1920, max(width, height)), sampling: movieSampling))
             }
             guard source.width > 0, source.height > 0 else { throw ReelRenderingError("decoded media has zero dimensions") }
             let fit = c.string("fit") == "cover" ? max(vw / Double(source.width), vh / Double(source.height)) : min(vw / Double(source.width), vh / Double(source.height))
@@ -167,10 +168,17 @@ extension ReelMetalRenderer {
     }
 
     func draw(_ src: MTLTexture, target: MTLTexture, matrix: [Float], layerWidth: Double, layerHeight: Double, viewport: [Double], opacity: Double = 1, crop: [String: Any] = [:], grade: [String: Any] = [:], key: [String: Any] = [:], fx: [String: Any] = [:], mask: MTLTexture? = nil, matte: MTLTexture? = nil, matteMode: String = "alpha", qualifier: [String: Any] = [:], window: [String: Any] = [:], time: Double = 0, command: MTLCommandBuffer) throws {
-        guard matrix.count >= 6, viewport.count >= 2, viewport[0].isFinite, viewport[1].isFinite, viewport[0] > 0, viewport[1] > 0 else {
+        guard matrix.count >= 6, matrix.prefix(6).allSatisfy(\.isFinite), viewport.count >= 2, viewport[0].isFinite, viewport[1].isFinite, viewport[0] > 0, viewport[1] > 0 else {
             throw ReelRenderingError("invalid layer transform or viewport")
         }
-        let m = matrix, determinant = m[0] * m[3] - m[1] * m[2], d = abs(determinant) < 1e-9 ? Float(1e-9) : determinant
+        let m = matrix, determinant = m[0] * m[3] - m[1] * m[2]
+        guard determinant.isFinite else { throw ReelRenderingError("invalid layer transform or viewport") }
+        if abs(determinant) < 1e-9 {
+            let zero = try clear(1, 1, color: [0, 0, 0, 0])
+            try pass("blend", textures: [zero, zero], target: target, uniforms: ["uMode": [0], "uMix": [0]], command: command)
+            return
+        }
+        let d = determinant
         let safeW = max(1e-4, layerWidth.isFinite ? layerWidth : 1), safeH = max(1e-4, layerHeight.isFinite ? layerHeight : 1)
         let quadW = max(Float(1), Float(safeW) * Float(target.width) / Float(viewport[0]))
         let quadH = max(Float(1), Float(safeH) * Float(target.height) / Float(viewport[1]))
@@ -223,16 +231,25 @@ extension ReelMetalRenderer {
                 let input = try inputs.first ?? clear(w, h)
                 let fx: [String: Any] = type == "blur" ? ["blur": n.number("radius", 8)] : type == "sharpen" ? ["sharpen": n.number("amount", 0.5)] : ["glow": n.number("amount", 0.5), "glowThreshold": n.number("threshold", 0.7), "glowRadius": n.number("radius", 12)]
                 result[id] = try effects(input, fx: fx, scale: Double(w) / max(1, layerWidth), command: command)
-            case "parallel", "layerMixer":
+            case "parallel":
                 var acc = try clear(w, h), total: Float = 0
                 for (i, input) in inputs.enumerated() {
                     let rawWeight = (n["weights"] as? [NSNumber])?.element(i)?.floatValue ?? 1
                     let weight = rawWeight.isFinite ? max(0, rawWeight) : 0
+                    guard weight > 0 else { continue }
+                    let hadBase = total > 0
                     total += weight
+                    let next = try texture(w, h)
+                    let mix = hadBase ? weight / total : 1
+                    try pass("blend", textures: [acc, input], target: next, uniforms: ["uMode": [0], "uMix": [mix]], command: command); acc = next
+                }
+                result[id] = acc
+            case "layerMixer":
+                var acc = try clear(w, h)
+                for (i, input) in inputs.enumerated() {
                     let blend = (n["blends"] as? [String])?.element(i) ?? "normal"
                     let next = try texture(w, h)
-                    let mix = type == "parallel" && i > 0 ? (total > 0 ? weight / total : 0) : 1
-                    try pass("blend", textures: [acc, input], target: next, uniforms: ["uMode": [Float(type == "parallel" ? 0 : renderBlends[blend] ?? 0)], "uMix": [mix]], command: command); acc = next
+                    try pass("blend", textures: [acc, input], target: next, uniforms: ["uMode": [Float(renderBlends[blend] ?? 0)], "uMix": [1]], command: command); acc = next
                 }
                 result[id] = acc
             case "output":

@@ -72,7 +72,8 @@ export async function preparePublicOutput({ repoRoot = defaultRoot, outputRoot =
   if (!entry?.includes('./browser-local/bootstrap.js')) throw Error('The browser-local entry is missing')
   // The hosted editor's support link and share metadata. Added only here, so the editor files that
   // the native apps bundle never carry a website or checkout URL.
-  const siteURL = JSON.parse(files.get('config.json')?.toString('utf8') ?? '{}').siteURL
+  const siteConfig = JSON.parse(files.get('config.json')?.toString('utf8') ?? '{}')
+  const siteURL = siteConfig.siteURL
   if (siteURL) {
     const site = new URL(siteURL)
     if (site.protocol !== 'https:' || site.pathname !== '/' || site.search || site.hash || site.username || site.password) throw Error('siteURL must be an https origin')
@@ -83,10 +84,14 @@ export async function preparePublicOutput({ repoRoot = defaultRoot, outputRoot =
     const editorTitle = 'Arya Browser Editor | Edit video in Chrome or Edge'
     const editorDescription = 'Edit video, color, motion and audio in Chrome or Edge with local browser storage. No install or upload. No assistant, Figma import or transcription.'
     const shareAlt = 'Arya. Your edit. Every layer. The Color inspector of the Mac app, with a waveform scope and four color wheels.'
+    const mobileCfg = siteConfig.mobileRelease
+    const editorAppId = mobileCfg?.ready === true && /^\d+$/.test(String(mobileCfg?.appId ?? '')) ? String(mobileCfg.appId) : null
+    const editorPt = editorAppId && /^\d{1,16}$/.test(String(mobileCfg?.providerToken ?? '')) ? String(mobileCfg.providerToken) : null
     const headTags = [
       '<meta name="theme-color" content="#151615">',
       `<meta name="description" content="${esc(editorDescription)}">`,
       `<link rel="canonical" href="${esc(editorURL)}">`,
+      ...(editorAppId ? [`<meta name="apple-itunes-app" content="app-id=${editorAppId}${editorPt ? `, affiliate-data=pt=${editorPt}&amp;ct=smart-banner-editor` : ''}">`] : []),
       `<meta property="og:title" content="${esc(editorTitle)}">`,
       `<meta property="og:description" content="${esc(editorDescription)}">`,
       '<meta property="og:type" content="website">',
@@ -131,10 +136,12 @@ export async function preparePublicOutput({ repoRoot = defaultRoot, outputRoot =
   const marketing = `default-src 'self'; script-src 'self' ${[...new Set(structuredHashes)].join(' ')}; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`
   const editor = `default-src 'self'; script-src 'self' ${hashes.join(' ')}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`
   const routes = [
-    { src: '/(.*)', headers: { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', ...(indexing ? {} : { 'X-Robots-Tag': 'noindex, nofollow' }), 'Cache-Control': 'no-store', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()' }, continue: true },
+    { src: '/(.*)', headers: { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin', ...(indexing ? {} : { 'X-Robots-Tag': 'noindex, nofollow' }), 'Cache-Control': 'public, max-age=0, must-revalidate', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()' }, continue: true },
     { src: '/((?!editor(?:/|$)).*)', headers: { 'Content-Security-Policy': marketing }, continue: true },
-    { src: '/editor(?:/.*)?', headers: { 'Content-Security-Policy': editor, 'X-Robots-Tag': 'noindex, nofollow' }, continue: true },
+    { src: '/editor(?:/.*)?', headers: { 'Content-Security-Policy': editor, 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-cache' }, continue: true },
     { src: '/assets/(.*)', headers: { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400' }, continue: true },
+    { src: '/config\\.json', headers: { 'Cache-Control': 'no-store' }, continue: true },
+    { src: '/api(?:/.*)?', headers: { 'Cache-Control': 'no-store' }, continue: true },
     { src: '/favicon\\.ico', headers: { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400' }, continue: true },
     // Digital Asset Links for the Android Play app (app.editwitharya), so it opens the editor full screen.
     { src: '/\\.well-known/assetlinks\\.json', headers: { 'Cache-Control': 'public, max-age=3600', 'Content-Type': 'application/json' }, continue: true },

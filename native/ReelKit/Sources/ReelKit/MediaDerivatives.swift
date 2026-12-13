@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -181,15 +182,41 @@ public enum MediaDerivatives {
         let out = try guardFolder.output(dir.appendingPathComponent("\(key).wav").path)
         if FileManager.default.fileExists(atPath: out.path) { return out }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        var pcm = Data()
+        let part = try guardFolder.output(dir.appendingPathComponent("\(key)-\(UUID().uuidString).part.wav").path)
+        let fd = part.path.withCString { Darwin.open($0, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600) }
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer {
+            try? handle.close()
+            if let owned = try? guardFolder.output(part.path) { try? FileManager.default.removeItem(at: owned) }
+        }
+        try handle.write(contentsOf: wavHeader(dataBytes: 0, sampleRate: 48000, channels: 2))
+        var dataBytes: Int64 = 0
+        let maxDataBytes = Int64(UInt32.max) - 36
         let start = CMTime(seconds: Swift.max(0, from), preferredTimescale: 48000)
         let range = CMTimeRange(start: start, duration: CMTime(seconds: Swift.max(0, dur), preferredTimescale: 48000))
+        let maxChunkBytes = 64 * 1024
         try await readPCM(file: file, sampleRate: 48000, channels: 2, range: range) { samples in
-            samples.withUnsafeBufferPointer { pcm.append(Data(buffer: $0)) }
+            let byteCount = samples.count * MemoryLayout<Int16>.stride
+            guard byteCount >= 0, dataBytes <= maxDataBytes - Int64(byteCount) else {
+                throw Failed(message: "Audio range exceeds the WAV size limit.")
+            }
+            var offset = 0
+            try samples.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                while offset < byteCount {
+                    try Task.checkCancellation()
+                    let slice = min(maxChunkBytes, byteCount - offset)
+                    try handle.write(contentsOf: Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base.advanced(by: offset)), count: slice, deallocator: .none))
+                    offset += slice
+                }
+            }
+            dataBytes += Int64(byteCount)
         }
-        let part = try guardFolder.output(dir.appendingPathComponent("\(key)-\(UUID().uuidString).part.wav").path)
-        try (wavHeader(dataBytes: pcm.count, sampleRate: 48000, channels: 2) + pcm).write(to: part, options: .withoutOverwriting)
-        defer { if let owned = try? guardFolder.output(part.path) { try? FileManager.default.removeItem(at: owned) } }
+        try Task.checkCancellation()
+        try handle.seek(toOffset: 0)
+        try handle.write(contentsOf: wavHeader(dataBytes: Int(dataBytes), sampleRate: 48000, channels: 2))
+        try handle.close()
         let target = try guardFolder.output(out.path)
         if !FileManager.default.fileExists(atPath: target.path) { try FileManager.default.moveItem(at: guardFolder.output(part.path), to: target) }
         return out

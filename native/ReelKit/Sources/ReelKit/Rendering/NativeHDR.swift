@@ -62,10 +62,19 @@ enum NativeHDR {
         return Double(values[0])
     }
 
-    static func encode(_ buffer: CVPixelBuffer, transfer: Transfer, maximum: Double, context: CIContext, alpha: Bool = false) throws -> CVPixelBuffer {
+    static func encode(_ buffer: CVPixelBuffer, transfer: Transfer, maximum: Double, context: CIContext, alpha: Bool = false, pool: CVPixelBufferPool? = nil) throws -> CVPixelBuffer {
         var result: CVPixelBuffer?
-        let attributes: [String: Any] = [kCVPixelBufferMetalCompatibilityKey as String: true, kCVPixelBufferIOSurfacePropertiesKey as String: [:]]
-        guard CVPixelBufferCreate(nil, CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer), alpha ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, attributes as CFDictionary, &result) == kCVReturnSuccess, let result else { throw ReelRenderingError("could not allocate ten-bit HDR output") }
+        if let pool {
+            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &result) == kCVReturnSuccess else {
+                throw ReelRenderingError("could not allocate ten-bit HDR output")
+            }
+        } else {
+            let attributes: [String: Any] = [kCVPixelBufferMetalCompatibilityKey as String: true, kCVPixelBufferIOSurfacePropertiesKey as String: [:]]
+            guard CVPixelBufferCreate(nil, CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer), alpha ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, attributes as CFDictionary, &result) == kCVReturnSuccess else {
+                throw ReelRenderingError("could not allocate ten-bit HDR output")
+            }
+        }
+        guard let result else { throw ReelRenderingError("could not allocate ten-bit HDR output") }
         CVBufferSetAttachment(result, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020, .shouldPropagate)
         CVBufferSetAttachment(result, kCVImageBufferTransferFunctionKey, transfer.cv, .shouldPropagate)
         CVBufferSetAttachment(result, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020, .shouldPropagate)
@@ -96,11 +105,65 @@ enum NativeHDR {
     }
 
     static var shaderSource: String {
-        MetalShaders.source
+        let hdrCurves = """
+        if (uCurvesOn == 1) {
+              const float d = 8.0 / 255.0;
+              float4 s0 = uCurves.sample(reelSampler, float2(1.0 - d, 0.5));
+              float4 s1 = uCurves.sample(reelSampler, float2(1.0, 0.5));
+              float3 slope = select(max(float3(0.0), (s1.rgb - s0.rgb) / d), float3(1.0), min(s1.rgb, s0.rgb) >= 0.996);
+              float3 lo = float3(
+                uCurves.sample(reelSampler, float2(clamp(c.r, 0.0, 1.0), 0.5)).r,
+                uCurves.sample(reelSampler, float2(clamp(c.g, 0.0, 1.0), 0.5)).g,
+                uCurves.sample(reelSampler, float2(clamp(c.b, 0.0, 1.0), 0.5)).b
+              );
+              c = select(lo, s1.rgb + (c - 1.0) * slope, c > 1.0);
+            }
+        """
+        let hdrLUT = """
+        if (uLutOn == 1) {
+              float headroom = 1.0;
+              float3 lutInput;
+              if (uLutSpace == 1) {
+                headroom = max(1.0, max(c.r, max(c.g, c.b)));
+                lutInput = workingToLut(c / headroom);
+              } else if (all(uLutDomainMax > float3(0.0))) {
+                float3 ratio = c / uLutDomainMax;
+                headroom = max(1.0, max(ratio.r, max(ratio.g, ratio.b)));
+                lutInput = c / headroom;
+              } else {
+                lutInput = c;
+              }
+              float3 inputCoordinate = clamp((lutInput - uLutDomainMin) / max(uLutDomainMax - uLutDomainMin, float3(1e-5)), 0.0, 1.0);
+              float3 lc = (inputCoordinate * (uLutSize - 1.0) + 0.5) / uLutSize;
+              float3 lutOutput = uLut.sample(reelSampler, lc).rgb;
+              float3 graded = (uLutSpace == 1 ? lutToWorking(lutOutput) : lutOutput) * headroom;
+              c = mix(c, graded, uLutMix);
+            }
+        """
+        let hdrScreen = "if (m == 2) { float3 bp = max(b, float3(0.0)), sp = max(s, float3(0.0)); return bp + sp - min(bp, float3(1.0)) * min(sp, float3(1.0)); }"
+        let hdrOverlay = "if (m == 4) { float3 bc = clamp(b, 0.0, 1.0), sc = clamp(s, 0.0, 1.0); float3 sdr = mix(2.0 * bc * sc, 1.0 - 2.0 * (1.0 - bc) * (1.0 - sc), step(0.5, bc)); return sdr + max(b - 1.0, float3(0.0)) * (2.0 * sc) + max(s - 1.0, float3(0.0)) * (2.0 * bc); }"
+        let hdrSoftLight = "if (m == 5) { float3 bc = clamp(b, 0.0, 1.0), sc = clamp(s, 0.0, 1.0); float3 sdr = mix(2.0 * bc * sc + bc * bc * (1.0 - 2.0 * sc), sqrt(max(bc, float3(0.0))) * (2.0 * sc - 1.0) + 2.0 * bc * (1.0 - sc), step(0.5, sc)); return sdr + max(b - 1.0, float3(0.0)) * (0.5 + sc) + max(s - 1.0, float3(0.0)) * bc; }"
+        let hdrColorDodge = "if (m == 9) return min(float3(65504.0), max(b, float3(0.0)) / max(float3(0.001), 1.0 - clamp(s, 0.0, 0.999)));"
+        return MetalShaders.source
             .replacingOccurrences(of: "0.2126, 0.7152, 0.0722", with: "0.2627, 0.6780, 0.0593")
             .replacingOccurrences(of: "c = clamp(c, 0.0, 1.0);", with: "c = max(c, float3(0.0));")
+            .replacingOccurrences(of: "if (uCurvesOn == 1) c = float3(uCurves.sample(reelSampler, float2(c.r, 0.5)).r, uCurves.sample(reelSampler, float2(c.g, 0.5)).g, uCurves.sample(reelSampler, float2(c.b, 0.5)).b);", with: hdrCurves)
+            .replacingOccurrences(of: """
+            if (uLutOn == 1) {
+                  float3 lutInput = uLutSpace == 1 ? workingToLut(c) : c;
+                  float3 inputCoordinate = clamp((lutInput - uLutDomainMin) / (uLutDomainMax - uLutDomainMin), 0.0, 1.0);
+                  float3 lc = (inputCoordinate * (uLutSize - 1.0) + 0.5) / uLutSize;
+                  float3 lutOutput = uLut.sample(reelSampler, lc).rgb;
+                  c = mix(c, uLutSpace == 1 ? lutToWorking(lutOutput) : lutOutput, uLutMix);
+                }
+            """, with: hdrLUT)
+            .replacingOccurrences(of: "if (uInvert == 1) c = 1.0 - c;", with: "if (uInvert == 1) c = max(float3(0.0), 1.0 - c);")
             .replacingOccurrences(of: "return float4(clamp(c, 0.0, 1.0) * a, a);", with: "return float4(max(c, float3(0.0)) * a, a);")
             .replacingOccurrences(of: "return min(float3(1.0), b + s);", with: "return b + s;")
+            .replacingOccurrences(of: "if (m == 2) return 1.0 - (1.0 - b) * (1.0 - s);", with: hdrScreen)
+            .replacingOccurrences(of: "if (m == 4) return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b));", with: hdrOverlay)
+            .replacingOccurrences(of: "if (m == 5) return mix(2.0 * b * s + b * b * (1.0 - 2.0 * s), sqrt(b) * (2.0 * s - 1.0) + 2.0 * b * (1.0 - s), step(0.5, s));", with: hdrSoftLight)
+            .replacingOccurrences(of: "if (m == 9) return min(float3(1.0), b / max(float3(0.001), 1.0 - s));", with: hdrColorDodge)
             .replacingOccurrences(of: "min(float3(1.0), a.rgb + b.rgb * uAmount)", with: "a.rgb + b.rgb * uAmount")
             .replacingOccurrences(of: "clamp(a.rgb + (a.rgb - b.rgb) * uAmount * 2.0, 0.0, a.a)", with: "max(a.rgb + (a.rgb - b.rgb) * uAmount * 2.0, float3(0.0))")
     }
@@ -165,12 +228,18 @@ extension ReelMetalRenderer {
     }
 
     func hdrVideo(_ src: String, url: URL, time: Double, maximum: Int, sampling: NativeSourceSampling? = nil) async throws -> MTLTexture {
+        let key = mediaCacheKey(src, url: url)
         let decoder: NativeHDRDecoder
-        if let cached = hdrDecoders[src] { decoder = cached } else { decoder = try await NativeHDRDecoder.make(url: url); if hdrDecoders.count >= 4 { hdrDecoders.removeAll() }; hdrDecoders[src] = decoder }
+        if let cached = hdrDecoders[key] { decoder = cached } else { decoder = try await NativeHDRDecoder.make(url: url); if hdrDecoders.count >= 4 { hdrDecoders.removeAll() }; hdrDecoders[key] = decoder }
         var image = try decoder.image(at: time)
         let requested = try sampling?.maximum(sourceWidth: image.extent.width, sourceHeight: image.extent.height, baseline: maximum) ?? maximum
         let scale = min(1, Double(requested) / max(image.extent.width, image.extent.height))
         if scale < 1 { image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) }
+        guard image.extent.width.isFinite, image.extent.height.isFinite,
+              image.extent.width > 0, image.extent.height > 0,
+              image.extent.width <= 16384, image.extent.height <= 16384 else {
+            throw ReelRenderingError("invalid HDR video dimensions")
+        }
         let result = try texture(Int(image.extent.width.rounded()), Int(image.extent.height.rounded()))
         try NativeHDR.upload(image, texture: result, context: hdrContext)
         return result

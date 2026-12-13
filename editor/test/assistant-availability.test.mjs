@@ -5,6 +5,7 @@ import { h } from 'preact'
 import htm from 'htm'
 import { CATALOG_MAX_AGE_MS, normalizeCatalog, selectRoute } from '../core/assistant-routing.mjs'
 import { assistantState } from '../web/ui/assistant-state.js'
+import { assistantActivity } from '../web/ui/assistant-activity.js'
 
 const now = 1_000_000
 const provider = { id: 'codex', installed: true, authenticated: true, available: true, adapterSupported: true, modelSelectionSupported: true, billingMode: 'subscription', reason: 'Signed in.' }
@@ -98,7 +99,7 @@ test('ready providers and missing route reasons retain existing account status a
 
 test('welcome starts with project formats regardless of assistant configuration', () => {
   const source = readFileSync(new URL('../web/ui/app.js', import.meta.url), 'utf8').replaceAll('import.meta.url', JSON.stringify(new URL('../web/ui/app.js', import.meta.url).href)).replace(/^import .*$/gm, '').replace('export async function mountApp', 'async function mountApp')
-  const render = configured => new Function('h', 'htm', 'useState', 'useStore', 'host', `const onInspectorReveal = () => {};\n${source}\nreturn Welcome()`)(h, htm, value => [value, () => {}], () => ({ assistantStatus: { configured } }), { kind: 'http' })
+  const render = configured => new Function('h', 'htm', 'useState', 'useStore', 'host', 'assistantActivity', `const onInspectorReveal = () => {};\n${source}\nreturn Welcome()`)(h, htm, value => [value, () => {}], () => ({ assistantStatus: { configured } }), { kind: 'http' }, assistantActivity)
   const tree = render(true)
   const text = node => node == null ? '' : Array.isArray(node) ? node.map(text).join('') : typeof node === 'object' ? text(node.props?.children) : String(node)
   assert.match(text(tree), /Choose a format, then add footage to your timeline/)

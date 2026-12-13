@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreImage
 import CoreText
 import CoreVideo
+import Darwin
 import Foundation
 import Metal
 
@@ -36,6 +37,7 @@ public actor ReelMetalRenderer {
     let queue: MTLCommandQueue
     let pipelines: [String: MTLComputePipelineState]
     let textureCache: CVMetalTextureCache
+    let sdrContext: CIContext
     let hdrContext: CIContext
     var imageCache: [String: MTLTexture] = [:]
     var curveCache: [String: MTLTexture] = [:]
@@ -59,6 +61,7 @@ public actor ReelMetalRenderer {
         self.core = try ReelCore(scriptURL: coreScriptURL)
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { throw ReelRenderingError("Metal is unavailable on this device") }
         self.device = device; self.queue = queue
+        sdrContext = CIContext(mtlDevice: device, options: [.cacheIntermediates: false])
         hdrContext = CIContext(mtlDevice: device, options: [.workingColorSpace: NativeHDR.workingSpace, .cacheIntermediates: false])
         let library = try device.makeLibrary(source: MetalShaders.source, options: nil)
         var pipelines: [String: MTLComputePipelineState] = [:]
@@ -84,17 +87,35 @@ public actor ReelMetalRenderer {
         }
     }
 
+    func mediaCacheKey(_ src: String, url: URL) -> String {
+        var info = Darwin.stat()
+        if url.path.withCString({ Darwin.fstatat(AT_FDCWD, $0, &info, 0) }) == 0 {
+            return "\(src)|\(info.st_dev)|\(info.st_ino)|\(info.st_size)|\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)"
+        }
+        return src
+    }
+
     private func renderCapturedLUTs(plan: [String: Any], width: Int?, height: Int?, snapshot: NativeLUTSnapshot) async throws -> ReelRenderedFrame {
         let planWidth = plan.number("width", 1920), planHeight = plan.number("height", 1080)
-        guard planWidth.isFinite, planHeight.isFinite, planWidth > 0, planHeight > 0 else { throw ReelRenderingError("invalid composition dimensions") }
+        guard planWidth.isFinite, planHeight.isFinite, planWidth > 0, planHeight > 0, planWidth <= 16384, planHeight <= 16384 else { throw ReelRenderingError("invalid composition dimensions") }
+        if let width { guard width >= 2, width <= 16384 else { throw ReelRenderingError("render dimensions exceed 16384 pixels") } }
+        if let height { guard height >= 2, height <= 16384 else { throw ReelRenderingError("render dimensions exceed 16384 pixels") } }
         let w = max(2, width ?? Int(planWidth.rounded()))
-        let h = max(2, height ?? Int((Double(w) * planHeight / planWidth).rounded()))
+        let scaledHeight = Double(w) * planHeight / planWidth
+        guard scaledHeight.isFinite, scaledHeight > 0, scaledHeight <= 16384 else { throw ReelRenderingError("render dimensions exceed 16384 pixels") }
+        let h = max(2, height ?? Int(scaledHeight.rounded()))
         guard w <= 16384 && h <= 16384 else { throw ReelRenderingError("render dimensions exceed 16384 pixels") }
         guard let command = queue.makeCommandBuffer() else { throw ReelRenderingError("could not create a Metal command buffer") }
         let geometry = ReelDrawGeometryCollector()
-        let rendered = try await composition(plan, width: w, height: h, geometry: geometry, command: command)
+        let rendered = try await composition(plan, width: w, height: h, geometry: geometry, command: command, isRoot: true)
         let (buffer, cvTexture, output) = try outputFrame(width: w, height: h)
-        try pass("blend", textures: [rendered, rendered], target: output, uniforms: ["uMode": [0], "uMix": [0]], command: command)
+        let background = plan.string("background", "transparent")
+        if background == "transparent" {
+            try pass("blend", textures: [rendered, rendered], target: output, uniforms: ["uMode": [0], "uMix": [0]], command: command)
+        } else {
+            let bg = try clear(1, 1, color: renderColor(background))
+            try pass("blend", textures: [bg, rendered], target: output, uniforms: ["uMode": [0], "uMix": [1]], command: command)
+        }
         try Task.checkCancellation()
         try validateLUTSnapshot(snapshot)
         await withCheckedContinuation { continuation in
@@ -202,7 +223,7 @@ public actor ReelMetalRenderer {
             return result
         }
         let alpha = safeColor[3].isFinite ? max(0, min(1, safeColor[3])) : 0
-        let rgba = (safeColor.prefix(3).map { ($0.isFinite ? $0 : 0) * alpha } + [alpha]).map { UInt8(max(0, min(255, Int(($0 * 255).rounded())))) }
+        let rgba = (safeColor.prefix(3).map { ($0.isFinite ? $0 : 0) * alpha } + [alpha]).map { UInt8(Int(min(255.0, max(0.0, ($0 * 255).rounded())))) }
         let pixel = SIMD4<UInt8>(rgba[0], rgba[1], rgba[2], rgba[3])
         let bytes = [SIMD4<UInt8>](repeating: pixel, count: width * height)
         bytes.withUnsafeBytes { result.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: width * 4) }
@@ -234,9 +255,9 @@ public actor ReelMetalRenderer {
         encoder.endEncoding()
     }
 
-    func composition(_ plan: [String: Any], width: Int, height: Int, geometry: ReelDrawGeometryCollector? = nil, command: MTLCommandBuffer) async throws -> MTLTexture {
+    func composition(_ plan: [String: Any], width: Int, height: Int, geometry: ReelDrawGeometryCollector? = nil, command: MTLCommandBuffer, isRoot: Bool = false) async throws -> MTLTexture {
         let background = plan.string("background", "transparent")
-        var acc = try clear(width, height, color: background == "transparent" ? [0, 0, 0, 0] : renderColor(background))
+        var acc = try clear(width, height, color: isRoot || background == "transparent" ? [0, 0, 0, 0] : renderColor(background))
         let layers = plan["layers"] as? [[String: Any]] ?? []
         var matteSources = Set<String>()
         var mattes: [String: [String: Any]] = [:]
@@ -268,7 +289,7 @@ public actor ReelMetalRenderer {
                 let b = try await clip(layer.object("b"), view: plan, width: width, height: height, command: command)
                 let target = try texture(width, height)
                 try pass("transition", textures: [a, b], target: target, uniforms: ["uP": [Float(layer.number("progress"))], "uType": [Float(renderTransitions[layer.string("transition")] ?? 0)], "uAspect": [Float(width) / Float(height)]], command: command)
-                top = target; blend = "normal"
+                top = target; blend = layer.object("b").string("blend", "normal")
             } else {
                 let matte: MTLTexture?
                 if let source = mattes[c.string("id")] {

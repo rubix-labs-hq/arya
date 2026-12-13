@@ -100,10 +100,12 @@ enum ProjectBookmarks {
     /// Records a folder as most recent; returns the updated list.
     @discardableResult
     static func remember(_ url: URL) -> [Recent] {
-        var recents = forgetting(url.path, realPath: url.resolvingSymlinksInPath().path, in: load())
-        if let data = try? url.bookmarkData(options: createOptions, includingResourceValuesForKeys: nil, relativeTo: nil) {
-            recents.insert(Recent(id: url.path, name: url.lastPathComponent, path: url.path, data: data), at: 0)
+        let existing = load()
+        guard let data = try? url.bookmarkData(options: createOptions, includingResourceValuesForKeys: nil, relativeTo: nil) else {
+            return Array(existing.prefix(limit))
         }
+        var recents = forgetting(url.path, realPath: url.resolvingSymlinksInPath().path, in: existing)
+        recents.insert(Recent(id: url.path, name: url.lastPathComponent, path: url.path, data: data), at: 0)
         save(recents)
         return Array(recents.prefix(limit))
     }
@@ -118,7 +120,11 @@ enum ProjectBookmarks {
     static func resolve(_ recent: Recent) -> URL? {
         var stale = false
         guard let url = try? URL(resolvingBookmarkData: recent.data, options: resolveOptions, relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
-        if stale { remember(url) }
+        if stale {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            remember(url)
+        }
         return url
     }
 }

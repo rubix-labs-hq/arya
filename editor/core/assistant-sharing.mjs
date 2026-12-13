@@ -85,10 +85,20 @@ export function assertSharingRoute(sharing, route, companion) {
 }
 
 export function sharingDisclosure(scope) {
-  const value = normalizeSharingScope(scope), local = ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(value.companion).hostname)
+  const value = normalizeSharingScope(scope), endpoint = new URL(value.companion)
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
+  const directAnthropic = value.providers.length === 1 && value.providers[0] === 'anthropic' && endpoint.origin === 'https://api.anthropic.com'
+  const directChatGPT = value.providers.length === 1 && value.providers[0] === 'chatgpt' && endpoint.origin === 'https://api.openai.com'
+  const description = directAnthropic
+    ? 'The request goes directly to Anthropic through its API. AI processing leaves the device.'
+    : directChatGPT
+      ? 'The request goes directly to OpenAI with your Sign in with ChatGPT account. No companion receives the data. AI processing leaves the device.'
+      : local
+        ? 'The companion runs on this computer and forwards data to the AI recipients. AI processing leaves the device.'
+        : 'This HTTPS companion receives data before forwarding it to the AI recipients. Its operator must be someone you recognize.'
   return { purpose: 'These recipients use your request and project data to answer and edit your project.',
     recipients: value.providers.map(provider => ({ provider, ...recipients[provider] })),
-    companion: { endpoint: value.companion, local, description: local ? 'The companion runs on this computer and forwards data to the AI recipients. AI processing leaves the device.' : 'This HTTPS companion receives data before forwarding it to the AI recipients. Its operator must be someone you recognize.' },
+    companion: { endpoint: value.companion, local, direct: directAnthropic || directChatGPT, description },
     classes: value.classes.map(id => ({ id, label: descriptions[id][0], description: descriptions[id][1] })),
     withdrawal: 'Withdraw permission in Settings. Stop prevents further work and cannot recall data already shared.' }
 }

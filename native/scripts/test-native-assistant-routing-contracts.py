@@ -40,4 +40,26 @@ assert "modelControls(short: width < 420 || compactTouch)" in panel, "a compact-
 assert "modelControls(short: dynamicTypeSize >= .accessibility3 || compactTouch)" in panel, "and so does a phone's stacked row at accessibility sizes"
 assert 'restoreAssistantChange(change.before, expected: change.after, line: "Undo assistant change", historyMove: change.kind == "history")' in controller, "an assistant's history move is undone as a history move"
 assert "private var compactTouch: Bool {\n        #if os(iOS)\n        horizontalSizeClass == .compact\n        #else\n        false" in panel, "only iOS has a size class"
-print("PASS: 29 app-only source contracts. Foundation policy and transport XCTest cases are unexecuted until the root compiler gate.")
+figma = (root / "native/App/Shared/NativeFigma.swift").read_text()
+assert '"/api/figma/import", "/api/figma/import-mcp"' in controller, "Figma imports must be agent-attributed for one-step undo"
+assert '["agent", "claude"].contains($0)' in figma, "NativeFigma must accept who == agent"
+assert "active?.windows.first { $0.isKeyWindow }" in figma, "NativeFigma presentationAnchor must resolve the active foreground window"
+assert "Self.validateFigmaMCPAssets(body, folder: backend.folder)" in controller, "NativeAssistant must validate Figma MCP asset URLs"
+assert 'host == "figma-alpha-api.s3.us-west-2.amazonaws.com"' in controller
+assert "components.port == 3845" in controller
+assert 'let bridgeProvider = selectedMode == "auto" ? (sharing.scope.models.first?.provider ?? "codex")' in controller, "Auto routing must pass a valid bridge provider"
+assert 'let bridgeModel: String? = selectedMode == "auto" ? nil' in controller, "Auto routing must not pass a stale manual model"
+assert "Self.canonicalProjectIdentity(backend.folder.root)" in controller, "Native sharing consent must be scoped per project"
+assert '("sharing", .object([("approved", .bool(hasSharingPermission))]))' in controller, "snapshot must expose sharing.approved for WebView settings"
+assert 'activeJobs[id] === backend else' in controller, "agents may only cancel jobs owned by their own run"
+assert "probePassiveCredentials()" in controller, "macOS launch must probe saved credentials passively"
+assert "readAndRemovePairingHandshake(nonce:" in controller, "macOS pairing must read and unlink the mode-0600 handshake file"
+assert "https://platform.claude.com/settings/keys" in controller and "console.anthropic.com" not in controller, "Anthropic API key URL must be standardized"
+assert "#if targetEnvironment(macCatalyst)" in controller, "Mac Catalyst copy must not say Connect to your Mac"
+assert "func startApplyProposal()" in controller and "func cancelApplyProposal()" in controller, "Preview apply must be tracked and cancellable"
+assert 'assistant.provider != "anthropic"' in panel, "Anthropic API setup must not be shadowed by ChatGPT primary CTA"
+assert "Open sign-in page again" in panel and "Cancel sign-in" in panel and "Finishing sign-in…" in panel, "Inline ChatGPT sign-in waiting/exchanging recovery"
+assert "Turn on ChatGPT plan usage" in panel and "Retry model check" in panel, "Inline ChatGPT plan usage and model refresh recovery"
+assert "assistant.startNewDirectChat()" in panel, "Direct API sessions must offer New chat"
+assert "assistant.cancelApplyProposal()" in panel, "Applying preview card must offer Stop"
+print("PASS: 50 app-only source contracts. Foundation policy and transport XCTest cases are unexecuted until the root compiler gate.")

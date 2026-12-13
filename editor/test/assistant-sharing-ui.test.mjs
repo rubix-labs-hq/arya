@@ -157,6 +157,13 @@ test('direct Anthropic API is disclosed as a provider destination', () => {
   assert.doesNotMatch(text(tree), /Remote companion operator/)
 })
 
+test('direct ChatGPT plan is disclosed as a provider destination rather than a remote companion operator', () => {
+  const value = review(); value.scope.providers = ['chatgpt']; value.scope.models = [{ provider: 'chatgpt', model: 'gpt-test' }]; value.scope.companion = 'https://api.openai.com/'
+  const { tree } = renderReview(value)
+  assert.match(text(tree), /Provider destination.*directly to OpenAI/)
+  assert.doesNotMatch(text(tree), /Remote companion operator/)
+})
+
 test('actual Settings withdrawal button calls the revocation endpoint and reports cancellation uncertainty', async () => {
   const { ASSISTANT_PROVIDERS, assistantState, providerName, safeInstallURL } = await import('../web/ui/assistant-state.js')
   const { selectRoute } = await import('../core/assistant-routing.mjs')

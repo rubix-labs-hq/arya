@@ -1,7 +1,8 @@
-// Runs before first paint on the home page only, as a classic script. It decides whether the short
-// intro plays, so the hero does not flash in and then hide. The intro plays only on a fresh visit
-// from outside the site: never after a link to a section, on reload or back, from another page of
-// this site, or when the visitor asks for reduced motion. It reads and stores nothing.
+// Runs before first paint on the home page only, as a classic script. It decides whether the
+// non-blocking intro backdrop plays. H1, lead and hero CTAs stay visible and clickable from first
+// paint with no scroll lock. The intro plays only on a fresh visit from outside the site: never
+// after a link to a section, on reload or back, from another page of this site, or when the visitor
+// asks for reduced motion. It reads and stores nothing.
 (function () {
   try {
     var root = document.documentElement;
@@ -15,12 +16,12 @@
       try { if (new URL(document.referrer).origin === location.origin) return; } catch (error) { /* an unreadable referrer counts as outside */ }
     }
     root.classList.add('is-intro');
-    // If assets/home.mjs never takes over, the page shows itself after a few seconds.
+    // If assets/home.mjs never takes over, clear the class quickly.
     setTimeout(function () {
       if (!root.classList.contains('is-intro-running')) root.classList.remove('is-intro');
-    }, 2500);
-    // The intro itself ends in about five seconds. Past eight, show the page whatever happened.
-    setTimeout(function () { root.classList.remove('is-intro'); }, 8000);
+    }, 2000);
+    // Past 5 seconds, end the non-blocking intro overlay whatever happened.
+    setTimeout(function () { root.classList.remove('is-intro'); }, 5000);
   } catch (error) {
     document.documentElement.classList.remove('is-intro');
   }

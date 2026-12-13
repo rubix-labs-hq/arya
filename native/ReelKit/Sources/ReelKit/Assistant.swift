@@ -89,7 +89,10 @@ public actor Assistant {
     public struct ProviderResponse: Sendable {
         public let data: Data
         public let status: Int
-        public init(data: Data, status: Int = 200) { self.data = data; self.status = status }
+        public let headers: [String: String]
+        public init(data: Data, status: Int = 200, headers: [String: String] = [:]) {
+            self.data = data; self.status = status; self.headers = headers
+        }
     }
 
     public struct Reply: Sendable {
@@ -101,11 +104,12 @@ public actor Assistant {
     public enum Event: Sendable {
         case text(String)
         case tool(String)
+        case progress(String)
     }
 
     public enum Failure: Error, LocalizedError, Equatable {
         case unconfigured, busy, invalidPrompt, invalidModel, invalidResponse, network
-        case provider(Int), truncated, iterationLimit, toolLimit, sharingRequired
+        case provider(Int), providerTyped(Int, String), truncated, iterationLimit, toolLimit, sharingRequired
         public var errorDescription: String? {
             switch self {
             case .sharingRequired: return "Review and allow AI sharing for the current recipients before sending. Your draft is still here."
@@ -116,8 +120,23 @@ public actor Assistant {
             case .invalidResponse: return "Anthropic returned an unreadable response. Try again."
             case .network: return "Could not reach Anthropic. Check your connection and try again."
             case .provider(401), .provider(403): return "Anthropic did not accept this API key. Replace it in Assistant settings."
+            case .provider(404): return "Anthropic could not find the selected model. Check the model ID in Assistant settings."
+            case .provider(413): return "This request exceeded Anthropic's size limit. Ask for a smaller edit or start a new chat."
             case .provider(429): return "Anthropic's rate or spending limit was reached. Try again later or check your API account."
+            case .provider(529): return "Anthropic is temporarily overloaded. Try again in a moment."
             case .provider(let code): return "Anthropic could not complete this request, HTTP \(code). Check your model and API account."
+            case .providerTyped(let code, let type):
+                switch type {
+                case "authentication_error": return "Anthropic did not accept this API key. Replace it in Assistant settings."
+                case "permission_error": return "This Anthropic API key does not have permission for the selected model or request."
+                case "not_found_error": return "Anthropic could not find the selected model. Check the model ID in Assistant settings."
+                case "request_too_large": return "This request exceeded Anthropic's size limit. Ask for a smaller edit or start a new chat."
+                case "rate_limit_error": return "Anthropic's rate or spending limit was reached. Try again later or check your API account."
+                case "overloaded_error": return "Anthropic is temporarily overloaded. Try again in a moment."
+                case "invalid_request_error": return "Anthropic rejected this request (invalid_request_error). Check your model ID and try again."
+                case "api_error": return "Anthropic experienced a temporary server error. Try again in a moment."
+                default: return "Anthropic could not complete this request, HTTP \(code). Check your model and API account."
+                }
             case .truncated: return "Claude reached the response limit. Ask for a smaller edit."
             case .iterationLimit: return "Claude reached this request's turn limit. Review the edits and send a follow-up."
             case .toolLimit: return "The assistant reached this request's tool limit. Review the edits and send a follow-up."
@@ -137,6 +156,7 @@ public actor Assistant {
     private let tool: ToolHandler
     private let still: StillHandler?
     private let transport: Transport
+    private let retryDelays: [Double]
     private let events: EventSink
     private let diagnostics: DiagnosticSink
     private var history: [[JSON]] = []
@@ -144,12 +164,14 @@ public actor Assistant {
 
     public init(configuration: Configuration = .init(), apiKey: @escaping @Sendable () async throws -> String,
                 tool: @escaping ToolHandler, still: StillHandler? = nil, transport: Transport? = nil,
+                retryDelays: [Double] = [0.8, 2.4],
                 diagnostics: @escaping DiagnosticSink = { _ in }, events: @escaping EventSink = { _ in }) {
         self.configuration = configuration
         self.apiKey = apiKey
         self.tool = tool
         self.still = still
         self.transport = transport ?? Self.liveTransport
+        self.retryDelays = retryDelays
         self.events = events
         self.diagnostics = diagnostics
     }
@@ -190,13 +212,17 @@ public actor Assistant {
         var answer: [String] = []
         for iteration in 1...configuration.maxTurns {
             try Task.checkCancellation()
-            let payload: JSON = .object([
-                ("model", .string(configuration.model)), ("max_tokens", .int(configuration.maxTokens)),
-                ("system", .string(system)), ("messages", .array(messages)), ("tools", Self.tools),
-                ("tool_choice", .object([("type", "auto"), ("disable_parallel_tool_use", true)])),
-            ])
-            let encoded = Data(payload.text.utf8)
-            guard encoded.count <= 8 * 1024 * 1024 else { throw Failure.iterationLimit }
+            var encoded: Data
+            while true {
+                let payload: JSON = .object([
+                    ("model", .string(configuration.model)), ("max_tokens", .int(configuration.maxTokens)),
+                    ("system", .string(system)), ("messages", .array(messages)), ("tools", Self.tools),
+                    ("tool_choice", .object([("type", "auto"), ("disable_parallel_tool_use", true)])),
+                ])
+                encoded = Data(payload.text.utf8)
+                if encoded.count <= 8 * 1024 * 1024 { break }
+                if !Self.evictOldestImage(from: &messages) { throw Failure.iterationLimit }
+            }
             var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
             request.httpMethod = "POST"
             request.timeoutInterval = 120
@@ -204,18 +230,31 @@ public actor Assistant {
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             request.setValue(key, forHTTPHeaderField: "x-api-key")
             request.httpBody = encoded
+            var attempt = 0
             let response: ProviderResponse
-            try await authorize()
-            try Task.checkCancellation()
-            do { response = try await transport(request) }
-            catch {
-                if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
-                throw Failure.network
+            while true {
+                try await authorize()
+                try Task.checkCancellation()
+                let candidate: ProviderResponse
+                do { candidate = try await transport(request) }
+                catch {
+                    if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+                    throw Failure.network
+                }
+                try Task.checkCancellation()
+                try await authorize()
+                try Task.checkCancellation()
+                let retryable = candidate.status == 429 || (500..<600).contains(candidate.status)
+                if retryable, attempt < retryDelays.count {
+                    let wait = Self.retryDelay(headers: candidate.headers, fallback: retryDelays[attempt])
+                    try await Task.sleep(nanoseconds: UInt64(max(0, wait) * 1_000_000_000))
+                    attempt += 1
+                    continue
+                }
+                response = candidate
+                break
             }
-            try Task.checkCancellation()
-            try await authorize()
-            try Task.checkCancellation()
-            guard (200..<300).contains(response.status) else { throw Failure.provider(response.status) }
+            guard (200..<300).contains(response.status) else { throw Self.providerFailure(status: response.status, data: response.data) }
             guard response.data.count <= 8 * 1024 * 1024,
                   let value = try? JSONSerialization.jsonObject(with: response.data) as? [String: Any],
                   let blocks = value["content"] as? [[String: Any]], let stop = value["stop_reason"] as? String else { throw Failure.invalidResponse }
@@ -228,10 +267,14 @@ public actor Assistant {
             }
             let uses = blocks.filter { $0["type"] as? String == "tool_use" }
             if uses.isEmpty {
-                guard stop == "end_turn" || stop == "stop_sequence", !answer.isEmpty else { throw Failure.invalidResponse }
-                history.append(turn)
+                guard stop == "end_turn" || stop == "stop_sequence" else { throw Failure.invalidResponse }
+                let replyText: String
+                if !answer.isEmpty { replyText = answer.joined(separator: "\n\n") }
+                else if toolCalls > 0 { replyText = "Claude finished without a written summary. Review the project for its edits." }
+                else { throw Failure.invalidResponse }
+                history.append(Self.strippingImages(from: turn))
                 history = Array(history.suffix(4))
-                return Reply(text: answer.joined(separator: "\n\n"), requests: iteration, toolCalls: toolCalls)
+                return Reply(text: replyText, requests: iteration, toolCalls: toolCalls)
             }
             guard stop == "tool_use" else { throw Failure.invalidResponse }
             guard uses.count <= 8, toolCalls + uses.count <= configuration.maxToolCalls else { throw Failure.toolLimit }
@@ -297,6 +340,73 @@ public actor Assistant {
     private func text(_ text: String) -> JSON { .object([("type", "text"), ("text", .string(text))]) }
     private struct ToolError: Error, LocalizedError { let message: String; init(_ message: String) { self.message = message }; var errorDescription: String? { message } }
 
+    private static let knownErrorTypes: Set<String> = [
+        "invalid_request_error", "authentication_error", "permission_error", "not_found_error",
+        "request_too_large", "rate_limit_error", "api_error", "overloaded_error",
+    ]
+
+    static func providerFailure(status: Int, data: Data) -> Failure {
+        if data.count <= 65_536,
+           let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let error = value["error"] as? [String: Any],
+           let type = error["type"] as? String,
+           knownErrorTypes.contains(type) {
+            return .providerTyped(status, type)
+        }
+        return .provider(status)
+    }
+
+    static func retryDelay(headers: [String: String], fallback: Double, now: Date = Date()) -> Double {
+        let raw = headers.first { $0.key.lowercased() == "retry-after" }?.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let raw, !raw.isEmpty else { return fallback }
+        if let seconds = Double(raw), seconds.isFinite { return min(30, max(0, seconds)) }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let date = formatter.date(from: raw) { return min(30, max(0, date.timeIntervalSince(now))) }
+        return fallback
+    }
+
+    /// Later requests keep words and tool results, not base64 frame images.
+    static func strippingImages(from turn: [JSON]) -> [JSON] {
+        turn.map { item in
+            guard var fields = try? JSON.parse(item.text) as? [String: Any],
+                  fields["role"] as? String == "user",
+                  var blocks = fields["content"] as? [[String: Any]] else { return item }
+            var changed = false
+            for index in blocks.indices where blocks[index]["type"] as? String == "tool_result" {
+                if let content = blocks[index]["content"] as? [[String: Any]],
+                   content.contains(where: { $0["type"] as? String == "image" }) {
+                    blocks[index]["content"] = #"{"note":"An earlier frame image is not kept between requests."}"#
+                    changed = true
+                }
+            }
+            guard changed else { return item }
+            fields["content"] = blocks
+            return JSON(any: fields)
+        }
+    }
+
+    /// Evicts the oldest base64 frame image from the in-flight message list when approaching the 8 MB limit.
+    static func evictOldestImage(from messages: inout [JSON]) -> Bool {
+        for messageIndex in messages.indices {
+            guard var fields = try? JSON.parse(messages[messageIndex].text) as? [String: Any],
+                  fields["role"] as? String == "user",
+                  var blocks = fields["content"] as? [[String: Any]] else { continue }
+            for blockIndex in blocks.indices where blocks[blockIndex]["type"] as? String == "tool_result" {
+                if let content = blocks[blockIndex]["content"] as? [[String: Any]],
+                   content.contains(where: { $0["type"] as? String == "image" }) {
+                    blocks[blockIndex]["content"] = #"{"note":"An earlier frame image was removed to keep the request within its size limit."}"#
+                    fields["content"] = blocks
+                    messages[messageIndex] = JSON(any: fields)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     // BEGIN SHARED AGENT INSTRUCTIONS
     // Copies of editor/agent/protocol.mjs INSTRUCTIONS, FOCUS_GUIDE and REVIEW_GUIDE.
     // editor/test/native-assistant-parity.test.mjs fails when they differ.
@@ -334,7 +444,9 @@ public actor Assistant {
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw Failure.invalidResponse }
-        return ProviderResponse(data: data, status: response.statusCode)
+        var headers: [String: String] = [:]
+        if let retryAfter = response.value(forHTTPHeaderField: "retry-after") { headers["retry-after"] = retryAfter }
+        return ProviderResponse(data: data, status: response.statusCode, headers: headers)
     }
 
     private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {

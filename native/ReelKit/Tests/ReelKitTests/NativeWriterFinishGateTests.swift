@@ -49,4 +49,46 @@ final class NativeWriterFinishGateTests: XCTestCase {
         }
         XCTAssertEqual(log.all, ["cancelWriting"])
     }
+
+    func testAlreadyCancelledNativeVideoProcessingRenderAndMuxThrowCancellation() async throws {
+        let root = try Support.tempFolder("writer-gate-video-proc")
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let source = root.appendingPathComponent("clip.mp4")
+        try FileManager.default.copyItem(at: Support.fixture("clip.mp4"), to: source)
+        let audio = root.appendingPathComponent("tone.wav")
+        let tone = [Float](repeating: 0.1, count: 4800)
+        try NativeAudioProcessing.write(.init(channels: [tone, tone], rate: 48000), to: audio)
+
+        let renderTask = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try await NativeVideoProcessing.render(
+                file: source,
+                output: root.appendingPathComponent("out.mp4"),
+                mode: "denoise",
+                spec: .init(duration: 0.2, fps: 10, denoise: .init(quality: "fast", strength: 0))
+            )
+        }
+        do {
+            try await renderTask.value
+            XCTFail("Already-cancelled render must throw CancellationError")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+
+        let muxTask = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await NativeVideoProcessing.mux(
+                video: source,
+                audio: audio,
+                to: root.appendingPathComponent("muxed.mp4"),
+                duration: 0.1
+            )
+        }
+        do {
+            try await muxTask.value
+            XCTFail("Already-cancelled mux must throw CancellationError")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
 }

@@ -413,12 +413,14 @@ test('Claude path: MCP metadata plus asset URLs, without any Figma sign-in', asy
       '12:7': dataPng,
       '12:10': `http://127.0.0.1:${port}/mcp-svg/icon.svg`,
       '12:16': 'http://example.com/bar.png',
+      '12:17': `http://127.0.0.1:${PORT}/api/project`,
     },
   })
   assert.equal(r.status, 200, r.text)
   assert.equal(r.data.comp, 'k5')
   assert.ok(r.data.warnings.some(w => w.startsWith('asset for 12:10') && w.includes('SVG')))
   assert.ok(r.data.warnings.some(w => w.startsWith('asset for 12:16') && w.includes('refusing to download over http from example.com')))
+  assert.ok(r.data.warnings.some(w => w.startsWith('asset for 12:17') && w.includes(`refusing to download from 127.0.0.1:${PORT}`)))
   assert.ok(fake.requests.slice(before).every(q => !q.path.startsWith('/v1/')), 'no Figma API calls on the MCP path')
   const p = JSON.parse(fs.readFileSync(path.join(ROOT, 'reel.project.json'), 'utf8'))
   const clips = p.comps[r.data.comp].tracks.flatMap(t => t.clips)

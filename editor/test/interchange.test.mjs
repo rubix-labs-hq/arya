@@ -634,3 +634,25 @@ test('audit: a caption rewritten or retimed outside Arya keeps its id and drops 
   assert.equal(rewritten.words, undefined)
   assert.equal(rewritten.label, undefined)
 })
+
+test('parseXML uses null-prototype attrs and caps nesting depth at 256', () => {
+  const doc = parseXML('<a __proto__="safe" x="1"/>')
+  const el = doc.children[0]
+  assert.equal(Object.getPrototypeOf(doc.attrs), null)
+  assert.equal(Object.getPrototypeOf(el.attrs), null)
+  assert.equal(el.attrs.x, '1')
+  assert.equal(el.attrs.__proto__, 'safe')
+  assert.equal(({}).x, undefined)
+  const atLimit = '<a>'.repeat(256) + '</a>'.repeat(256)
+  assert.equal(parseXML(atLimit).children[0].name, 'a')
+  const tooDeep = '<a>'.repeat(257) + '</a>'.repeat(257)
+  assert.throws(() => parseXML(tooDeep), /nesting exceeds 256/)
+})
+
+test('fromOTIO caps nesting depth at 256 for string and object inputs', () => {
+  let deepObj = { OTIO_SCHEMA: 'RationalTime.1', rate: 24, value: 0 }
+  for (let i = 0; i < 260; i++) deepObj = { nested: deepObj }
+  const payload = { OTIO_SCHEMA: 'Timeline.1', name: 'Deep', tracks: { OTIO_SCHEMA: 'Stack.1', children: [], extra: deepObj } }
+  assert.throws(() => fromOTIO(payload), /nesting exceeds 256/)
+  assert.throws(() => fromOTIO(JSON.stringify(payload)), /nesting exceeds 256/)
+})

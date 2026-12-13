@@ -207,12 +207,18 @@ export default function figmaRoutes(ctx) {
   }
 
   const figmaHost = host => host === 'figma.com' || host.endsWith('.figma.com') || host === 'figma-alpha-api.s3.us-west-2.amazonaws.com'
+  const effectivePort = u => u.port || (u.protocol === 'https:' ? '443' : u.protocol === 'http:' ? '80' : '')
   const allowedAssetUrl = u => {
     if (u.username || u.password) return false
     const testBase = process.env.REEL_FIGMA_API_BASE ? (() => { try { return new URL(apiBase()) } catch { return null } })() : null
     const loopback = ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(u.hostname)
     if (u.protocol === 'https:') return figmaHost(u.hostname) || Boolean(testBase && testBase.protocol === 'https:' && u.hostname === testBase.hostname)
-    if (u.protocol === 'http:' && loopback) return true
+    if (u.protocol === 'http:' && loopback) {
+      const port = effectivePort(u)
+      if (port === '3845') return true
+      if (testBase && testBase.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(testBase.hostname) && port === effectivePort(testBase)) return true
+      return false
+    }
     return false
   }
   async function readBoundedBytes(res) {

@@ -105,7 +105,11 @@ export function openSource(src) {
 }
 
 async function analyze(src, kind, apply = false) {
-  if (store.caps.analysis?.[kind] === false) return toast(host.kind === 'browser-local' ? `${kind} analysis needs Arya for Mac or the local editor.` : `Open the browser editor to run ${kind} analysis`, 'error')
+  if (store.caps.analysis?.[kind] === false) {
+    const browserLocal = typeof host !== 'undefined' && host.kind === 'browser-local'
+    const android = browserLocal && (store.androidApp === true || globalThis.document?.documentElement?.dataset?.app === 'android')
+    return toast(browserLocal ? (android ? `${kind} analysis is not available on this device.` : `${kind} analysis needs Arya for Mac or the local editor.`) : `Open the browser editor to run ${kind} analysis`, 'error')
+  }
   const timelineAnalysis = ['scenes', 'beats', 'silence'].includes(kind)
   const p = timelineAnalysis ? viewProject() : store.project
   const projectIdentity = store.project
@@ -329,6 +333,7 @@ function MediaTab({ p }) {
   const folderInput = useRef(null)
   const [folderMedia, setFolderMedia] = useState(null)
   const root = store.root
+  const android = host.kind === 'browser-local' && (store.androidApp === true || globalThis.document?.documentElement?.dataset?.app === 'android')
   const empty = Object.keys(p.assets).length === 0
   useEffect(() => {
     let active = true
@@ -349,7 +354,7 @@ function MediaTab({ p }) {
         <input ref=${fileInput} type="file" multiple accept="video/*,audio/*,image/*" hidden onChange=${e => { const files = [...(e.target.files ?? [])]; e.target.value = ''; return uploadFiles(files) }} />
         <button class="ghost" onClick=${() => host.kind === 'browser-local' ? folderInput.current?.click() : setPicker(true)}>From folder…</button>
         ${host.kind === 'browser-local' ? html`<input ref=${folderInput} type="file" multiple webkitdirectory=${true} hidden onChange=${e => { const files = [...(e.target.files ?? [])]; e.target.value = ''; return uploadFiles(files) }} />` : null}
-        ${/* The hosted build cannot make music, so it says where that works instead of showing a dead button. */ host.kind === 'browser-local' ? html`<p class="muted small hosted-note">Create music is available in Arya for Mac.</p>` : html`<button type="button" class="ghost" style=${{ minHeight: '44px' }} disabled=${!store.connected} onClick=${() => showMusicDetails()}>Create music…</button>`}
+        ${/* The hosted build cannot make music, so it says where that works instead of showing a dead button. */ host.kind === 'browser-local' ? html`<p class="muted small hosted-note">${android ? 'Create music is not available on this device.' : 'Create music is available in Arya for Mac.'}</p>` : html`<button type="button" class="ghost" style=${{ minHeight: '44px' }} disabled=${!store.connected} onClick=${() => showMusicDetails()}>Create music…</button>`}
       </div>
       <div class="row gap">
         <input class="search" aria-label="Search media" placeholder="Search media" value=${q} onInput=${e => setQ(e.target.value)} />

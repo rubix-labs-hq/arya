@@ -460,3 +460,91 @@ test('an unreadable saved connection is reported and replaced by the next sign-i
   assert.equal(status.signedIn, true)
   assert.equal(status.error, undefined)
 })
+
+test('storage refuses symlinked directories and world-readable files before chmod or read', async t => {
+  const { fake, directory } = await setup(t)
+  const external = path.join(path.dirname(directory), 'outside')
+  fs.mkdirSync(external, { mode: 0o755 })
+  fs.symlinkSync(external, directory)
+  const linked = createChatGPTAccount({ directory, endpoints: fake.endpoints, retryDelays: [1, 1, 1], openURL: async url => { await fake.browser(url); return true } })
+  t.after(() => linked.close())
+  assert.match(linked.status().error, /unreadable/)
+  await assert.rejects(linked.signIn(), /unreadable/)
+  assert.equal(fs.statSync(external).mode & 0o777, 0o755, 'chmodSync must never modify a symlink target')
+  fs.unlinkSync(directory)
+
+  const ok = createChatGPTAccount({ directory, endpoints: fake.endpoints, retryDelays: [1, 1, 1], openURL: async url => { await fake.browser(url); return true } })
+  t.after(() => ok.close())
+  assert.equal((await signIn(ok)).signedIn, true)
+  fs.chmodSync(path.join(directory, 'accounts.json'), 0o644)
+  assert.match(ok.status().error, /unreadable/)
+  await assert.rejects(ok.accessToken(), /unreadable/)
+  fs.chmodSync(path.join(directory, 'accounts.json'), 0o600)
+  fs.chmodSync(directory, 0o755)
+  assert.match(ok.status().error, /unreadable/)
+})
+
+test('OIDC verification rejects header.crit, multi-aud without matching azp, and future iat', async t => {
+  const { generateKeyPairSync, sign } = await import('node:crypto')
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'strict-k1', alg: 'RS256', use: 'sig' }
+  const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const makeJWT = (header, payload) => {
+    const h = b64(header), p = b64(payload)
+    const sig = sign('RSA-SHA256', Buffer.from(`${h}.${p}`), privateKey).toString('base64url')
+    return `${h}.${p}.${sig}`
+  }
+  const cases = [
+    ['crit header', (clientID, nonce, nowSec) => makeJWT({ alg: 'RS256', kid: 'strict-k1', crit: ['exp'] }, { iss: 'https://auth.openai.com', aud: [clientID], sub: 'sub-1', nonce, iat: nowSec, exp: nowSec + 3600 }), /cannot verify/],
+    ['multi-aud without azp', (clientID, nonce, nowSec) => makeJWT({ alg: 'RS256', kid: 'strict-k1' }, { iss: 'https://auth.openai.com', aud: [clientID, 'oaiapp_other'], sub: 'sub-1', nonce, iat: nowSec, exp: nowSec + 3600 }), /not issued to Arya/],
+    ['future iat', (clientID, nonce, nowSec) => makeJWT({ alg: 'RS256', kid: 'strict-k1' }, { iss: 'https://auth.openai.com', aud: [clientID], sub: 'sub-1', nonce, iat: nowSec + 600, exp: nowSec + 3600 }), /expired/],
+  ]
+  for (const [label, buildToken, pattern] of cases) {
+    const { fake, directory } = await setup(t)
+    let capturedNonce = null, issuedClient = null
+    const customFetch = async (url, init) => {
+      const target = String(url)
+      if (target.endsWith('/jwks.json')) return new Response(JSON.stringify({ keys: [jwk] }), { status: 200, headers: { 'content-type': 'application/json' } })
+      const response = await fetch(url, init)
+      if (target.endsWith('/oauth/token')) {
+        const body = await response.json()
+        body.id_token = buildToken(issuedClient, capturedNonce, Math.floor(Date.now() / 1000))
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return response
+    }
+    const account = createChatGPTAccount({
+      directory: path.join(directory, label.replace(/\s+/g, '-')),
+      endpoints: fake.endpoints,
+      fetch: customFetch,
+      retryDelays: [1, 1, 1],
+      openURL: async url => {
+        const start = await fetch(url, { redirect: 'manual' })
+        const authURL = new URL(start.headers.get('location'))
+        capturedNonce = authURL.searchParams.get('nonce')
+        const cb = await fetch(authURL, { redirect: 'manual' })
+        const cbURL = new URL(cb.headers.get('location'))
+        issuedClient = cbURL.searchParams.get('client_id')
+        await fetch(cbURL)
+        return true
+      },
+    })
+    t.after(() => account.close())
+    const status = await signIn(account)
+    assert.equal(status.attempt.state, 'failed', label)
+    assert.match(status.attempt.message, pattern, label)
+    assert.equal(status.signedIn, false, label)
+  }
+})
+
+test('models() performs one forced refresh on HTTP 401 and succeeds', async t => {
+  const { fake, account } = await setup(t)
+  await signIn(account)
+  const first = await account.accessToken()
+  fake.access.clear()
+  const listed = await account.models()
+  assert.equal(listed[0].slug, DOC_MODEL)
+  assert.equal(fake.refreshGrants, 1)
+  const refreshed = await account.accessToken()
+  assert.notEqual(refreshed.accessToken, first.accessToken)
+})

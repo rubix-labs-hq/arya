@@ -24,8 +24,10 @@ if [[ ! -f "$reel_nonce_file" || -L "$reel_nonce_file" ]]; then
   exit 1
 fi
 reel_pair_nonce=$(<"$reel_nonce_file")
+rm -f "$reel_nonce_file"
 if [[ ${#reel_pair_nonce} != 64 || "$reel_pair_nonce" == *[^a-f0-9]* ]]; then
   print 'The pairing request is invalid. Start the bridge again from Arya.'
   exit 1
 fi
-exec "$reel_node" "$reel_bridge_dir/bridge.mjs" --port 0 --pair --open --pair-nonce "$reel_pair_nonce"
+export ARYA_PAIR_NONCE="$reel_pair_nonce"
+exec "$reel_node" "$reel_bridge_dir/bridge.mjs" --port 0 --pair --open --pair-dir "$reel_bridge_dir"

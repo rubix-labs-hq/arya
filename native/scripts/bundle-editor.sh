@@ -52,10 +52,6 @@ cp "$NOTICES" "$DEST/THIRD_PARTY_NOTICES.md"
 cp "$REPO/LICENSE" "$DEST/LICENSE"
 rsync -a --delete --exclude '.DS_Store' "$EDITOR/web/" "$DEST/web/"
 rsync -a --delete --delete-excluded --include '*.js' --include '*.mjs' --exclude '*' "$EDITOR/core/" "$DEST/core/"
-if [ -d "$EDITOR/agent" ]; then
-  mkdir -p "$DEST/agent"
-  rsync -a --delete --exclude '.DS_Store' "$EDITOR/agent/" "$DEST/agent/"
-fi
 
 # Only the vendor files the editor imports (see the import map in index.html and engine/decoder.js).
 rm -rf "$DEST/vendor"
@@ -66,13 +62,20 @@ for f in preact/dist/preact.module.js preact/hooks/dist/hooks.module.js preact/L
   cp "$MODULES/$f" "$DEST/vendor/$f"
 done
 
-mkdir -p "$DEST/scripts"
-cp "$EDITOR/scripts/prepare-project-writer.mjs" "$DEST/scripts/prepare-project-writer.mjs"
 if [ "${PLATFORM_NAME:-${ARYA_BUNDLE_PLATFORM:-}}" = "macosx" ] && [ "${EFFECTIVE_PLATFORM_NAME:-}" != "-maccatalyst" ]; then
+  if [ -d "$EDITOR/agent" ]; then
+    mkdir -p "$DEST/agent"
+    rsync -a --delete --exclude '.DS_Store' "$EDITOR/agent/" "$DEST/agent/"
+  fi
+  mkdir -p "$DEST/scripts"
+  cp "$EDITOR/scripts/prepare-project-writer.mjs" "$DEST/scripts/prepare-project-writer.mjs"
   # These are generated build-product files, never source or a user project.
   # Signing occurs after this phase; each rebuilt app gets a newly generated pin.
   rm -f "$DEST/core/project-writer.prepared.json" "$DEST/../../Helpers/project-writer"
   "$NODE" "$EDITOR/scripts/prepare-project-writer.mjs" prepare "$DEST/core" --native
+else
+  # App Store bundles (iOS, iPadOS, Mac Catalyst) never ship the Terminal agent launcher or project-writer script.
+  rm -rf "$DEST/agent" "$DEST/scripts"
 fi
 "$NODE" "$HERE/bundle-core.mjs" --out "$DEST/reel-core.js"
 "$NODE" "$HERE/bundle-music.mjs" --out "$DEST/arya-music.js"

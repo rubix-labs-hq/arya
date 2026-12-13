@@ -269,6 +269,8 @@ function EditPage() {
 
 function Welcome() {
   const s = useStore()
+  const android = host.kind === 'browser-local' && (s.androidApp === true || globalThis.document?.documentElement?.dataset?.app === 'android')
+  const platform = typeof assistantActivity === 'function' ? assistantActivity.applePlatform?.() ?? 'other' : 'other'
   const needsRecovery = host.kind === 'http' && ['invalid', 'unavailable'].includes(s.recovery?.status)
   // A new folder has no project file and no recovery history; there is nothing to recover.
   const fresh = host.kind === 'http' && s.recovery?.status === 'missing' && s.recovery?.history === false
@@ -307,11 +309,11 @@ function Welcome() {
       <div class="welcome-card">
         <div class="brand big"><img src="/assets/brand/wordmark.svg" alt="Arya" width="166" height="77" /></div>
         <h1>Start a project</h1>
-        <p>${host.kind === 'browser-local' ? 'Choose a format. Your project and media stay in this browser.' : 'Choose a format, then add footage to your timeline.'}</p>
+        <p>${host.kind === 'browser-local' ? (android ? 'Choose a format. Your project and media stay on this device.' : 'Choose a format. Your project and media stay in this browser.') : 'Choose a format, then add footage to your timeline.'}</p>
         ${needsRecovery ? html`<p role="alert">The project file could not be opened. Preserve its original and choose a verified recovery copy, or repair the file and refresh recovery.</p>` : missing ? html`<p>The project file is missing. You can recover a saved copy or create a new project.</p>` : null}
         ${host.kind === 'http' && !fresh ? html`<button class="ghost welcome-recovery" aria-haspopup="dialog" disabled=${s.assistantSharingReviewOpen === true} onClick=${showRecovery}>Choose a recovery copy</button>` : null}
         ${s.recovery?.warning ? html`<p role="status">${s.recovery.warning}</p>` : null}
-        ${host.kind === 'browser-local' && browserExportNotice(s.caps) ? html`<p class="hint welcome-codec-notice" role="note">${browserExportNotice(s.caps)}</p>` : null}
+        ${host.kind === 'browser-local' && browserExportNotice(s.caps, { android }) ? html`<p class="hint welcome-codec-notice" role="note">${browserExportNotice(s.caps, { android })}${android ? null : html` <a class="settings-link" href=${platform === 'ios' ? '/ios/' : '/download/'} target="_blank" rel="noopener noreferrer">${platform === 'ios' ? 'Get Arya for iPhone & iPad' : 'Download Arya'}</a>`}</p>` : null}
         <div class="welcome-formats" role="group" aria-label="Project format">
           <button class="primary" disabled=${busy || needsRecovery} onClick=${() => start({ name: 'Untitled' })}>New 1080p project</button>
           <button class="ghost" disabled=${busy || needsRecovery} onClick=${() => start({ name: 'Vertical', width: 1080, height: 1920 })}>New 9:16 project</button>

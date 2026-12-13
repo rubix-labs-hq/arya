@@ -214,6 +214,32 @@ final class NativeAssistantChatHistoryTests: XCTestCase {
         XCTAssertEqual(text, "前[redacted] [redacted] wordsk-ant-abcdefghijklmnop")
     }
 
+    func testSyncedSecretRedactionMatchesProtocolPatterns() throws {
+        let jwt = ["eyJhbGciOiJSUzI1NiJ9", "eyJzdWIiOiJ1c2VyMTIzIn0", "c2lnbmF0dXJlMTIz"].joined(separator: ".")
+        let samples = [
+            "figd_" + "abcdefghijklmnopqrstuv",
+            "ghp_" + "0123456789abcdefghijkl",
+            "github_pat_" + "0123456789abcdefghijkl",
+            "xoxb-" + "1234567890-abcdef",
+            "AKIA" + "1234567890ABCDEF",
+            "AIza" + "SyA123456789012345678901234567890",
+            jwt,
+        ]
+        for secret in samples {
+            let value = try NativeAssistantChatHistory.displayMessage(message("prefix \(secret) suffix"))
+            let text = try XCTUnwrap(fields(value)["text"] as? String)
+            XCTAssertEqual(text, "prefix [redacted] suffix", "failed to redact \(secret)")
+        }
+        let kv = try NativeAssistantChatHistory.displayMessage(message("password=supersecret api_key=\"mysecretkey\" refresh_token=tok1234567"))
+        let kvText = try XCTUnwrap(fields(kv)["text"] as? String)
+        XCTAssertFalse(kvText.contains("supersecret"))
+        XCTAssertFalse(kvText.contains("mysecretkey"))
+        XCTAssertFalse(kvText.contains("tok1234567"))
+        XCTAssertTrue(kvText.contains("password=[redacted]"))
+        XCTAssertTrue(kvText.contains("api_key=[redacted]"))
+        XCTAssertTrue(kvText.contains("refresh_token=[redacted]"))
+    }
+
     func testAcceptedLargeGraphemePromptRemainsInLiveConversationAlongsideReply() throws {
         let prompt = String(repeating: "👨‍👩‍👧‍👦", count: 90_000)
         XCTAssertEqual(prompt.count, 90_000)

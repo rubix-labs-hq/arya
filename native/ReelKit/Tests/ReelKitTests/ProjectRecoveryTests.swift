@@ -448,23 +448,30 @@ final class ProjectRecoveryTests: XCTestCase {
         try Data("original".utf8).write(to: original); try Data("staged".utf8).write(to: staged)
         let sourceFD = Darwin.open(original.path, O_RDWR | O_NOFOLLOW), stagedFD = Darwin.open(staged.path, O_RDWR | O_NOFOLLOW)
         XCTAssertGreaterThanOrEqual(sourceFD, 0); XCTAssertGreaterThanOrEqual(stagedFD, 0)
-        defer { Darwin.close(sourceFD); Darwin.close(stagedFD) }
-        // iOS sets UF_TRACKED on documents it tracks, including files the app has just created.
-        XCTAssertEqual(Darwin.fchflags(sourceFD, UInt32(UF_TRACKED)), 0)
-        XCTAssertEqual(Darwin.fchflags(stagedFD, UInt32(UF_TRACKED)), 0)
+        defer {
+            _ = Darwin.fchflags(sourceFD, 0)
+            _ = Darwin.fchflags(stagedFD, 0)
+            Darwin.close(sourceFD); Darwin.close(stagedFD)
+        }
+        // Benign metadata/storage flags (UF_TRACKED, UF_NODUMP, UF_HIDDEN) are allowed.
+        XCTAssertEqual(Darwin.fchflags(sourceFD, UInt32(UF_TRACKED | UF_NODUMP | UF_HIDDEN)), 0)
+        XCTAssertEqual(Darwin.fchflags(stagedFD, UInt32(UF_TRACKED | UF_NODUMP | UF_HIDDEN)), 0)
         XCTAssertEqual(arya_clear_project_acl(stagedFD), 0)
         XCTAssertEqual(arya_copy_project_metadata(sourceFD, stagedFD), 0)
         XCTAssertEqual(arya_verify_project_metadata(sourceFD, stagedFD), 0)
         XCTAssertNil(arya_project_io_error_operation())
-        // Any other flag still rejects, alone or next to UF_TRACKED.
-        XCTAssertEqual(Darwin.fchflags(sourceFD, UInt32(UF_TRACKED | UF_NODUMP)), 0)
+        // Security/integrity-altering flags (UF_OPAQUE, UF_APPEND, UF_IMMUTABLE) still reject.
+        XCTAssertEqual(Darwin.fchflags(sourceFD, UInt32(UF_TRACKED | UF_OPAQUE)), 0)
         XCTAssertEqual(arya_copy_project_metadata(sourceFD, stagedFD), -1); XCTAssertEqual(errno, EINVAL)
         XCTAssertEqual(arya_verify_project_metadata(sourceFD, stagedFD), -1); XCTAssertEqual(errno, EINVAL)
         XCTAssertEqual(Darwin.fchflags(sourceFD, UInt32(UF_TRACKED)), 0)
-        XCTAssertEqual(Darwin.fchflags(stagedFD, UInt32(UF_TRACKED | UF_HIDDEN)), 0)
+        XCTAssertEqual(Darwin.fchflags(stagedFD, UInt32(UF_TRACKED | UF_APPEND)), 0)
         XCTAssertEqual(arya_verify_project_metadata(sourceFD, stagedFD), -1); XCTAssertEqual(errno, EINVAL)
         XCTAssertEqual(arya_clear_project_acl(stagedFD), -1); XCTAssertEqual(errno, EINVAL)
         XCTAssertEqual(Darwin.fchflags(stagedFD, 0), 0)
+        XCTAssertEqual(Darwin.fchflags(sourceFD, UInt32(UF_IMMUTABLE)), 0)
+        XCTAssertEqual(arya_copy_project_metadata(sourceFD, stagedFD), -1); XCTAssertEqual(errno, EINVAL)
+        XCTAssertEqual(Darwin.fchflags(sourceFD, 0), 0)
     }
     func testTrackedProjectFileSavesThroughNativeReplacement() async throws {
         let (root, backend) = try await fixture(), folder = ProjectFolder(root: root), store = try NativeProjectRecovery.Store(folder: folder, create: false), core = try core()
@@ -572,6 +579,39 @@ final class ProjectRecoveryTests: XCTestCase {
         XCTAssertThrowsError(try store.snapshot(Data(raw.utf8), source: nil, validate: core.validateRecoveryProject))
         XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("unknown-510").path))
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: directory.path).contains { $0.hasSuffix(".receipt.json") })
+    }
+
+    func testCopiedProjectFolderSavesEditsWithoutTouchingForeignRecovery() async throws {
+        let (root, originalBackend) = try await fixture()
+        await originalBackend.stop()
+        let copy = root.deletingLastPathComponent().appendingPathComponent("duplicated-project")
+        try FileManager.default.copyItem(at: root, to: copy)
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let copyFolder = ProjectFolder(root: copy)
+        let foreignRecovery = copyFolder.dotDir.appendingPathComponent("recovery")
+        let beforeNames = try FileManager.default.contentsOfDirectory(atPath: foreignRecovery.path).sorted()
+        let beforeFiles = Dictionary(uniqueKeysWithValues: try beforeNames.map { ($0, try Data(contentsOf: foreignRecovery.appendingPathComponent($0))) })
+
+        let backend = try ReelBackend(folder: copyFolder, coreScript: Support.core(), events: { _, _ in })
+        try await backend.start()
+        defer { Task { await backend.stop() } }
+        _ = try await backend.editOperations(ops: .array([.object([("op", "project"), ("set", .object([("name", "Edited In Copy")]))])]))
+        let saved = try Data(contentsOf: copyFolder.projectFile)
+        XCTAssertEqual(parse(String(decoding: saved, as: UTF8.self))["name"] as? String, "Edited In Copy")
+        _ = try await backend.handle(method: "POST", path: "/api/undo", body: "{}")
+        let undone = try Data(contentsOf: copyFolder.projectFile)
+        XCTAssertEqual(parse(String(decoding: undone, as: UTF8.self))["name"] as? String, "Original")
+        _ = try await backend.handle(method: "POST", path: "/api/redo", body: "{}")
+        let redone = try Data(contentsOf: copyFolder.projectFile)
+        XCTAssertEqual(parse(String(decoding: redone, as: UTF8.self))["name"] as? String, "Edited In Copy")
+
+        // Foreign recovery family must remain completely untouched (no new snapshots, no lock file inside recovery/).
+        let afterNames = try FileManager.default.contentsOfDirectory(atPath: foreignRecovery.path).sorted()
+        XCTAssertEqual(afterNames, beforeNames)
+        for (name, bytes) in beforeFiles {
+            XCTAssertEqual(try Data(contentsOf: foreignRecovery.appendingPathComponent(name)), bytes, name)
+        }
+        await backend.stop()
     }
 
 }

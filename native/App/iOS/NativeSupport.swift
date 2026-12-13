@@ -15,18 +15,19 @@ final class StoreKitProClient: ProStoreClient {
     func products(for ids: [String]) async throws -> [ProProduct] {
         let products: [Product]
         do { products = try await Product.products(for: ids) } catch { throw Self.storeError(error) }
-        loaded = [:]
+        var fetched: [String: Product] = [:]
         var result: [ProProduct] = []
         for product in products {
             guard let plan = ProPlan(productID: product.id),
                   product.type == (plan == .lifetime ? .nonConsumable : .autoRenewable) else { continue }
-            loaded[product.id] = product
+            fetched[product.id] = product
             // The trial text comes from the live offer and this Apple Account's eligibility, so
             // someone who already used the trial sees the normal price with no trial claim.
             var trial: String?
             if let subscription = product.subscription, let offer = subscription.introductoryOffer {
                 let intro = ProIntroOffer(isFreeTrial: offer.paymentMode == .freeTrial,
-                                          value: offer.period.value, unit: Self.unit(offer.period.unit))
+                                          value: offer.period.value * max(1, offer.periodCount),
+                                          unit: Self.unit(offer.period.unit))
                 trial = ProTrial.length(offer: intro, eligible: await subscription.isEligibleForIntroOffer)
             }
             result.append(ProProduct(plan: plan, displayName: product.displayName, displayPrice: product.displayPrice,
@@ -36,6 +37,7 @@ final class StoreKitProClient: ProStoreClient {
                                      priceFormat: product.priceFormatStyle,
                                      renewalMonths: product.subscription.flatMap { Self.renewalMonths($0.subscriptionPeriod) }))
         }
+        if !fetched.isEmpty { loaded = fetched }
         return result
     }
 
@@ -97,6 +99,7 @@ final class StoreKitProClient: ProStoreClient {
     func currentEntitlementSnapshot() async -> ProEntitlementSnapshot {
         var hasLifetime = false
         var bestSubscription: ProPlan?
+        var bestSubscriptionTransaction: StoreKit.Transaction?
         for await result in StoreKit.Transaction.currentEntitlements {
             guard case .verified(let transaction) = result, transaction.revocationDate == nil, !transaction.isUpgraded,
                   let plan = ProPlan(productID: transaction.productID) else { continue }
@@ -106,6 +109,21 @@ final class StoreKitProClient: ProStoreClient {
                 // currentEntitlements already drops lapsed subscriptions and keeps those in a
                 // billing grace period, so no expiration check here.
                 bestSubscription = plan
+                bestSubscriptionTransaction = transaction
+            }
+        }
+        var subStatus: ProSubscriptionStatus?
+        if let bestSubscriptionTransaction {
+            subStatus = await Self.subscriptionStatus(for: bestSubscriptionTransaction)
+        } else if !hasLifetime {
+            for plan in [ProPlan.yearly, ProPlan.monthly] {
+                if let latest = await StoreKit.Transaction.latest(for: plan.productID),
+                   case .verified(let tx) = latest,
+                   let status = await tx.subscriptionStatus,
+                   status.state == .inBillingRetryPeriod {
+                    subStatus = ProSubscriptionStatus(state: .inBillingRetry, willAutoRenew: true, expirationDate: tx.expirationDate)
+                    break
+                }
             }
         }
         let appStatus = await NativeProEarlySupport.check()
@@ -116,12 +134,40 @@ final class StoreKitProClient: ProStoreClient {
         return ProEntitlementSnapshot(
             access: access,
             hasActiveSubscription: bestSubscription != nil,
-            isProductionAppStore: appStatus.isProduction
+            isProductionAppStore: appStatus.isProduction,
+            subscriptionStatus: subStatus
         )
     }
 
+    private static func subscriptionStatus(for transaction: StoreKit.Transaction) async -> ProSubscriptionStatus? {
+        guard let status = await transaction.subscriptionStatus else { return nil }
+        let willAutoRenew: Bool
+        let renewalBillingRetry: Bool
+        let graceDate: Date?
+        switch status.renewalInfo {
+        case .verified(let info):
+            willAutoRenew = info.willAutoRenew
+            renewalBillingRetry = info.isInBillingRetry
+            graceDate = info.gracePeriodExpirationDate
+        case .unverified:
+            willAutoRenew = true
+            renewalBillingRetry = false
+            graceDate = nil
+        }
+        let state: ProSubscriptionStatus.State
+        if status.state == .inGracePeriod {
+            state = .inGracePeriod
+        } else if status.state == .inBillingRetryPeriod || renewalBillingRetry {
+            state = .inBillingRetry
+        } else {
+            state = .active
+        }
+        let expiration = state == .inGracePeriod ? (graceDate ?? transaction.expirationDate) : transaction.expirationDate
+        return ProSubscriptionStatus(state: state, willAutoRenew: willAutoRenew, expirationDate: expiration)
+    }
+
     /// Unfinished transactions and later updates. Both sources can repeat a transaction;
-    /// the controller finishes each transaction ID once.
+    /// the controller finishes each transaction state once.
     func transactionUpdates() -> AsyncStream<ProTransactionUpdate> {
         AsyncStream { continuation in
             let updates = Task.detached {
@@ -163,17 +209,23 @@ final class StoreKitProClient: ProStoreClient {
 /// counts; TestFlight, sandbox and Xcode installs always see the free edition.
 enum NativeProEarlySupport {
     static let key = "pro.earlySupporter"
+    static let productionKey = "pro.productionAppStore"
 
-    /// The signed AppTransaction decides. The stored answer is used only when StoreKit cannot
-    /// answer at all, for example offline, so an early supporter keeps Pro without a network.
+    /// The signed AppTransaction decides. The stored answers are used only when StoreKit cannot
+    /// answer at all, for example offline, so an early supporter keeps Pro and a verified
+    /// production App Store install keeps review-prompt eligibility without a network.
     static func check(defaults: UserDefaults = .standard) async -> (earlySupporter: Bool, isProduction: Bool) {
-        guard let result = try? await AppTransaction.shared else { return (defaults.bool(forKey: key), false) }
+        guard let result = try? await AppTransaction.shared else {
+            return (defaults.bool(forKey: key), defaults.bool(forKey: productionKey))
+        }
         guard case .verified(let app) = result, app.environment == .production else {
             defaults.removeObject(forKey: key)
+            defaults.removeObject(forKey: productionKey)
             return (false, false)
         }
         let early = ProEarlySupporter.qualifies(originalAppVersion: app.originalAppVersion)
         defaults.set(early, forKey: key)
+        defaults.set(true, forKey: productionKey)
         return (early, true)
     }
 
@@ -238,8 +290,11 @@ final class NativeProStore: ObservableObject {
     @Published private(set) var catalog: ProPurchaseController.Catalog = .notLoaded
     @Published private(set) var status: ProPurchaseController.Status = .idle
     @Published private(set) var access: ProAccess = .free
+    @Published private(set) var isBusy = false
     /// True whenever an unrevoked subscription entitlement is active, even alongside Lifetime.
     @Published private(set) var hasActiveSubscription = false
+    /// Renewal and billing issue state for the active (or billing-retry) subscription.
+    @Published private(set) var subscriptionStatus: ProSubscriptionStatus?
     /// True only when StoreKit verified a production App Store install (never TestFlight/sandbox).
     @Published private(set) var isProductionAppStore = false
     /// True once the first StoreKit entitlement read has completed.
@@ -261,7 +316,7 @@ final class NativeProStore: ObservableObject {
     private var catalogAccess: ProAccess?
 
     private init() {
-        controller = ProPurchaseController(client: client)
+        controller = ProPurchaseController(client: client, defaults: .standard)
         controller.funnel = funnel
         purchaseLog = attribution.map(ProPurchaseAttributionLog.init)
         controller.purchases = purchaseLog
@@ -270,7 +325,9 @@ final class NativeProStore: ObservableObject {
             self.catalog = self.controller.catalog
             self.status = self.controller.status
             self.access = self.controller.access
+            self.isBusy = self.controller.isBusy
             self.hasActiveSubscription = self.controller.hasActiveSubscription
+            self.subscriptionStatus = self.controller.subscriptionStatus
             self.isProductionAppStore = self.controller.isProductionAppStore
         }
         controller.onAccessChange = { access in
@@ -279,10 +336,14 @@ final class NativeProStore: ObservableObject {
         }
     }
 
-    var isBusy: Bool { controller.isBusy }
     var canPurchase: Bool { controller.canPurchase }
     var canMakePayments: Bool { controller.canMakePayments }
     var isPro: Bool { access.isPro }
+    /// True while StoreKit confirms Pro, or during cold launch before the first entitlement read
+    /// completes when this device already had Pro on the previous launch.
+    var isProOrCachedPro: Bool {
+        access.isPro || (!entitlementsLoaded && UserDefaults.standard.bool(forKey: Self.activeKey))
+    }
 
     /// Call once at launch. App Store builds enforce the export rule from here on. StoreKit
     /// delivers unfinished transactions only to a listener that is running then.
@@ -323,6 +384,7 @@ final class NativeProStore: ObservableObject {
         storefrontListener = Task { [weak self] in
             for await _ in Storefront.updates {
                 guard !Task.isCancelled else { return }
+                self?.controller.invalidateCatalog(clearReady: true)
                 await self?.reload()
             }
         }
@@ -387,20 +449,31 @@ struct NativeProView: View {
     @State private var recordedView = false
     @State private var checkingBeforePurchase = false
     @State private var viewActive = false
+    @State private var handlingIntentID: UUID?
+    @State private var manageSubscriptionsPresented = false
     /// Pro access when this screen opened, so closing it can tell whether a purchase happened.
-    @State private var proWhenOpened = false
+    @State private var accessWhenOpened: ProAccess = .free
 
     static let termsURL = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     static let privacyURL = URL(string: "https://editwitharya.app/privacy/")!
     static let manageURL = URL(string: "https://apps.apple.com/account/subscriptions")!
 
+    private var showUnlockConfirmation: Bool {
+        store.access.isPro && onUnlocked != nil
+    }
+
+    private var selectedOfferedProduct: ProProduct? {
+        guard !showUnlockConfirmation, store.access != .lifetime, store.entitlementsLoaded,
+              case .ready(let allProducts) = store.catalog else { return nil }
+        let offered = ProPaywall.ordered(allProducts).filter { shouldOffer($0.plan) }
+        return offered.first(where: { $0.plan == selected })
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                header
-                comparisonTable
-                if store.access.isPro { activeCard }
-                if store.status == .unlocked, let onUnlocked {
+                if showUnlockConfirmation, let onUnlocked {
+                    activeCard
                     Button { onUnlocked() } label: {
                         Label("Export now", systemImage: "square.and.arrow.up")
                             .font(.headline)
@@ -410,38 +483,66 @@ struct NativeProView: View {
                     .tint(NativeEditorStyle.accent)
                     .foregroundStyle(NativeEditorStyle.accentInk)
                     .accessibilityIdentifier("pro.exportNow")
-                }
-                if store.access != .lifetime {
-                    if store.entitlementsLoaded {
-                        plans
-                    } else {
-                        ProgressView("Checking purchases…").frame(maxWidth: .infinity)
+                    if let message = store.status.message {
+                        statusView(message)
                     }
+                } else {
+                    header
+                    comparisonTable
+                    if store.access.isPro {
+                        activeCard
+                    } else if let subStatus = store.subscriptionStatus, subStatus.hasBillingIssue {
+                        billingIssueCard(subStatus)
+                    }
+                    if store.access != .lifetime {
+                        if store.entitlementsLoaded {
+                            plans
+                        } else {
+                            ProgressView("Checking purchases…").frame(maxWidth: .infinity)
+                        }
+                    }
+                    if selectedOfferedProduct == nil, let message = store.status.message {
+                        statusView(message)
+                    }
+                    footer
                 }
-                if let message = store.status.message {
-                    Text(message)
-                        .font(.callout)
-                        .foregroundStyle(NativeEditorStyle.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("pro.status")
-                }
-                footer
             }
             .padding(16)
             .frame(maxWidth: 560, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let product = selectedOfferedProduct {
+                stickyPurchaseBar(for: product)
+            }
+        }
         .background(NativeEditorStyle.background)
         .tint(NativeEditorStyle.accent)
         .navigationTitle("Arya Pro")
         .navigationBarTitleDisplayMode(.inline)
+        #if !targetEnvironment(macCatalyst)
+        .manageSubscriptionsSheet(isPresented: $manageSubscriptionsPresented)
+        .onChange(of: manageSubscriptionsPresented) { wasPresented, isPresented in
+            if wasPresented && !isPresented {
+                Task { await store.refreshAccess() }
+            }
+        }
+        #endif
         .task {
             if !store.entitlementsLoaded { await store.refreshAccess() }
             await store.reload()
             preferAvailablePlan()
             recordViewIfOffered()
         }
-        .task(id: pendingIntentTrigger) { await handlePendingIntent() }
+        .onChange(of: store.pendingIntent?.id, initial: true) { _, _ in
+            startPendingIntentIfNeeded()
+        }
+        .onChange(of: store.isBusy) { _, busy in
+            if !busy { startPendingIntentIfNeeded() }
+        }
+        .onChange(of: checkingBeforePurchase) { _, checking in
+            if !checking { startPendingIntentIfNeeded() }
+        }
         .onChange(of: store.catalog) { _, _ in
             preferAvailablePlan()
             recordViewIfOffered()
@@ -452,20 +553,19 @@ struct NativeProView: View {
         }
         .onAppear {
             viewActive = true
-            proWhenOpened = store.access.isPro
+            accessWhenOpened = store.access
             // No App Store rating request while the paywall is on screen.
             NativeReviewPromptLedger.paywallOpened()
+            startPendingIntentIfNeeded()
         }
         .onDisappear {
             viewActive = false
             store.clearStatus()
-            // Closing without buying means no rating request for the rest of this launch.
-            NativeReviewPromptLedger.paywallClosed(purchased: !proWhenOpened && store.access.isPro)
+            // Closing without buying suppresses rating requests for the rest of this launch.
+            // Already-Pro users viewing their status or upgrading never count as dismissing a paywall.
+            let purchased = accessWhenOpened != store.access && store.access.isPurchased
+            NativeReviewPromptLedger.paywallClosed(purchased: purchased || accessWhenOpened.isPro)
         }
-    }
-
-    private var pendingIntentTrigger: String {
-        "\(store.pendingIntent?.id.uuidString ?? "none")|\(store.isBusy)"
     }
 
     private var isSubscribed: Bool {
@@ -483,10 +583,14 @@ struct NativeProView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Arya Pro").font(.largeTitle.weight(.bold)).foregroundStyle(NativeEditorStyle.text)
-            Text(reason ?? "Editing and 1080p export stay free, with no watermark, no ads and no account. Arya Pro adds 4K to 8K, Apple ProRes and HDR10/HLG export across iPhone, iPad and Mac.")
-                .font(.body).foregroundStyle(NativeEditorStyle.muted)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Export in 4K, ProRes & HDR")
+                .font(.title2.weight(.bold))
+                .foregroundStyle(NativeEditorStyle.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(reason ?? "Editing and 1080p export stay free, with no watermark, no ads and no account. Unlock full-resolution delivery across iPhone, iPad and Mac.")
+                .font(.subheadline)
+                .foregroundStyle(NativeEditorStyle.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
@@ -516,7 +620,20 @@ struct NativeProView: View {
             comparisonRow("4K to 8K video export", free: false, highlighted: highlight == .resolution)
             comparisonRow("Apple ProRes 422 / HQ / 4444", free: false, highlighted: highlight == .prores)
             comparisonRow("HDR10 (PQ) & HLG 10-bit", free: false, highlighted: highlight == .hdr)
-            comparisonRow("iPhone, iPad & Mac included", free: false, highlighted: false)
+            Rectangle().fill(NativeEditorStyle.line).frame(height: 1)
+            HStack(spacing: 8) {
+                Image(systemName: "laptopcomputer.and.iphone")
+                    .font(.caption)
+                    .foregroundStyle(NativeEditorStyle.accent)
+                    .accessibilityHidden(true)
+                Text("One Pro unlock for iPhone, iPad & Mac")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(NativeEditorStyle.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(NativeEditorStyle.panel, in: RoundedRectangle(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).stroke(NativeEditorStyle.line, lineWidth: 1) }
@@ -557,17 +674,136 @@ struct NativeProView: View {
                  : store.access.summary)
                 .font(.subheadline).foregroundStyle(NativeEditorStyle.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            if let subStatus = store.subscriptionStatus {
+                let formattedDate = subStatus.expirationDate?.formatted(date: .abbreviated, time: .omitted)
+                HStack(alignment: .top, spacing: 6) {
+                    if subStatus.hasBillingIssue {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(NativeEditorStyle.warning)
+                            .accessibilityHidden(true)
+                    }
+                    Text(subStatus.summary(formattedDate: formattedDate))
+                        .font(.footnote)
+                        .foregroundStyle(subStatus.hasBillingIssue ? NativeEditorStyle.warning : NativeEditorStyle.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityIdentifier("pro.subscriptionStatus")
+            }
             if isSubscribed {
-                Link("Manage subscription", destination: Self.manageURL)
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("pro.manage")
+                manageSubscriptionControl
             }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(NativeEditorStyle.panelRaised, in: RoundedRectangle(cornerRadius: 14))
         .accessibilityIdentifier("pro.active")
+    }
+
+    private func billingIssueCard(_ subStatus: ProSubscriptionStatus) -> some View {
+        let formattedDate = subStatus.expirationDate?.formatted(date: .abbreviated, time: .omitted)
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("Subscription billing issue", systemImage: "exclamationmark.triangle.fill")
+                .font(.headline)
+                .foregroundStyle(NativeEditorStyle.warning)
+            Text(subStatus.summary(formattedDate: formattedDate))
+                .font(.subheadline)
+                .foregroundStyle(NativeEditorStyle.text)
+                .fixedSize(horizontal: false, vertical: true)
+            manageSubscriptionControl
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(NativeEditorStyle.panelRaised, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).stroke(NativeEditorStyle.warning, lineWidth: 1) }
+        .accessibilityIdentifier("pro.billingIssue")
+    }
+
+    @ViewBuilder private var manageSubscriptionControl: some View {
+        #if targetEnvironment(macCatalyst)
+        Link("Manage subscription", destination: Self.manageURL)
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("pro.manage")
+        #else
+        Button("Manage subscription") { manageSubscriptionsPresented = true }
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("pro.manage")
+        #endif
+    }
+
+    private func statusView(_ message: String) -> some View {
+        Text(message)
+            .font(.callout)
+            .foregroundStyle(NativeEditorStyle.text)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("pro.status")
+    }
+
+    private func stickyPurchaseBar(for product: ProProduct) -> some View {
+        VStack(spacing: 0) {
+            Divider().overlay(NativeEditorStyle.line)
+            VStack(alignment: .leading, spacing: 8) {
+                if let trial = product.freeTrial, let period = product.period {
+                    Text("No charge today. \(product.displayPrice)/\(period) after \(trial) unless you cancel.")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NativeEditorStyle.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("pro.trialNote")
+                } else if let period = product.period {
+                    Text("\(product.displayPrice) per \(period). Cancel anytime.")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NativeEditorStyle.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("\(product.displayPrice) once · yours forever.")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(NativeEditorStyle.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if isSubscribed && product.plan == .lifetime {
+                    Text("Buying Lifetime does not cancel your subscription. Cancel it in Manage subscription.")
+                        .font(.footnote)
+                        .foregroundStyle(NativeEditorStyle.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("pro.lifetimeUpgradeNote")
+                }
+                if let message = store.status.message {
+                    statusView(message)
+                }
+                Button {
+                    guard !checkingBeforePurchase else { return }
+                    let chosenPlan = product.plan
+                    checkingBeforePurchase = true
+                    Task {
+                        defer { checkingBeforePurchase = false }
+                        await store.refreshAccess()
+                        guard viewActive, selected == chosenPlan, shouldOffer(chosenPlan) else { return }
+                        await store.buy(chosenPlan, with: purchase)
+                    }
+                } label: {
+                    Group {
+                        if checkingBeforePurchase || store.status == .purchasing(product.plan) { ProgressView().tint(NativeEditorStyle.accentInk) }
+                        else { Text(Self.ctaTitle(for: product)).font(.headline) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(NativeEditorStyle.accent)
+                .foregroundStyle(NativeEditorStyle.accentInk)
+                .disabled(!store.canPurchase || checkingBeforePurchase)
+                .accessibilityIdentifier("pro.purchase")
+                if !store.canMakePayments {
+                    Text(ProMessage.notAllowed).font(.footnote).foregroundStyle(NativeEditorStyle.muted)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .background(NativeEditorStyle.background)
     }
 
     @ViewBuilder private var plans: some View {
@@ -599,54 +835,10 @@ struct NativeProView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Plans")
                 if let product = offered.first(where: { $0.plan == selected }) {
-                    if let trial = product.freeTrial, let period = product.period {
-                        Text("No charge today. \(product.displayPrice)/\(period) after \(trial) unless you cancel.")
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(NativeEditorStyle.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("pro.trialNote")
-                    }
-                    if isSubscribed && product.plan == .lifetime {
-                        Text("Buying Lifetime does not cancel your subscription. Cancel it in Manage subscription.")
-                            .font(.footnote)
-                            .foregroundStyle(NativeEditorStyle.warning)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("pro.lifetimeUpgradeNote")
-                    }
-                    Button {
-                        guard !checkingBeforePurchase else { return }
-                        let chosenPlan = product.plan
-                        checkingBeforePurchase = true
-                        Task {
-                            defer { checkingBeforePurchase = false }
-                            await store.refreshAccess()
-                            guard viewActive, selected == chosenPlan, shouldOffer(chosenPlan) else { return }
-                            await store.buy(chosenPlan, with: purchase)
-                        }
-                    } label: {
-                        Group {
-                            if checkingBeforePurchase || store.status == .purchasing(product.plan) { ProgressView().tint(NativeEditorStyle.accentInk) }
-                            else { Text(Self.ctaTitle(for: product)).font(.headline) }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(NativeEditorStyle.accent)
-                    .foregroundStyle(NativeEditorStyle.accentInk)
-                    .disabled(!store.canPurchase || checkingBeforePurchase)
-                    .accessibilityIdentifier("pro.purchase")
                     Text(product.terms)
                         .font(.footnote).foregroundStyle(NativeEditorStyle.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("pro.terms")
-                    if product.plan.renews {
-                        Link("Manage subscriptions", destination: Self.manageURL)
-                            .font(.footnote.weight(.semibold))
-                            .frame(minHeight: 44)
-                    }
-                    if !store.canMakePayments {
-                        Text(ProMessage.notAllowed).font(.footnote).foregroundStyle(NativeEditorStyle.muted)
-                    }
                 }
             }
         }
@@ -664,13 +856,9 @@ struct NativeProView: View {
                     .foregroundStyle(chosen ? NativeEditorStyle.accent : NativeEditorStyle.muted)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
-                        Text(Self.title(product.plan)).font(.headline).foregroundStyle(NativeEditorStyle.text)
-                        if product.plan == .lifetime {
-                            badge("Own it")
-                        } else if product.plan == .yearly, let savingsPercent {
-                            badge("Save \(savingsPercent)%")
-                        }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { planTitleAndBadge(product, savingsPercent: savingsPercent) }
+                        VStack(alignment: .leading, spacing: 4) { planTitleAndBadge(product, savingsPercent: savingsPercent) }
                     }
                     // Shown on the row itself, whichever plan is selected, so the trial is never hidden.
                     if let trialSummary = product.trialSummary {
@@ -703,6 +891,15 @@ struct NativeProView: View {
         .accessibilityLabel("\(Self.title(product.plan)), \(product.trialSummary ?? product.period.map { "\(product.displayPrice) per \($0)" } ?? "\(product.displayPrice), one payment")")
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("pro.plan.\(product.plan.rawValue)")
+    }
+
+    @ViewBuilder private func planTitleAndBadge(_ product: ProProduct, savingsPercent: Int?) -> some View {
+        Text(Self.title(product.plan)).font(.headline).foregroundStyle(NativeEditorStyle.text)
+        if product.plan == .lifetime {
+            badge("Pay once · Own it")
+        } else if product.plan == .yearly, let savingsPercent {
+            badge("Save \(savingsPercent)%")
+        }
     }
 
     static func ctaTitle(for product: ProProduct) -> String {
@@ -769,18 +966,29 @@ struct NativeProView: View {
         store.record(.paywallView)
     }
 
-    private func handlePendingIntent() async {
-        guard let pending = store.pendingIntent, !store.isBusy else { return }
-        await store.refreshAccess()
-        await store.load()
-        guard !Task.isCancelled, !store.isBusy,
-              let intent = store.claimPendingIntent(id: pending.id) else { return }
-        guard shouldOffer(intent.plan) else { return }
-        selected = intent.plan
-        // If already subscribed and tapping Lifetime from the App Store, let the user read the
-        // subscription-cancellation disclosure and tap Buy Lifetime explicitly instead of auto-charging.
-        guard !(isSubscribed && intent.plan == .lifetime) else { return }
-        await store.buyIntent(intent, with: purchase)
+    /// Runs promoted IAP handling in an unstructured task so claiming `store.pendingIntent` and
+    /// toggling `store.isBusy` never self-cancel `buyIntent`.
+    private func startPendingIntentIfNeeded() {
+        guard viewActive, let pending = store.pendingIntent,
+              !store.isBusy, !checkingBeforePurchase,
+              handlingIntentID != pending.id else { return }
+        handlingIntentID = pending.id
+        Task { @MainActor in
+            defer {
+                if handlingIntentID == pending.id { handlingIntentID = nil }
+                if viewActive { startPendingIntentIfNeeded() }
+            }
+            await store.refreshAccess()
+            await store.load()
+            guard viewActive, !store.isBusy, !checkingBeforePurchase,
+                  let intent = store.claimPendingIntent(id: pending.id) else { return }
+            guard shouldOffer(intent.plan) else { return }
+            selected = intent.plan
+            // If already subscribed and tapping Lifetime from the App Store, let the user read the
+            // subscription-cancellation disclosure and tap Buy Lifetime explicitly instead of auto-charging.
+            guard !(isSubscribed && intent.plan == .lifetime) else { return }
+            await store.buyIntent(intent, with: purchase)
+        }
     }
 }
 // END PRO VIEW

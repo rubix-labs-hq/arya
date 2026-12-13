@@ -144,6 +144,7 @@ let log=Logger(subsystem:"test.arya",category:"open")
 @MainActor final class Harness {
     var backend:ReelBackend?;var folder:URL?;var accessing:URL?;var recents:[URL]=[]
     var backendID=UUID().uuidString;var sessionID=UUID().uuidString;var error:String?;var pageReady=false
+    var useWebEditor=false;var onReady:[()->Void]=[];var startedBackendID:String?
     var failedOpen:(folder:URL,message:String)?
     let platform:Int?=nil;let editor=EditorBundle(coreScript:URL(fileURLWithPath:"/unused"))
     let nativeEditor=EditorMock();let webView=WebMock();var closes=0;var documentRefreshes=0
@@ -153,6 +154,7 @@ let log=Logger(subsystem:"test.arya",category:"open")
     func close(){closes += 1;backend=nil;folder=nil;accessing=nil;backendID=UUID().uuidString;sessionID=UUID().uuidString}
     func refreshDocument(backend:ReelBackend,folder:URL){documentRefreshes += 1}
     func push(_ name:String,_ json:String){}
+    func loadWebView(){webView.load(URLRequest(url:URL(string:"\(SchemeHandler.scheme)://\(SchemeHandler.host)/")!))}
     // EXTRACTED OPEN
     // EXTRACTED RETRY
     // EXTRACTED LEGACY CREATE
@@ -184,6 +186,13 @@ let log=Logger(subsystem:"test.arya",category:"open")
         expect((parsed["height"] as? NSNumber)?.intValue==1920,"portrait height")
         expect((parsed["fps"] as? NSNumber)?.doubleValue==25,"frame rate")
         expect(!(parsed["tracks"] as? [Any] ?? []).isEmpty,"shared-core default tracks retained")
+        expect(NativeProjectCreation.defaultName(in:docs)=="Untitled Arya","default name starts at Untitled Arya")
+        let defaultFirst=try NativeProjectCreation.create(in:docs,request:NativeProjectCreation.Request(name:NativeProjectCreation.defaultName(in:docs),width:1920,height:1080,fps:30)){try NativeProjectCreation.projectText($0,coreScript:script)}
+        expect(defaultFirst.lastPathComponent=="Untitled Arya","creates initial Untitled Arya")
+        expect(NativeProjectCreation.defaultName(in:docs)=="Untitled Arya 2","second default name increments to avoid collision")
+        let defaultSecond=try NativeProjectCreation.create(in:docs,request:NativeProjectCreation.Request(name:NativeProjectCreation.defaultName(in:docs),width:1920,height:1080,fps:30)){try NativeProjectCreation.projectText($0,coreScript:script)}
+        expect(defaultSecond.lastPathComponent=="Untitled Arya 2","creates Untitled Arya 2 without collision")
+        expect(NativeProjectCreation.defaultName(in:docs)=="Untitled Arya 3","third default name increments to 3")
         rejects("existing project"){_ = try NativeProjectCreation.create(in:docs,request:request){_ in "overwrite"}}
         expect(try! Data(contentsOf:file)==saved,"existing project bytes unchanged")
         for name in ["", "  ", ".", "..", ".hidden", "bad/name", "bad\\name", "bad:name", "x\ny", "x\u{0}y",String(repeating:"x",count:201)] {
@@ -254,15 +263,19 @@ let log=Logger(subsystem:"test.arya",category:"open")
         success.open(first,completion:successResult.receive)
         await drain()
         expect(successResult.calls==1 && successResult.succeeded,"startup success completes once")
-        expect(success.folder==first && success.backend != nil && success.webView.loads==1,"successful editor remains open")
+        expect(success.folder==first && success.backend != nil && success.webView.loads==0,"native default open does not eagerly load WKWebView")
         expect(success.documentRefreshes==1,"document lifecycle preserved")
-        let legacyCreate=Harness()
+        let webOpen=Harness();webOpen.useWebEditor=true;let webResult=Outcome()
+        webOpen.open(first,completion:webResult.receive)
+        await drain()
+        expect(webResult.calls==1 && webResult.succeeded && webOpen.webView.loads==1,"web editor open loads WKWebView")
+        let legacyCreate=Harness();legacyCreate.useWebEditor=true
         let legacyFolder=scratch.appendingPathComponent("legacy-create")
         legacyCreate.create(at:legacyFolder)
         await drain()
         expect(legacyCreate.folder==legacyFolder && legacyCreate.backend?.newCalls==1,"actual legacy trailing-closure create remains functional")
-        expect(legacyCreate.webView.loads==1,"legacy create still loads editor")
-        let initFailure=Harness();let initResult=Outcome();ReelBackend.failInit=true
+        expect(legacyCreate.webView.loads==1,"legacy create still loads web editor when enabled")
+        let initFailure=Harness();initFailure.useWebEditor=true;let initResult=Outcome();ReelBackend.failInit=true
         initFailure.open(first,completion:initResult.receive);ReelBackend.failInit=false
         expect(initResult.calls==1 && !initResult.succeeded && initFailure.folder==nil,"init error completes New and leaves welcome")
         expect(initFailure.error==nil,"New error belongs to form")
@@ -270,12 +283,12 @@ let log=Logger(subsystem:"test.arya",category:"open")
         let initLegacy=Harness();ReelBackend.failInit=true
         initLegacy.open(first);ReelBackend.failInit=false
         expect(initLegacy.failedOpen?.folder==first && initLegacy.canRetryFailedOpen,"an Open that fails before startup keeps its folder to try again")
-        let failed=Harness();let failedResult=Outcome();let failedGate=Gate();ReelBackend.nextGate=failedGate
+        let failed=Harness();failed.useWebEditor=true;let failedResult=Outcome();let failedGate=Gate();ReelBackend.nextGate=failedGate
         failed.open(first,completion:failedResult.receive);await drain();failedGate.finish(TestFailure());await drain()
         expect(failedResult.calls==1 && !failedResult.succeeded && failed.backend==nil && failed.folder==nil,"current startup failure closes failed editor")
         expect(failed.error==nil && failed.webView.loads==0,"failed New retains local error and does not load empty web editor")
         expect(failed.failedOpen==nil,"failed New keeps no alert retry target")
-        let legacy=Harness();let legacyGate=Gate();ReelBackend.nextGate=legacyGate
+        let legacy=Harness();legacy.useWebEditor=true;let legacyGate=Gate();ReelBackend.nextGate=legacyGate
         legacy.open(first);await drain();legacyGate.finish(TestFailure());await drain()
         expect(legacy.error?.contains("fixture failure")==true && legacy.folder==nil,"legacy Open failure alerts and returns welcome")
         // The project read fails in backend.start(), before the editor can show its own retry.
@@ -293,7 +306,7 @@ let log=Logger(subsystem:"test.arya",category:"open")
         prepared.open(first,prepare:{_ in});await drain();preparedGate.finish(TestFailure());await drain();ReelBackend.nextGate=nil
         expect(prepared.error != nil && prepared.failedOpen==nil,"an open with its own preparation step is not rerun without it")
         for failOld in [false,true] {
-            let switched=Harness();let old=Outcome();let current=Outcome();let oldGate=Gate();var prepared=false
+            let switched=Harness();switched.useWebEditor=true;let old=Outcome();let current=Outcome();let oldGate=Gate();var prepared=false
             ReelBackend.nextGate=oldGate
             switched.open(first,completion:old.receive,prepare:{_ in prepared=true});await drain()
             ReelBackend.nextGate=nil
@@ -310,7 +323,7 @@ let log=Logger(subsystem:"test.arya",category:"open")
         same.open(first,completion:oldSame.receive);await drain();ReelBackend.nextGate=nil;same.open(first);await drain()
         let sameBackend=same.backend;sameGate.finish(TestFailure());await drain()
         expect(oldSame.cancelled && same.backend===sameBackend && same.folder==first,"same-folder replacement is identity-guarded")
-        let duringRefresh=Harness();let refreshOutcome=Outcome()
+        let duringRefresh=Harness();duringRefresh.useWebEditor=true;let refreshOutcome=Outcome()
         duringRefresh.nativeEditor.onRefresh={duringRefresh.nativeEditor.onRefresh=nil;duringRefresh.open(newer)}
         duringRefresh.open(first,completion:refreshOutcome.receive);await drain()
         expect(refreshOutcome.calls==1 && refreshOutcome.cancelled && duringRefresh.folder==newer,"replacement during refresh completes stale waiter")

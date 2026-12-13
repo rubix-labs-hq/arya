@@ -329,3 +329,31 @@ test('helper restart requires master authentication and closes only an idle owne
     assert.equal(bridge.server.listening, false)
   } finally { await bridge.close() }
 })
+
+test('pairing handshake keeps master token out of pairURL and writes a 0600 handshake file', async () => {
+  const pairDir = await fs.mkdtemp(path.join(os.tmpdir(), 'reel-pair-dir-'))
+  await fs.chmod(pairDir, 0o700)
+  const nonce = 'b'.repeat(64)
+  const bridge = await startBridge({ pairDir, pairNonce: nonce })
+  const handshakeFile = path.join(pairDir, `.pairing-handshake-${nonce}.json`)
+  try {
+    assert.equal(bridge.pairing.pairURL, `reelagent://connect?nonce=${nonce}`)
+    assert.equal(bridge.pairing.pairURL.includes(bridge.token), false)
+    const stat = await fs.lstat(handshakeFile)
+    assert.equal(stat.isFile(), true)
+    assert.equal(stat.mode & 0o777, 0o600)
+    const payload = JSON.parse(await fs.readFile(handshakeFile, 'utf8'))
+    assert.deepEqual(payload, { version: 1, port: bridge.pairing.port, token: bridge.token, nonce })
+  } finally {
+    await bridge.close()
+    await assert.rejects(fs.lstat(handshakeFile), { code: 'ENOENT' })
+    await fs.rm(pairDir, { recursive: true, force: true })
+  }
+  const symlinkParent = await fs.mkdtemp(path.join(os.tmpdir(), 'reel-pair-sym-'))
+  const realDir = path.join(symlinkParent, 'real'), linkDir = path.join(symlinkParent, 'link')
+  await fs.mkdir(realDir, { mode: 0o700 })
+  await fs.symlink(realDir, linkDir)
+  try {
+    await assert.rejects(startBridge({ pairDir: linkDir, pairNonce: nonce }), /Invalid pairing directory/)
+  } finally { await fs.rm(symlinkParent, { recursive: true, force: true }) }
+})

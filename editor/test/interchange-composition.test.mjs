@@ -28,5 +28,6 @@ test('caption export resolves composition-local tracks and timestamps without ch
   const main = await exportFile({ format: 'srt' })
   assert.match(fs.readFileSync(path.join(root, main.path), 'utf8'), /00:00:12,000 --> 00:00:14,000/)
   await assert.rejects(exportFile({ format: 'srt', comp: 'missing' }), /no composition/)
+  await assert.rejects(exportFile({ format: 'srt', comp: 'toString' }), /no composition/)
   assert.deepEqual(project, before)
 })

@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// A project folder and the rules for touching files in it. Every path the editor or a
@@ -83,16 +84,55 @@ public struct ProjectFolder: Sendable {
     }
 
     /// A file name that does not exist yet in `dir`: name, name-1, name-2, ...
+    /// Uses `lstat` so dangling symbolic links are never clobbered.
     public static func freeName(in dir: URL, for name: String) -> URL {
         let base = (name as NSString).deletingPathExtension
         let ext = (name as NSString).pathExtension
         var candidate = dir.appendingPathComponent(name)
         var i = 1
-        while FileManager.default.fileExists(atPath: candidate.path) {
+        var info = Darwin.stat()
+        while candidate.path.withCString({ Darwin.lstat($0, &info) == 0 }) {
             candidate = dir.appendingPathComponent(ext.isEmpty ? "\(base)-\(i)" : "\(base)-\(i).\(ext)")
             i += 1
         }
         return candidate
+    }
+
+    enum RegularFileReadError: Error {
+        case notRegularFile
+        case emptyFile
+        case tooLarge
+    }
+
+    /// Reads a bounded regular file without following symlinks or blocking on FIFOs/special files.
+    static func readRegularFile(_ url: URL, maxBytes: Int, allowEmpty: Bool = true, checkCurrent: (() throws -> Void)? = nil) throws -> Data {
+        let fd = url.path.withCString { Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { Darwin.close(fd) }
+        var info = Darwin.stat()
+        guard Darwin.fstat(fd, &info) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        guard (info.st_mode & S_IFMT) == S_IFREG else { throw RegularFileReadError.notRegularFile }
+        guard info.st_size >= 0, info.st_size <= Int64(maxBytes) else { throw RegularFileReadError.tooLarge }
+        if !allowEmpty, info.st_size == 0 { throw RegularFileReadError.emptyFile }
+        var bytes = Data()
+        bytes.reserveCapacity(min(Int(info.st_size), 1024 * 1024))
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        while bytes.count <= maxBytes {
+            try checkCurrent?()
+            try Task.checkCancellation()
+            let remaining = min(buffer.count, maxBytes + 1 - bytes.count)
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, remaining) }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            if count == 0 { break }
+            guard bytes.count + count <= maxBytes else { throw RegularFileReadError.tooLarge }
+            bytes.append(contentsOf: buffer[0..<count])
+        }
+        guard bytes.count <= maxBytes else { throw RegularFileReadError.tooLarge }
+        if !allowEmpty, bytes.isEmpty { throw RegularFileReadError.emptyFile }
+        return bytes
     }
 
     /// The Node server's upload name cleaning: keep word characters, dot, dash and space.

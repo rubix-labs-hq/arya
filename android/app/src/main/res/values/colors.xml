@@ -2,4 +2,6 @@
 <resources>
     <!-- The icon field color from site/assets/brand/icon.svg. -->
     <color name="brand">#20271E</color>
+    <!-- Matches the hosted editor surface (#151615) so the splash fades without a flash. -->
+    <color name="background">#151615</color>
 </resources>

@@ -427,8 +427,12 @@ function automate(env, item, built, down) {
   if (!moving.length) return
   for (let T = item.from + STEP; T < item.to; T += STEP) {
     const l = itemLocal(item, T)
-    for (const pr of moving) for (const [ap, f] of pr.param) ap.linearRampToValueAtTime(f(pr.value(l)), at(T))
+    const whenT = Math.max(0, at(T))
+    for (const pr of moving) for (const [ap, f] of pr.param) ap.linearRampToValueAtTime(f(pr.value(l)), whenT)
   }
+  const endL = itemLocal(item, item.to)
+  const endAt = Math.max(0, at(item.to))
+  for (const pr of moving) for (const [ap, f] of pr.param) ap.linearRampToValueAtTime(f(pr.value(endL)), endAt)
 }
 
 export class AudioEngine {
@@ -538,6 +542,11 @@ export class AudioEngine {
     return audible(p, track)
   }
 
+  /** Whether any audible audio leaf plays in [from, to). */
+  static hasAudioInRange(p, from, to) {
+    return planLeaves(planAudio(p, from, to)).length > 0
+  }
+
   /**
    * Builds the graph on ctx so that timeline time t0 is heard at context time `when`, through
    * `destination`. Returns { nodes, workletNodes, trackMeters }.
@@ -640,10 +649,15 @@ export class AudioEngine {
     const fresh = !this.live
     this.stop()
     const ctx = this.context()
-    if (ctx.state !== 'running') await ctx.resume()
+    if (ctx.state !== 'running') {
+      await Promise.race([
+        Promise.resolve(ctx.resume()).catch(() => {}),
+        new Promise(resolve => setTimeout(resolve, 250)),
+      ])
+    }
     const token = {}
     this.live = { token, nodes: [], workletNodes: [], trackMeters: [] }
-    if (rate <= 0) return ctx.currentTime
+    if (rate <= 0 || (ctx.state && ctx.state !== 'running')) return ctx.currentTime
     const plan = planAudio(p, t0)
     // Decode first, so scheduling does not lag behind the clock.
     await Promise.all([this.ready(), ...planLeaves(plan).map(it => this.loadLeaf(it))])
@@ -693,7 +707,7 @@ export class AudioEngine {
       signal?.throwIfAborted()
       const rendered = await ctx.startRendering()
       signal?.throwIfAborted()
-      return [0, 1].map(c => rendered.getChannelData(c).slice(pre, pre + length))
+      return [0, 1].map(c => rendered.getChannelData(c).subarray(pre, pre + length))
     } finally { AudioEngine.release(env) }
   }
 

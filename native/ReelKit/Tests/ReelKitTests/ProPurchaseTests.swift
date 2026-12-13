@@ -382,10 +382,12 @@ final class ProPurchaseTests: XCTestCase {
         XCTAssertEqual(controller.status, .idle, "A background update never shows a purchase message")
         store.access = .free
         await controller.handle(.verified(transaction(10, .lifetime, revoked: true, log: log)))
+        // Duplicate revoked update for the same transaction ID is deduplicated.
+        await controller.handle(.verified(transaction(10, .lifetime, revoked: true, log: log)))
         XCTAssertEqual(controller.access, .free)
         await controller.handle(.unverified(transaction(11, .lifetime, log: log)))
         let finished = await log.ids
-        XCTAssertEqual(finished, [10])
+        XCTAssertEqual(finished, [10, 10], "Same-launch revocation update for an already-seen ID is also finished once")
     }
 
     func testListenerAppliesUpdatesFromTheStream() async {
@@ -516,20 +518,22 @@ final class ProPurchaseTests: XCTestCase {
         func record(_ event: ProFunnelEvent) { events.append(event) }
     }
 
-    func testPaywallLeadsWithLifetimeThenYearlyThenMonthly() {
+    func testPaywallLeadsWithYearlyThenLifetimeThenMonthly() {
         let shuffled = [Self.catalog[2], Self.catalog[0], Self.catalog[1]]
-        XCTAssertEqual(ProPaywall.ordered(shuffled).map(\.plan), [.lifetime, .yearly, .monthly])
-        XCTAssertEqual(ProPaywall.ordered([Self.catalog[2], Self.catalog[1]]).map(\.plan), [.yearly, .monthly])
+        XCTAssertEqual(ProPaywall.ordered(shuffled).map(\.plan), [.yearly, .lifetime, .monthly])
+        XCTAssertEqual(ProPaywall.ordered([Self.catalog[2], Self.catalog[0]]).map(\.plan), [.lifetime, .monthly])
         // Product IDs and the order Arya asks the App Store for stay as they were.
         XCTAssertEqual(ProPlan.allCases, [.monthly, .yearly, .lifetime])
     }
 
-    func testPaywallSelectsLifetimeFirstAndKeepsAChoiceThatIsStillOffered() {
-        XCTAssertEqual(ProPaywall.selection(current: nil, offered: [.monthly, .yearly, .lifetime]), .lifetime)
+    func testPaywallSelectsYearlyFirstAndKeepsAChoiceThatIsStillOffered() {
+        XCTAssertEqual(ProPaywall.selection(current: nil, offered: [.monthly, .yearly, .lifetime]), .yearly)
         XCTAssertEqual(ProPaywall.selection(current: .monthly, offered: [.monthly, .yearly, .lifetime]), .monthly)
         // A monthly subscriber is offered Yearly and Lifetime only.
-        XCTAssertEqual(ProPaywall.selection(current: .monthly, offered: [.yearly, .lifetime]), .lifetime)
+        XCTAssertEqual(ProPaywall.selection(current: .monthly, offered: [.yearly, .lifetime]), .yearly)
+        XCTAssertEqual(ProPaywall.selection(current: .yearly, offered: [.lifetime]), .lifetime)
         XCTAssertEqual(ProPaywall.selection(current: .lifetime, offered: [.yearly, .monthly]), .yearly)
+        XCTAssertEqual(ProPaywall.selection(current: .yearly, offered: [.monthly]), .monthly)
         XCTAssertNil(ProPaywall.selection(current: .lifetime, offered: []))
     }
 
@@ -642,5 +646,187 @@ final class ProPurchaseTests: XCTestCase {
         XCTAssertEqual(events.events, [.restoreSuccess])
         await controller.restore()
         XCTAssertEqual(events.events, [.restoreSuccess], "Restoring what is already active restores nothing")
+    }
+
+    // MARK: Cancellation isolation, stale-while-revalidate, Ask-to-Buy persistence & Pro prompt
+
+    private final class CancellationSensitiveStore: ProStoreClient {
+        var canMakePayments = true
+        var snapshotWaiters: [CheckedContinuation<ProEntitlementSnapshot, Never>] = []
+        var sawCancelledScan = false
+        func products(for ids: [String]) async throws -> [ProProduct] { ProPurchaseTests.catalog }
+        func currentAccess() async -> ProAccess { await currentEntitlementSnapshot().access }
+        func currentEntitlementSnapshot() async -> ProEntitlementSnapshot {
+            let snapshot = await withCheckedContinuation { snapshotWaiters.append($0) }
+            if Task.isCancelled {
+                sawCancelledScan = true
+                return ProEntitlementSnapshot(access: .free, hasActiveSubscription: false, isProductionAppStore: false)
+            }
+            return snapshot
+        }
+        func transactionUpdates() -> AsyncStream<ProTransactionUpdate> { AsyncStream { _ in } }
+        func restore() async throws {}
+    }
+
+    func testCancelledRefreshCallerDoesNotRevokeProOrStrandWaiters() async {
+        let store = CancellationSensitiveStore()
+        let controller = ProPurchaseController(client: store)
+        let first = Task { await controller.refreshAccess() }
+        while store.snapshotWaiters.isEmpty { await Task.yield() }
+        let second = Task { await controller.refreshAccess() }
+        while store.snapshotWaiters.count < 2 { await Task.yield() }
+
+        // Cancel the newest caller mid-scan (as SwiftUI `.task` does when a sheet dismisses).
+        second.cancel()
+        await Task.yield()
+
+        // Complete the superseded read first, then the newest read.
+        let proStatus = ProSubscriptionStatus(state: .active, willAutoRenew: true, expirationDate: Date(timeIntervalSince1970: 1_800_000_000))
+        store.snapshotWaiters[0].resume(returning: ProEntitlementSnapshot(access: .free))
+        store.snapshotWaiters[1].resume(returning: ProEntitlementSnapshot(
+            access: .subscribed(.yearly),
+            hasActiveSubscription: true,
+            isProductionAppStore: true,
+            subscriptionStatus: proStatus
+        ))
+        await second.value
+        await first.value
+
+        XCTAssertFalse(store.sawCancelledScan, "Entitlement scan must be isolated from caller cancellation")
+        XCTAssertEqual(controller.access, .subscribed(.yearly))
+        XCTAssertTrue(controller.hasActiveSubscription)
+        XCTAssertTrue(controller.isProductionAppStore)
+        XCTAssertEqual(controller.subscriptionStatus, proStatus)
+    }
+
+    func testStaleWhileRevalidateReloadKeepsReadyCatalogVisible() async {
+        let refreshed = [
+            ProProduct(plan: .yearly, displayName: "Arya Pro Yearly", displayPrice: "21,99 €", period: "year", freeTrial: nil),
+            ProProduct(plan: .monthly, displayName: "Arya Pro Monthly", displayPrice: "3,49 €", period: "month"),
+            ProProduct(plan: .lifetime, displayName: "Arya Pro Lifetime", displayPrice: "54,99 €"),
+        ]
+        let store = FakeStore([.success(Self.catalog), .success(refreshed), .failure(Unexpected())])
+        let (controller, _) = await loaded(store)
+        var sawLoadingDuringReload = false
+        controller.onChange = {
+            if controller.catalog == .loading { sawLoadingDuringReload = true }
+        }
+        controller.invalidateCatalog()
+        await controller.reloadProducts()
+        XCTAssertFalse(sawLoadingDuringReload, "Stale-while-revalidate must not flash .loading over a .ready catalog")
+        if case .ready(let products) = controller.catalog {
+            XCTAssertNil(products.first(where: { $0.plan == .yearly })?.freeTrial)
+        } else {
+            XCTFail("Expected updated .ready catalog")
+        }
+
+        // A transient error during background refresh preserves the existing ready catalog.
+        await controller.reloadProducts()
+        XCTAssertFalse(sawLoadingDuringReload)
+        if case .ready(let products) = controller.catalog {
+            XCTAssertEqual(products.count, 3)
+        } else {
+            XCTFail("Background reload failure must keep existing .ready catalog")
+        }
+    }
+
+    private final class PurchaseLog: ProPurchaseRecorder {
+        var ids: [UInt64] = []
+        func recordPurchase(_ transaction: ProTransaction) { ids.append(transaction.id) }
+    }
+
+    func testPendingApprovalPlanPersistsAcrossControllerRelaunch() async {
+        let suiteName = "ProPurchaseTests.pending.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store1 = FakeStore()
+        let controller1 = ProPurchaseController(client: store1, defaults: defaults)
+        await controller1.loadProducts()
+        await controller1.purchase(.yearly) { _ in .pending }
+        XCTAssertEqual(defaults.string(forKey: ProPurchaseController.pendingApprovalPlanKey), "yearly")
+
+        // Simulate app restart with a fresh controller backed by the same UserDefaults.
+        let store2 = FakeStore()
+        store2.access = .subscribed(.yearly)
+        let controller2 = ProPurchaseController(client: store2, defaults: defaults)
+        let events = EventLog(), purchaseLog = PurchaseLog(), finishLog = FinishLog()
+        controller2.funnel = events
+        controller2.purchases = purchaseLog
+        await controller2.handle(.verified(transaction(42, .yearly, log: finishLog)))
+
+        XCTAssertEqual(controller2.status, .unlocked)
+        XCTAssertEqual(events.events, [.purchaseSuccess(.yearly)])
+        XCTAssertEqual(purchaseLog.ids, [42])
+        XCTAssertNil(defaults.string(forKey: ProPurchaseController.pendingApprovalPlanKey))
+    }
+
+    func testSubscriptionStatusSummariesCoverActiveCanceledGraceAndBillingRetry() {
+        let renewing = ProSubscriptionStatus(state: .active, willAutoRenew: true)
+        XCTAssertFalse(renewing.hasBillingIssue)
+        XCTAssertEqual(renewing.summary(formattedDate: "Jun 12, 2027"), "Renews automatically on Jun 12, 2027.")
+        XCTAssertEqual(renewing.summary(formattedDate: nil), "Renews automatically.")
+
+        let canceled = ProSubscriptionStatus(state: .active, willAutoRenew: false)
+        XCTAssertFalse(canceled.hasBillingIssue)
+        XCTAssertEqual(canceled.summary(formattedDate: "Jun 12, 2027"), "Canceled. Stays active until Jun 12, 2027.")
+        XCTAssertEqual(canceled.summary(formattedDate: nil), "Will not renew.")
+
+        let grace = ProSubscriptionStatus(state: .inGracePeriod, willAutoRenew: true)
+        XCTAssertTrue(grace.hasBillingIssue)
+        XCTAssertTrue(grace.summary(formattedDate: "Jun 18, 2027").contains("Jun 18, 2027"))
+        XCTAssertTrue(grace.summary(formattedDate: nil).contains("Manage subscription"))
+
+        let retry = ProSubscriptionStatus(state: .inBillingRetry, willAutoRenew: true)
+        XCTAssertTrue(retry.hasBillingIssue)
+        XCTAssertTrue(retry.summary(formattedDate: nil).contains("Manage subscription"))
+    }
+
+    func testProPromptPolicyCooldownMaxShowsAndNonTerminalSupportTap() {
+        let start = Date(timeIntervalSince1970: 1_770_000_000)
+        let day: TimeInterval = 24 * 60 * 60
+        var state = ProPromptState()
+
+        // First export never shows; second export shows.
+        XCTAssertFalse(ProPromptPolicy.successfulExport(&state, now: start, channelAvailable: true))
+        XCTAssertTrue(ProPromptPolicy.successfulExport(&state, now: start, channelAvailable: true))
+        XCTAssertEqual(state.timesShown, 1)
+
+        // Tapping "See Arya Pro" (.support) does NOT permanently finish the prompt.
+        ProPromptPolicy.record(.support, in: &state)
+        XCTAssertFalse(state.finished)
+
+        // 14-day cooldown enforced.
+        XCTAssertFalse(ProPromptPolicy.successfulExport(&state, now: start + 13 * day, channelAvailable: true))
+        XCTAssertTrue(ProPromptPolicy.successfulExport(&state, now: start + 14 * day, channelAvailable: true))
+        XCTAssertEqual(state.timesShown, 2)
+
+        // Remaining shows up to maximumShows (4), then stops.
+        ProPromptPolicy.record(.notNow, in: &state)
+        XCTAssertTrue(ProPromptPolicy.successfulExport(&state, now: start + 28 * day, channelAvailable: true))
+        XCTAssertTrue(ProPromptPolicy.successfulExport(&state, now: start + 42 * day, channelAvailable: true))
+        XCTAssertEqual(state.timesShown, ProPromptPolicy.maximumShows)
+        XCTAssertFalse(ProPromptPolicy.successfulExport(&state, now: start + 100 * day, channelAvailable: true))
+
+        // "Don't ask again" (.never) ends it for good.
+        var dismissed = ProPromptState()
+        XCTAssertFalse(ProPromptPolicy.successfulExport(&dismissed, now: start, channelAvailable: true))
+        XCTAssertTrue(ProPromptPolicy.successfulExport(&dismissed, now: start, channelAvailable: true))
+        ProPromptPolicy.record(.never, in: &dismissed)
+        XCTAssertTrue(dismissed.finished)
+        XCTAssertFalse(ProPromptPolicy.successfulExport(&dismissed, now: start + 400 * day, channelAvailable: true))
+
+        // Unavailable channel (e.g. already Pro) counts exports but never shows.
+        var proUser = ProPromptState()
+        for _ in 0..<3 {
+            XCTAssertFalse(ProPromptPolicy.successfulExport(&proUser, now: start, channelAvailable: false))
+        }
+        XCTAssertEqual(proUser.successfulExports, 3)
+        XCTAssertTrue(ProPromptPolicy.successfulExport(&proUser, now: start, channelAvailable: true))
+
+        // Persistence round-trip and malformed data fallback.
+        XCTAssertEqual(ProPromptPolicy.decode(ProPromptPolicy.encode(state)), state)
+        XCTAssertEqual(ProPromptPolicy.decode(Data("{".utf8)), ProPromptState())
+        XCTAssertEqual(ProPromptPolicy.decode(nil), ProPromptState())
     }
 }

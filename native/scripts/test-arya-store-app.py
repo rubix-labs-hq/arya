@@ -161,8 +161,16 @@ class StorePreflightTests(unittest.TestCase):
         ios, _ = self.built_app("ios")
         (ios / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "app.reel.Reel"}))
         with self.assertRaises(preflight.GateError): preflight.built_app_checks(self.root, ios)
-        mac, _ = self.built_app("macos")
+        mac, bundled = self.built_app("macos")
+        # Mac Catalyst uses the macOS bundle layout with the shared App Store bundle identifier.
         (mac / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "app.reel.ios"}))
+        catalyst = preflight.built_app_checks(self.root, mac)
+        self.assertEqual((catalyst["platform"], catalyst["manifest_path"], catalyst["privacy_manifest_checks"]),
+                         ("maccatalyst", "Contents/Resources/PrivacyInfo.xcprivacy", "passed"))
+        bundled.unlink()
+        with self.assertRaises(preflight.GateError): preflight.built_app_checks(self.root, mac)
+        bundled.write_bytes(manifest())
+        (mac / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "app.reel.other"}))
         with self.assertRaises(preflight.GateError): preflight.built_app_checks(self.root, mac)
         (mac / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "app.reel.Reel"}))
         (mac / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "app.reel.ios"}))

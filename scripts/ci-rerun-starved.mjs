@@ -50,6 +50,17 @@ export function decideRerun({ run, jobs, newestRunId, maxAttempts = MAX_ATTEMPTS
   };
 }
 
+export function findNewestRunId(run, workflowRuns = []) {
+  const headRepo = run.head_repository?.full_name ?? null;
+  const match = workflowRuns.find((candidate) => {
+    if (candidate.head_branch !== run.head_branch) return false;
+    if (candidate.event !== run.event) return false;
+    if (headRepo !== null) return (candidate.head_repository?.full_name ?? null) === headRepo;
+    return true;
+  });
+  return match?.id ?? null;
+}
+
 function gh(args) {
   return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
 }
@@ -75,16 +86,18 @@ function main() {
     gh(['api', `repos/${repo}/actions/runs/${runId}/jobs?filter=latest&per_page=100`]),
   );
   // The branch name comes from the pull request author, so it only ever travels as a
-  // URL-encoded query value, never through a shell.
+  // URL-encoded query value, never through a shell. Fetch a page of runs and match
+  // head_repository.full_name so fork PRs using common branch names (like "main") do not collide.
   const query = new URLSearchParams({
     branch: run.head_branch ?? '',
     event: run.event,
-    per_page: '1',
+    per_page: '30',
   });
   const newest = JSON.parse(
     gh(['api', `repos/${repo}/actions/workflows/${run.workflow_id}/runs?${query}`]),
   );
-  const decision = decideRerun({ run, jobs, newestRunId: newest.workflow_runs?.[0]?.id ?? null });
+  const newestRunId = findNewestRunId(run, newest.workflow_runs ?? []);
+  const decision = decideRerun({ run, jobs, newestRunId });
   console.log(`${decision.rerun ? 'Rerun' : 'No rerun'} for run ${runId}: ${decision.reason}`);
   if (decision.rerun && !dryRun) {
     gh(['run', 'rerun', runId, '--failed', '--repo', repo]);

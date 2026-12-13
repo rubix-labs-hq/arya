@@ -64,7 +64,8 @@ enum NativeVectorEditPlan {
             return [["op": "update", "id": layer.id, "set": ["anchorX": localX, "anchorY": localY, "x": x, "y": y]]]
         }
         var path = try path(clip)
-        var vertices = path["vertices"] as! [[Double]], key: String, index: Int
+        guard var vertices = path["vertices"] as? [[Double]] else { throw Failure(message: "The path needs two to 512 finite vertices.") }
+        var key: String, index: Int
         switch target {
         case .vertex(let i): key = "vertices"; index = i
         case .incoming(let i): key = "in"; index = i
@@ -214,8 +215,8 @@ struct NativeVectorEditingOverlay: View {
             let local: CGPoint
             if target == .anchor { local = CGPoint(x: layer.pose.number("anchorX") + delta.x, y: layer.pose.number("anchorY") + delta.y) }
             else {
-                let path = try NativeVectorEditPlan.path(source.clip.fields), vertices = path["vertices"] as! [[Double]]
-                guard vertices.indices.contains(selectedPoint) else { throw NativeVectorEditPlan.Failure(message: "Select an existing path point.") }
+                let path = try NativeVectorEditPlan.path(source.clip.fields)
+                guard let vertices = path["vertices"] as? [[Double]], vertices.indices.contains(selectedPoint) else { throw NativeVectorEditPlan.Failure(message: "Select an existing path point.") }
                 let vertex = vertices[selectedPoint]
                 local = CGPoint(x: vertex[0] + delta.x, y: vertex[1] + delta.y)
             }

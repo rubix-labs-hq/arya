@@ -58,17 +58,22 @@ test('only an https support page for the host channel is accepted', () => {
 
 const memory = () => { const values = new Map(); return { values, getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)) } }
 
-test('the Android Play app is flagged by its launch URL and keeps the flag for the tab', () => {
+test('the Android Play app is flagged by its launch URL or TWA referrer and keeps the flag for the tab', () => {
   const storage = memory()
-  assert.equal(androidApp({ location: { search: '' }, storage }), false)
-  assert.equal(androidApp({ location: { search: '?app=ios' }, storage }), false)
-  assert.equal(androidApp({ location: { search: '?app=android' }, storage }), true)
-  assert.equal(androidApp({ location: { search: '' }, storage }), true, 'a reload without the query stays flagged')
-  assert.equal(androidApp({ location: { search: '' }, storage: memory() }), false, 'another tab is not flagged')
+  assert.equal(androidApp({ location: { search: '' }, document: { referrer: '' }, storage }), false)
+  assert.equal(androidApp({ location: { search: '?app=ios' }, document: { referrer: '' }, storage }), false)
+  assert.equal(androidApp({ location: { search: '?app=android' }, document: { referrer: '' }, storage }), true)
+  assert.equal(androidApp({ location: { search: '' }, document: { referrer: '' }, storage }), true, 'a reload without the query stays flagged')
+  assert.equal(androidApp({ location: { search: '' }, document: { referrer: '' }, storage: memory() }), false, 'another tab is not flagged')
+  const refStorage = memory()
+  assert.equal(androidApp({ location: { search: '', hostname: 'editwitharya.app' }, document: { referrer: 'android-app://com.google.android.gm/' }, storage: refStorage }), false, 'unrelated Android app referrers are ignored')
+  assert.equal(androidApp({ location: { search: '', hostname: 'editwitharya.app' }, document: { referrer: 'android-app://app.editwitharya/' }, storage: refStorage }), true, 'own TWA referrer flags Android mode')
+  assert.equal(androidApp({ location: { search: '', hostname: 'editwitharya.app' }, document: { referrer: '' }, storage: refStorage }), true, 'referrer flag persists in sessionStorage')
+  assert.equal(androidApp({ location: { search: '' }, document: { referrer: 'android-app://app.editwitharya/', querySelector: s => s === 'meta[name="arya-support-url"]' ? { content: 'https://editwitharya.app/support/?channel=web-beta' } : null }, storage: memory() }), true, 'falls back to support-url meta host when hostname is absent')
   const broken = { getItem() { throw Error('blocked') }, setItem() { throw Error('blocked') } }
-  assert.equal(androidApp({ location: { search: '?app=android' }, storage: broken }), true)
-  assert.equal(androidApp({ location: { search: '' }, storage: broken }), false)
-  assert.equal(androidApp({ location: undefined, storage: null }), false)
+  assert.equal(androidApp({ location: { search: '?app=android' }, document: { referrer: '' }, storage: broken }), true)
+  assert.equal(androidApp({ location: { search: '' }, document: { referrer: '' }, storage: broken }), false)
+  assert.equal(androidApp({ location: undefined, document: undefined, storage: null }), false)
 })
 
 test('the Android Play app never resolves a website payment link', async () => {

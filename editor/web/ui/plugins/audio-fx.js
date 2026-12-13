@@ -515,7 +515,8 @@ function freeAudioTrack(p, from, to) {
 
 /** Renders a cleaned copy of a clip's audio on the server and points the clip at it. */
 export async function cleanClip(clip, mode = 'voice', input = CLEAN_DEFAULTS) {
-  if (store.caps.processing?.audioClean === false) return toast(store.caps.host === 'browser-local' ? 'Audio cleanup needs Arya for Mac or the local editor.' : 'Open the browser editor to render cleaned audio', 'error')
+  const android = store.caps.host === 'browser-local' && (store.androidApp === true || globalThis.document?.documentElement?.dataset?.app === 'android')
+  if (store.caps.processing?.audioClean === false) return toast(store.caps.host === 'browser-local' ? (android ? 'Audio cleanup is not available on this device.' : 'Audio cleanup needs Arya for Mac or the local editor.') : 'Open the browser editor to render cleaned audio', 'error')
   if (!clip.src) return toast('This clip has no source to clean', 'error')
   toast(mode === 'voice' ? 'Cleaning up the voice…' : 'Removing noise…')
   let receipt
@@ -608,7 +609,7 @@ export function AudioCleanupControls({ clip, canClean }) {
       <button class="ghost tiny" disabled=${!canClean || running || invalidNoise || !!sourceError} onClick=${() => run('voice')}>Clean up voice</button>
       <button class="ghost tiny" disabled=${!canClean || running || invalidNoise || !!sourceError} onClick=${() => run('denoise')}>Denoise</button>
     </div>
-    <div class="hint">${canClean ? `Renders the full original source and retains its cleanup settings. Adjusting an applied result starts with the original sound. Playback and export use the rendered copy. Undo placement restores the previous clip and retains its reusable Media copy${clip.kind === 'video' ? '; cleaned audio keeps its mix controls on a new clip' : ''}.` : store.caps.host === 'browser-local' ? 'Audio cleanup needs Arya for Mac or the local editor. Playback effects and loudness controls are available here.' : 'Open the browser editor to render cleaned audio. Playback effects and loudness controls are available here.'}</div>
+    <div class="hint">${canClean ? `Renders the full original source and retains its cleanup settings. Adjusting an applied result starts with the original sound. Playback and export use the rendered copy. Undo placement restores the previous clip and retains its reusable Media copy${clip.kind === 'video' ? '; cleaned audio keeps its mix controls on a new clip' : ''}.` : store.caps.host === 'browser-local' ? (store.androidApp === true || globalThis.document?.documentElement?.dataset?.app === 'android' ? 'Audio cleanup is not available on this device. Playback effects and loudness controls are available here.' : 'Audio cleanup needs Arya for Mac or the local editor. Playback effects and loudness controls are available here.') : 'Open the browser editor to render cleaned audio. Playback effects and loudness controls are available here.'}</div>
     <div class="hint">Stationary noise reduction runs on the CPU. Quality sets spectrum resolution in the native engine and gain smoothing in the browser server. Compare speech detail and noise before stronger settings.</div>
   </div>`
 }

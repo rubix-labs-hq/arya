@@ -123,6 +123,48 @@ final class RenderingTests: XCTestCase {
         XCTAssertEqual(pixel(moved.pixelBuffer, 120, 45), [255, 0, 0, 255])
         XCTAssertEqual(pixel(moved.pixelBuffer, 40, 45), [0, 0, 0, 0])
     }
+
+    func testZeroScaleClipRemainsTransparentAndParallelNodeSkipsZeroWeightBase() async throws {
+        let root = try Support.tempFolder("zero-scale-parallel"), folder = ProjectFolder(root: root)
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let core = try ReelCore(scriptURL: Support.core())
+        var base = parse(try core.newProject(name: "Edge cases", options: #"{"width":160,"height":90,"fps":30}"#))
+        base["background"] = "transparent"
+        let blank = JSON(any: base).text
+        let renderer = try ReelMetalRenderer(folder: folder, coreScriptURL: Support.core())
+
+        // Zero-scale clip must leave target transparent instead of exploding viewport.
+        let zeroScaled = try core.applyOps(project: blank, ops: ##"[{"op":"add_shape","track":"V1","dur":2,"shape":{"type":"rect","width":80,"height":60,"fill":{"color":"#ff0000"}},"set":{"scaleX":0,"scaleY":0}}]"##).project
+        let zFrame = try await renderer.render(project: zeroScaled, at: 0)
+        XCTAssertEqual(pixel(zFrame.pixelBuffer, 80, 45), [0, 0, 0, 0])
+
+        // Parallel node with weights [0, 1] must skip input 0 and use input 1 cleanly.
+        var parallelProject = parse(try core.applyOps(project: blank, ops: ##"[{"op":"add_color","track":"V1","color":"#808080","dur":2}]"##).project)
+        var tracks = parallelProject["tracks"] as! [[String: Any]]
+        var clips = tracks[0]["clips"] as! [[String: Any]]
+        clips[0]["nodes"] = [
+            "list": [
+                ["id": "n1", "type": "source"],
+                ["id": "n2", "type": "corrector", "grade": ["offset": [1.0, -1.0, -1.0]]],
+                ["id": "n3", "type": "corrector", "grade": ["offset": [-1.0, -1.0, 1.0]]],
+                ["id": "n4", "type": "parallel", "weights": [0, 1]],
+                ["id": "n5", "type": "output"],
+            ],
+            "links": [
+                ["from": "n1", "to": "n2", "input": 0],
+                ["from": "n1", "to": "n3", "input": 0],
+                ["from": "n2", "to": "n4", "input": 0],
+                ["from": "n3", "to": "n4", "input": 1],
+                ["from": "n4", "to": "n5", "input": 0],
+            ],
+        ]
+        tracks[0]["clips"] = clips
+        parallelProject["tracks"] = tracks
+        let pFrame = try await renderer.render(project: JSON(any: parallelProject).text, at: 0)
+        let center = pixel(pFrame.pixelBuffer, 80, 45)
+        XCTAssertLessThan(center[0], 10, "Zero-weight red branch must not leak into parallel output: \(center)")
+        XCTAssertGreaterThan(center[2], 240, "Positive-weight blue branch must be used as base: \(center)")
+    }
 }
 
 private func renderingTool(_ name: String, override: String? = nil) throws -> URL {

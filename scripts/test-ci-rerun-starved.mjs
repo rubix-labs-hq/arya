@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { decideRerun, MAX_ATTEMPTS } from './ci-rerun-starved.mjs';
+import { decideRerun, findNewestRunId, MAX_ATTEMPTS } from './ci-rerun-starved.mjs';
 
 // Shapes copied from real Verify runs in this repository on 2026-12-08.
 const passed = (name) => ({ name, conclusion: 'success', runner_name: 'GitHub Actions 1', steps: [{}, {}] });
@@ -93,4 +93,30 @@ test('green and unfinished runs are left alone', () => {
     decideRerun({ run: run({ status: 'in_progress', conclusion: null }), jobs, newestRunId: 48170595963 }).rerun,
     false,
   );
+});
+
+test('findNewestRunId isolates fork PRs sharing the same branch name via head_repository.full_name', () => {
+  const forkARun = run({
+    id: 100,
+    event: 'pull_request',
+    head_branch: 'main',
+    head_repository: { full_name: 'alice/arya' },
+  });
+  const forkBRun = run({
+    id: 200,
+    event: 'pull_request',
+    head_branch: 'main',
+    head_repository: { full_name: 'bob/arya' },
+  });
+  const forkANewer = run({
+    id: 150,
+    event: 'pull_request',
+    head_branch: 'main',
+    head_repository: { full_name: 'alice/arya' },
+  });
+
+  // A newer run from another fork on the same branch name must not block fork A's rerun.
+  assert.equal(findNewestRunId(forkARun, [forkBRun, forkARun]), 100);
+  // A newer run from the same fork on the same branch supersedes fork A's earlier run.
+  assert.equal(findNewestRunId(forkARun, [forkBRun, forkANewer, forkARun]), 150);
 });

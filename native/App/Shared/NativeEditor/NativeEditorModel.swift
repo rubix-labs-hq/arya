@@ -1048,7 +1048,7 @@ final class NativeEditorModel: ObservableObject {
         #if os(iOS)
         let video = NativeReviewPromptLedger.successfulExport(output: job.string("output"))
         reviewDeadline = video && !showSupport && !supportPromptVisible && supportPromptTask == nil
-            ? ContinuousClock.now.advanced(by: .seconds(15)) : nil
+            ? ContinuousClock.now.advanced(by: .seconds(90)) : nil
         #endif
         if showSupport {
             supportPromptTask?.cancel()

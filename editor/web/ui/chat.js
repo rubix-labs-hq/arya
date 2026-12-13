@@ -315,7 +315,11 @@ export function ChatPanel() {
       const consumedRefs = new Map((store.refs ?? []).map(ref => [ref, JSON.stringify(ref)]))
       const request = assistantPrompt(body || 'Look at what I referenced.', store, time.t, inputKind)
       const permit = await sharingGate.current.request()
-      if (!permit?.valid() || !assistantDraftIsCurrent(captured, store)) return
+      if (!permit?.valid()) return
+      if (!assistantDraftIsCurrent(captured, store)) {
+        toast('The project or draft changed while reviewing sharing. Review your draft and press Send again.', 'error')
+        return
+      }
       setPending(true)
       dispatching.current = true
       const options = store.caps?.host !== 'native' && store.assistantPreview !== false ? { review: true } : {}
@@ -388,6 +392,7 @@ export function ChatPanel() {
   // Sign in with ChatGPT appears only when this editor's server holds the account.
   const chatgpt = connection?.chatgpt?.supported === true ? connection.chatgpt : null
   const providerFailure = !status.ready && connection?.provider !== 'chatgpt' && status.detail?.installed === true
+  const claudeNeedsSignIn = providerFailure && !status.refreshRequired && connection?.provider === 'claude-code' && status.detail?.authenticated === false
   // A completed sign-in cancellation belongs to the project where it happened.
   const signInState = chatgpt?.attempt?.state
   signInNotice ??= { root: s.root, project: s.project, state: signInState, dismissed: false }
@@ -558,9 +563,17 @@ export function ChatPanel() {
   const headStatus = assistantActivity.statusWord({ connected: s.connected, run: stopping ? { ...s.claude, state: 'cancelling' } : s.claude, pending, ready: status.ready, checking, proposal: Boolean(review?.proposal) })
   const modelName = connection?.mode === 'auto' ? 'Auto' : [name, connection?.model].filter(Boolean).join(' · ')
 
+  const hostedAndroid = s.androidApp === true || globalThis.document?.documentElement?.dataset?.app === 'android'
+  const hostedNav = globalThis.navigator ?? {}
+  const hostedUA = String(hostedNav.userAgent ?? '')
+  const hostedIOS = !hostedAndroid && (assistantActivity.applePlatform?.() === 'ios' || globalThis.document?.documentElement?.dataset?.visitorPlatform === 'ios' || /iPhone|iPad|iPod/i.test(hostedUA) || /Macintosh/i.test(hostedUA) && Number(hostedNav.maxTouchPoints ?? 0) > 1)
+  if (hosted && hostedAndroid) return html`<section class="panel chat assistant-unavailable" id="editor-assistant" aria-label="Assistant">
+    <div class="chat-head"><div class="chat-title"><b>Assistant</b><span class="muted">Unavailable</span></div><button class="ghost tiny" aria-label="Close assistant" onClick=${closePanel}><${Icon} name="close" /></button></div>
+    <div class="chat-list"><div class="assistant-setup"><b>Assistant is not included in this build</b><p>Manual editing, color, audio and local export work on this device without an account.</p></div></div>
+  </section>`
   if (hosted) return html`<section class="panel chat assistant-unavailable" id="editor-assistant" aria-label="Assistant">
-    <div class="chat-head"><div class="chat-title"><b>Assistant</b><span class="muted">Mac app</span></div><button class="ghost tiny" aria-label="Close assistant" onClick=${closePanel}><${Icon} name="close" /></button></div>
-    <div class="chat-list"><div class="assistant-setup"><b>Ask for edits in Arya for Mac, iPhone & iPad</b><p>The assistant cuts, titles, mixes and explains your project from a plain request. It runs in the Mac, iPhone and iPad apps and the local editor, not in this browser build.</p><div class="assistant-setup-actions"><a class="button primary" href="https://editwitharya.app/download/#mac" target="_blank" rel="noopener noreferrer">Download for Mac</a><a class="button ghost" href="/download/#mobile" target="_blank" rel="noopener noreferrer">Get for iPhone & iPad</a></div><p class="assistant-setup-note">Editing here works without it. <a class="settings-link" href="https://editwitharya.app/install/#accounts" target="_blank" rel="noopener noreferrer">Run the editor locally</a></p></div></div>
+    <div class="chat-head"><div class="chat-title"><b>Assistant</b><span class="muted">${assistantActivity.statusWord({ hosted: true, platform: hostedIOS ? 'ios' : 'mac' })}</span></div><button class="ghost tiny" aria-label="Close assistant" onClick=${closePanel}><${Icon} name="close" /></button></div>
+    <div class="chat-list"><div class="assistant-setup"><b>${hostedIOS ? 'Ask for edits in Arya for iPhone, iPad & Mac' : 'Ask for edits in Arya for Mac, iPhone & iPad'}</b><p>The assistant cuts, titles, mixes and explains your project from a plain request. It runs in the Mac, iPhone and iPad apps and the local editor, not in this browser build.</p><div class="assistant-setup-actions">${hostedIOS ? html`<a class="button primary" href="https://apps.apple.com/app/arya-video-editor/id6826357116?pt=127784283&ct=web-editor-assistant&mt=8" target="_blank" rel="noopener noreferrer">Download on the App Store</a><a class="button ghost" href="https://editwitharya.app/download/#mac" target="_blank" rel="noopener noreferrer">Download for Mac</a>` : html`<a class="button primary" href="https://editwitharya.app/download/#mac" target="_blank" rel="noopener noreferrer">Download for Mac</a><a class="button ghost" href="/download/#mobile" target="_blank" rel="noopener noreferrer">Get for iPhone & iPad</a>`}</div><p class="assistant-setup-note">Editing here works without it. <a class="settings-link" href="https://editwitharya.app/install/#accounts" target="_blank" rel="noopener noreferrer">Run the editor locally</a></p></div></div>
     ${s.refs.length || text ? html`<div class="assistant-composer-card">
       <div class="refs">${s.refs.map(ref => html`<span class="chip">${ref.label}<button aria-label=${'Remove ' + ref.label} onClick=${() => set({ refs: s.refs.filter(item => item !== ref) })}><${Icon} name="close" size=${14} /></button></span>`)}</div>
       <textarea ref=${composer} aria-label="Ask Arya draft" value=${text} onInput=${e => setText(e.currentTarget.value)}></textarea>
@@ -660,12 +673,13 @@ export function ChatPanel() {
           ${showSignInNotice && !chatgptWaiting && ['failed', 'cancelled', 'expired'].includes(signInState) && chatgpt.attempt.message ? html`<p role="status">${chatgpt.attempt.message}</p>` : null}
           <div class="assistant-setup-actions">
             ${chatgptWaiting ? html`${chatgpt.attempt?.startURL ? html`<a class="button primary" href=${chatgpt.attempt.startURL} target="_blank" rel="noopener noreferrer">Open the sign-in page ↗</a>` : null}<button onClick=${chatgptTask(() => chatgptAccountAction('cancel'))}>Cancel sign-in</button>${needsRefresh ? refreshButton('') : null}`
+            : claudeNeedsSignIn ? html`${chatgptAction ? html`<button class="primary" disabled=${working} onClick=${chatgptTask(chatgptAction[1])}>${chatgptAction[0]}</button>` : html`<button class="primary" onClick=${() => openSettings()}>Sign in in Assistant settings</button>`}${refreshButton('')}`
             : needsRefresh ? refreshButton('primary')
             : chatgptAction ? html`<button class="primary" disabled=${working} onClick=${chatgptTask(chatgptAction[1])}>${chatgptAction[0]}</button>`
             : html`<button class="primary" onClick=${() => openSettings()}>Assistant settings</button>`}
-            ${needsRefresh && chatgptAction ? html`<button disabled=${working} onClick=${chatgptTask(chatgptAction[1])}>${chatgptAction[0]}</button>` : null}
+            ${needsRefresh && !claudeNeedsSignIn && !chatgptWaiting && chatgptAction ? html`<button disabled=${working} onClick=${chatgptTask(chatgptAction[1])}>${chatgptAction[0]}</button>` : null}
             ${chatgpt ? html`<button class="ghost settings-link" onClick=${() => openSettings(true)}>Other ways to connect</button>`
-            : needsRefresh ? html`<button class="ghost settings-link" onClick=${() => openSettings()}>Assistant settings</button>` : null}
+            : needsRefresh && !claudeNeedsSignIn ? html`<button class="ghost settings-link" onClick=${() => openSettings()}>Assistant settings</button>` : null}
           </div>
           <p class="assistant-setup-note">Editing works without an account.${text.trim() ? ' Your draft is kept.' : ''}</p>
         </section>` : null}

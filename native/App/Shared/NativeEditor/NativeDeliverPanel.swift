@@ -95,7 +95,7 @@ private struct NativeDeliveryHistoryView: View {
     /// website for optional tips. The occasional card after an export is `NativeSupportPromptCard`.
     @ViewBuilder private var supportLink: some View {
         #if os(iOS)
-        if !proStore.access.isPro {
+        if !proStore.isProOrCachedPro {
             Button { supportVisible = true } label: { Label("Arya Pro", systemImage: "sparkles") }
                 .font(.caption)
                 .accessibilityHint("4K, ProRes and HDR export. Editing and 1080p export stay free.")
@@ -221,8 +221,17 @@ struct NativeDeliverPanel: View {
          "gif": "Animated GIF", "png-seq": "PNG sequence", "audio-m4a": "Audio only, AAC (.m4a)", "audio-wav": "Audio only, WAV"][id] ?? id
     }
     private var hdr: [String: Any] { model.capabilities.dictionary("export").dictionary("hdr") }
-    private var hdrAvailable: Bool { hdr.flag("available") && (hdr["presets"] as? [String] ?? []).contains(preset) }
+    private var hdrPresets: [String] { hdr["presets"] as? [String] ?? [] }
+    private var hdrAvailable: Bool { hdr.flag("available") && hdrPresets.contains(preset) }
     private var hdrTransfers: [String] { hdr["transfers"] as? [String] ?? [] }
+    private var hdrCapable: Bool { hdr.flag("available") && !hdrTransfers.isEmpty && !hdrPresets.isEmpty }
+    private var hdrPreferredPreset: String? {
+        hdrPresets.first(where: { $0 == "hevc" && presets.contains($0) })
+            ?? hdrPresets.first(where: { presets.contains($0) })
+    }
+    private var defaultProResPreset: String? {
+        presets.first(where: { $0 == "prores-422" }) ?? presets.first(where: { $0.hasPrefix("prores-") })
+    }
     private var outputSize: (width: Int, height: Int)? {
         NativeExportDimensions.size(width: outputOverrides ? outputWidth : model.width, canvasWidth: model.width, canvasHeight: model.height)
     }
@@ -237,12 +246,29 @@ struct NativeDeliverPanel: View {
     /// the same rule, so this only explains the lock before the export starts.
     private var needsPro: Bool {
         #if os(iOS)
-        guard let size = outputSize, !proStore.access.isPro else { return false }
+        guard let size = outputSize, !proStore.isProOrCachedPro else { return false }
         return ProExportRule.requiresPro(width: Double(size.width), height: Double(size.height), preset: preset,
                                          hdr: hdrAvailable && hdrTransfers.contains(transfer) ? transfer : nil)
         #else
         return false
         #endif
+    }
+    private var canvasNeedsProSize: Bool {
+        #if os(iOS)
+        guard !proStore.isProOrCachedPro else { return false }
+        return ProExportRule.requiresPro(width: model.width, height: model.height, preset: "h264-high", hdr: nil)
+        #else
+        return false
+        #endif
+    }
+    private var proNoteText: String {
+        #if os(iOS)
+        if case .ready(let products) = proStore.catalog,
+           let trial = products.first(where: { $0.plan == .yearly })?.freeTrial {
+            return "Exports above 1080p, Apple ProRes and HDR are part of Arya Pro. Try free for \(trial) on the yearly plan, or unlock lifetime across iPhone, iPad and Mac. 1080p stays free."
+        }
+        #endif
+        return "Exports above 1080p, Apple ProRes and HDR require Arya Pro across iPhone, iPad and Mac. 1080p stays free."
     }
     private var proHighlight: ProFeature? {
         guard needsPro else { return nil }
@@ -270,26 +296,28 @@ struct NativeDeliverPanel: View {
     }
     private var proBadge: String {
         #if os(iOS)
-        return proStore.access.isPro ? "" : " · Pro"
+        return proStore.isProOrCachedPro ? "" : " · Pro"
         #else
         return ""
         #endif
     }
     /// Sets the largest output that fits inside `long` by `short`, keeping the composition aspect
     /// ratio. 1920 by 1080 is always free; 3840 by 2160 is 4K.
-    private func chooseSize(long: Double, short: Double) {
-        guard let width = ProExportRule.fittedWidth(canvasWidth: model.width, canvasHeight: model.height, longEdge: long, shortEdge: short) else { return }
+    @discardableResult
+    private func chooseSize(long: Double, short: Double) -> Bool {
+        guard let width = ProExportRule.fittedWidth(canvasWidth: model.width, canvasHeight: model.height, longEdge: long, shortEdge: short) else { return false }
         if !outputOverrides { outputFPS = model.fps }
         outputOverrides = true
         outputWidth = Double(width)
+        return true
     }
     private var sizeLabel: some View {
         Text("Size").font(NativeType.control).foregroundStyle(NativeEditorStyle.muted).fixedSize()
     }
     @ViewBuilder private var sizeChoices: some View {
-        Button("1080p") { chooseSize(long: 1920, short: 1080) }.accessibilityIdentifier("deliver.size.1080")
-        Button("4K" + proBadge) { chooseSize(long: 3840, short: 2160) }.accessibilityIdentifier("deliver.size.4k")
-        Button("Canvas") { outputOverrides = false }.accessibilityIdentifier("deliver.size.canvas")
+        Button("1080p") { _ = chooseSize(long: 1920, short: 1080) }.accessibilityIdentifier("deliver.size.1080")
+        Button("4K" + proBadge) { _ = chooseSize(long: 3840, short: 2160) }.accessibilityIdentifier("deliver.size.4k")
+        Button("Canvas" + (canvasNeedsProSize ? proBadge : "")) { outputOverrides = false }.accessibilityIdentifier("deliver.size.canvas")
     }
     private var activeRange: ClosedRange<Double>? {
         NativeExportDimensions.markedRange(project: model.project?.fields ?? [:], composition: model.composition, duration: model.duration)
@@ -307,6 +335,19 @@ struct NativeDeliverPanel: View {
                     Picker("Preset", selection: $preset) { ForEach(presets, id: \.self) { Text(Self.presetName($0) + ($0.hasPrefix("prores-") ? proBadge : "")).tag($0) } }
                         .labelsHidden()
                 } label: { Text("Preset").font(NativeType.control).foregroundStyle(NativeEditorStyle.muted) }
+                if let proresPreset = defaultProResPreset, !preset.hasPrefix("prores-") {
+                    HStack(spacing: 8) {
+                        Text("Apple ProRes 422 / HQ / 4444\(proBadge)")
+                            .font(.caption)
+                            .foregroundStyle(NativeEditorStyle.muted)
+                        Button("Use ProRes") { preset = proresPreset }
+                            .buttonStyle(.borderless)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NativeEditorStyle.accent)
+                            .accessibilityIdentifier("deliver.proresQuickPick")
+                    }
+                    .accessibilityIdentifier("deliver.proresHint")
+                }
                 if hdrAvailable {
                     LabeledContent {
                         Picker("Color delivery", selection: $transfer) {
@@ -317,6 +358,25 @@ struct NativeDeliverPanel: View {
                         .labelsHidden()
                     } label: { Text("Color delivery").font(NativeType.control).foregroundStyle(NativeEditorStyle.muted) }
                     if transfer != "sdr" { Text("10-bit Rec.2020. HDR playback requires a compatible display.").font(.caption).foregroundStyle(.secondary) }
+                } else if hdrCapable {
+                    LabeledContent {
+                        if let targetPreset = hdrPreferredPreset {
+                            Button("Switch to \(Self.presetName(targetPreset))") {
+                                preset = targetPreset
+                                if hdrTransfers.contains("pq") { transfer = "pq" }
+                                else if let first = hdrTransfers.first { transfer = first }
+                            }
+                            .buttonStyle(NativeSecondaryButtonStyle(height: NativeEditorStyle.compactControlHeight))
+                            .accessibilityIdentifier("deliver.hdrSwitch")
+                        } else {
+                            Text("SDR Rec.709").font(.caption).foregroundStyle(NativeEditorStyle.muted)
+                        }
+                    } label: { Text("Color delivery").font(NativeType.control).foregroundStyle(NativeEditorStyle.muted) }
+                    Text("HDR10 PQ / HLG\(proBadge) require HEVC or Apple ProRes.")
+                        .font(.caption)
+                        .foregroundStyle(NativeEditorStyle.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("deliver.hdrHint")
                 }
                 Text(model.project?.compositions.first(where: { $0.id == model.composition })?.name ?? "Main timeline").font(.subheadline.weight(.semibold))
                 LabeledContent {
@@ -353,8 +413,9 @@ struct NativeDeliverPanel: View {
                 if let size = outputSize { Text("\(size.width) × \(size.height) · \((outputOverrides ? outputFPS : model.fps).formatted()) fps").font(.caption).foregroundStyle(NativeEditorStyle.muted) }
                 if let outputError { Text(outputError).font(.caption).foregroundStyle(NativeEditorStyle.warning) }
                 if needsPro {
-                    Text("Exports above 1080p, Apple ProRes and HDR are part of Arya Pro. Try free for 1 week on the yearly plan, or unlock lifetime across iPhone, iPad and Mac. 1080p stays free.")
+                    Text(proNoteText)
                         .font(.caption).foregroundStyle(NativeEditorStyle.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("deliver.proNote")
                 }
                 if let blocked = NativeEditGuidance.exportBlocked(duration: model.duration, presetCount: presets.count) {
@@ -366,8 +427,11 @@ struct NativeDeliverPanel: View {
                     .accessibilityIdentifier("deliver.export")
                 if needsProOnlyForSize {
                     Button("Export 1080p free") {
-                        chooseSize(long: 1920, short: 1080)
-                        export()
+                        if chooseSize(long: 1920, short: 1080) {
+                            export()
+                        } else {
+                            model.status = "Could not fit this canvas to 1080p. Adjust the composition format or output size."
+                        }
                     }
                     .buttonStyle(NativeSecondaryButtonStyle(fill: true))
                     .disabled(starting || model.duration <= 0 || presets.isEmpty)
@@ -496,7 +560,12 @@ struct NativeDeliverPanel: View {
             .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
         }
         #endif
-        .onAppear { if !presets.contains(preset) { preset = presets.first ?? "h264-high" } }
+        .onAppear {
+            if !presets.contains(preset) { preset = presets.first ?? "h264-high" }
+            #if os(iOS)
+            Task { await proStore.load() }
+            #endif
+        }
         .onChange(of: presets) { _, values in if !values.contains(preset) { preset = values.first ?? "h264-high" } }
         .onChange(of: preset) { _, _ in if !hdrAvailable { transfer = "sdr" } }
         .onChange(of: hdrAvailable) { _, available in if !available { transfer = "sdr" } }

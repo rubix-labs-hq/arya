@@ -295,6 +295,12 @@ struct NativeAssistantPanel: View {
                     Button { showSettings() } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Assistant account settings")
                 }
+                if assistant.usesDirectAPISession && !assistant.chat.isEmpty && !assistant.isWorking {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("New chat") { assistant.startNewDirectChat() }
+                            .accessibilityLabel("Start a new chat")
+                    }
+                }
             }
         }
         .navigationBarTitleDisplayMode(inSheet ? .inline : .automatic)
@@ -390,6 +396,14 @@ struct NativeAssistantPanel: View {
                 Text(assistant.statusWord).font(.caption).foregroundStyle(NativeEditorStyle.muted).lineLimit(1)
             }.accessibilityElement(children: .combine)
             Spacer(minLength: 0)
+            if assistant.usesDirectAPISession && !assistant.chat.isEmpty && !assistant.isWorking {
+                Button { assistant.startNewDirectChat() } label: {
+                    Label("New chat", systemImage: "square.and.pencil")
+                }
+                .buttonStyle(NativeAssistantQuietButtonStyle())
+                .accessibilityLabel("Start a new chat")
+                .help("Clear this direct API conversation and start a fresh chat")
+            }
             Button { showSettings() } label: { Image(systemName: "gearshape") }
                 .accessibilityLabel("Assistant account settings").help("Assistant settings")
             if let close {
@@ -476,6 +490,19 @@ struct NativeAssistantPanel: View {
             if !assistant.configured && assistant.chat.isEmpty {
                 introBlock
                 setupCard.id("setup").modifier(latestSpan("setup"))
+            }
+            if assistant.configured && assistant.provider == "chatgpt" && assistant.routingMode == "manual", let modelsError = chatGPT.modelsError {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Could not refresh ChatGPT models", systemImage: "exclamationmark.triangle").font(.system(size: 11, weight: .semibold))
+                    Text(modelsError).font(.caption).foregroundStyle(NativeEditorStyle.muted).fixedSize(horizontal: false, vertical: true)
+                    Button { Task { await chatGPT.refreshModels() } } label: {
+                        Text(chatGPT.loadingModels ? "Checking models…" : "Retry model check")
+                    }
+                    .buttonStyle(NativeSecondaryButtonStyle(height: Self.touch ? 44 : 28))
+                    .disabled(chatGPT.loadingModels || assistant.isWorking)
+                }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                .background(NativeEditorStyle.background, in: RoundedRectangle(cornerRadius: 6))
+                .accessibilityElement(children: .contain)
             }
             if let diagnostic = assistant.localDiagnostic {
                 VStack(alignment: .leading, spacing: 5) {
@@ -696,8 +723,11 @@ struct NativeAssistantPanel: View {
     /// ChatGPT is the one-tap path when no other connection is set up. Otherwise the existing
     /// connection is fixed in Assistant settings.
     private var chatGPTPrimary: Bool {
-        // When the Keychain refused the read, the fix is Check again in Assistant settings, not a new sign-in.
-        NativeChatGPT.supported && !chatGPT.status.signedIn && chatGPT.status.storage != .unavailable
+        // When the Keychain refused or could not decode the saved entry, or Anthropic API is selected,
+        // keep that connection's own recovery flow instead of offering a new ChatGPT sign-in.
+        NativeChatGPT.supported && !chatGPT.status.signedIn
+            && chatGPT.status.storage != .unavailable && chatGPT.status.storage != .unreadable
+            && assistant.provider != "anthropic"
             && (assistant.provider == "chatgpt" || assistant.endpoint.isEmpty)
     }
 
@@ -713,25 +743,74 @@ struct NativeAssistantPanel: View {
     }
 
     private var chatGPTWaiting: Bool { chatGPT.status.phase == .waiting || chatGPT.status.phase == .exchanging }
+    private var showsChatGPTWaiting: Bool {
+        NativeChatGPT.supported && chatGPTWaiting && (chatGPTPrimary || assistant.provider == "chatgpt")
+    }
+    private var chatGPTNeedsPlan: Bool {
+        NativeChatGPT.supported && assistant.provider == "chatgpt" && assistant.routingMode == "manual"
+            && chatGPT.status.signedIn && !chatGPT.status.planUsage && !chatGPTWaiting
+    }
+    private var chatGPTModelsFailed: Bool {
+        NativeChatGPT.supported && assistant.provider == "chatgpt" && assistant.routingMode == "manual"
+            && chatGPT.status.signedIn && chatGPT.status.planUsage && chatGPT.modelsError != nil
+    }
+    private var chatGPTVaultRecovery: Bool {
+        NativeChatGPT.supported && assistant.provider == "chatgpt" && assistant.routingMode == "manual"
+            && (chatGPT.status.storage == .unavailable || chatGPT.status.storage == .unreadable)
+    }
 
     private var setupCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Set up Arya").font(.callout.weight(.semibold))
             Text(setupReason).font(.caption).foregroundStyle(NativeEditorStyle.muted).fixedSize(horizontal: false, vertical: true)
-            if chatGPTPrimary && chatGPTWaiting {
-                Label("Finish signing in on the ChatGPT page.", systemImage: "hourglass")
+            if showsChatGPTWaiting {
+                Label(chatGPT.status.phase == .exchanging ? "Finishing sign-in…" : "Finish signing in on the ChatGPT page.", systemImage: "hourglass")
                     .font(.caption).fixedSize(horizontal: false, vertical: true)
-            } else if chatGPTPrimary, [.failed, .cancelled, .expired].contains(chatGPT.status.phase), !chatGPT.status.message.isEmpty {
-                Text(chatGPT.status.message).font(.caption).foregroundStyle(NativeEditorStyle.muted).fixedSize(horizontal: false, vertical: true)
-            }
-            if chatGPTPrimary && !chatGPTWaiting {
-                Button { startChatGPT() } label: { Text(signingIn ? "Opening ChatGPT…" : "Continue with ChatGPT") }
+                if chatGPT.status.phase == .waiting {
+                    Button { reopenChatGPT() } label: { Text("Open sign-in page again") }
+                        .buttonStyle(NativePrimaryButtonStyle(fill: true)).disabled(signingIn || assistant.isWorking)
+                }
+                Button { cancelChatGPT() } label: { Text("Cancel sign-in") }
+                    .buttonStyle(NativeSecondaryButtonStyle(height: Self.touch ? 44 : 30)).disabled(signingIn)
+                Button { showSettings() } label: { Text("Assistant settings") }
+                    .buttonStyle(NativeAssistantQuietButtonStyle())
+            } else if chatGPTNeedsPlan {
+                Button { startChatGPT(account: chatGPT.status.active, enablePlan: true) } label: {
+                    Text(signingIn ? "Opening ChatGPT…" : "Turn on ChatGPT plan usage")
+                }
+                .buttonStyle(NativePrimaryButtonStyle(fill: true)).disabled(signingIn || assistant.isWorking)
+                Button { showSettings() } label: { Text("Assistant settings") }
+                    .buttonStyle(NativeAssistantQuietButtonStyle())
+            } else if chatGPTModelsFailed, let modelsError = chatGPT.modelsError {
+                Text(modelsError).font(.caption).foregroundStyle(NativeEditorStyle.error).fixedSize(horizontal: false, vertical: true)
+                Button { Task { await chatGPT.refreshModels() } } label: {
+                    Text(chatGPT.loadingModels ? "Checking models…" : "Retry model check")
+                }
+                .buttonStyle(NativePrimaryButtonStyle(fill: true)).disabled(chatGPT.loadingModels || assistant.isWorking)
+                Button { showSettings() } label: { Text("Assistant settings") }
+                    .buttonStyle(NativeAssistantQuietButtonStyle())
+            } else if chatGPTVaultRecovery {
+                if chatGPT.status.storage == .unreadable {
+                    Text("The saved ChatGPT sign-in in Keychain could not be decoded. Check again after unlocking this device, or sign in again in Assistant settings to replace it.")
+                        .font(.caption).foregroundStyle(NativeEditorStyle.muted).fixedSize(horizontal: false, vertical: true)
+                }
+                Button { Task { await chatGPT.load(userInitiated: true) } } label: { Text("Check saved sign-in") }
                     .buttonStyle(NativePrimaryButtonStyle(fill: true)).disabled(signingIn || assistant.isWorking)
-                Button { showSettings() } label: { Text("Other ways to connect") }
+                Button { showSettings() } label: { Text("Assistant settings") }
                     .buttonStyle(NativeAssistantQuietButtonStyle())
             } else {
-                Button { showSettings() } label: { Text("Assistant settings") }
-                    .buttonStyle(NativePrimaryButtonStyle(fill: true))
+                if chatGPTPrimary, [.failed, .cancelled, .expired].contains(chatGPT.status.phase), !chatGPT.status.message.isEmpty {
+                    Text(chatGPT.status.message).font(.caption).foregroundStyle(NativeEditorStyle.muted).fixedSize(horizontal: false, vertical: true)
+                }
+                if chatGPTPrimary {
+                    Button { startChatGPT() } label: { Text(signingIn ? "Opening ChatGPT…" : "Continue with ChatGPT") }
+                        .buttonStyle(NativePrimaryButtonStyle(fill: true)).disabled(signingIn || assistant.isWorking)
+                    Button { showSettings() } label: { Text("Other ways to connect") }
+                        .buttonStyle(NativeAssistantQuietButtonStyle())
+                } else {
+                    Button { showSettings() } label: { Text("Assistant settings") }
+                        .buttonStyle(NativePrimaryButtonStyle(fill: true))
+                }
             }
             if let setupNotice {
                 Text(setupNotice).font(.caption).foregroundStyle(NativeEditorStyle.error).fixedSize(horizontal: false, vertical: true)
@@ -746,18 +825,43 @@ struct NativeAssistantPanel: View {
         .accessibilityElement(children: .contain).accessibilityLabel("Assistant setup")
     }
 
-    /// The same sign-in Assistant settings starts. Waiting, reopening the page and cancelling stay there.
-    private func startChatGPT() {
+    /// The same sign-in Assistant settings starts, including reopening or cancelling directly in the panel.
+    private func startChatGPT(account id: String? = nil, enablePlan: Bool = false) {
         guard !signingIn, !assistant.isWorking else { return }
         signingIn = true; setupNotice = nil
         Task { @MainActor in
             assistant.beginChatGPTChoice()
             do {
-                if !(try await chatGPT.signIn()) { setupNotice = "Arya could not open the sign-in page. Try again from Assistant settings." }
+                if !(try await chatGPT.signIn(account: id, enablePlan: enablePlan)) {
+                    setupNotice = "Arya could not open the sign-in page. Use Open sign-in page again."
+                }
             } catch {
                 assistant.abandonChatGPTChoice()
                 setupNotice = error.localizedDescription
             }
+            signingIn = false
+        }
+    }
+
+    private func reopenChatGPT() {
+        guard !signingIn else { return }
+        signingIn = true; setupNotice = nil
+        Task { @MainActor in
+            if !(await chatGPT.service.reopenSignInPage()), await chatGPT.service.status().phase == .waiting {
+                setupNotice = "Arya could not open the sign-in page. Cancel sign-in and try again."
+            }
+            await chatGPT.sync()
+            signingIn = false
+        }
+    }
+
+    private func cancelChatGPT() {
+        guard !signingIn else { return }
+        signingIn = true; setupNotice = nil
+        Task { @MainActor in
+            _ = await chatGPT.service.cancelSignIn()
+            await chatGPT.sync()
+            assistant.abandonChatGPTChoice()
             signingIn = false
         }
     }
@@ -848,12 +952,12 @@ struct NativeAssistantPanel: View {
         if let proposal = assistant.proposal {
             NativeAssistantPreviewCard(proposal: proposal, stale: assistant.proposalStale || proposal.baseVersion != model.version, running: assistant.isWorking,
                                        newRequest: assistant.isWorking && proposal.runID != assistant.currentRunID,
-                                       apply: { Task { await assistant.applyProposal() } }, discard: { assistant.discardProposal() }).id("preview")
+                                       apply: { assistant.startApplyProposal() }, discard: { assistant.discardProposal() }).id("preview")
                 .modifier(latestSpan("preview"))
                 .transition(NativeMotion.rise(reduceMotion: reduceMotion))
         }
         if let applying = assistant.applyingProposal {
-            NativeAssistantApplyingCard(applying: applying, dismiss: { assistant.dismissApplyFailure() })
+            NativeAssistantApplyingCard(applying: applying, stop: { assistant.cancelApplyProposal() }, dismiss: { assistant.dismissApplyFailure() })
                 .transition(.opacity)
         }
         // A run the card has undone and the project then moved past needs no note: its Redo is gone, as in the editor.
@@ -1268,6 +1372,10 @@ struct NativeAssistantPanel: View {
                 if model.lookReference != nil {
                     Button("Remove look reference", systemImage: "photo") { model.lookReference = nil }
                 }
+                if assistant.usesDirectAPISession && !assistant.chat.isEmpty {
+                    Button("New chat", systemImage: "square.and.pencil") { assistant.startNewDirectChat() }
+                        .disabled(assistant.isWorking)
+                }
             }
         } label: {
             Image(systemName: "plus").font(.system(size: 13, weight: .medium)).foregroundStyle(NativeEditorStyle.text)
@@ -1460,9 +1568,11 @@ struct NativeAssistantPanel: View {
                 }
                 Divider()
                 Button("Accounts and Auto model pool…") { showSettings() }
-                Button(assistant.checking ? "Checking accounts…" : "Retry account and model check") {
+                Button(assistant.checking || chatGPT.loadingModels ? "Checking accounts…" : "Retry account and model check") {
                     Task { await refreshAccountsIfIdle(userInitiated: true) }
-                }.disabled(assistant.checking || assistant.endpoint.isEmpty)
+                }.disabled(assistant.provider == "chatgpt" && assistant.routingMode == "manual"
+                           ? (chatGPT.loadingModels || (!chatGPT.status.planUsage && ![.unavailable, .unreadable, .unchecked].contains(chatGPT.status.storage)))
+                           : (assistant.checking || assistant.endpoint.isEmpty))
             } label: {
                 HStack(spacing: 6) {
                     // A narrow touch row gives the width to the name, which already says Auto or the provider.
@@ -1507,7 +1617,16 @@ struct NativeAssistantPanel: View {
     }
 
     private func refreshAccountsIfIdle(userInitiated: Bool = false) async {
-        guard !assistant.isWorking, !assistant.checking, !assistant.endpoint.isEmpty, !Task.isCancelled else { return }
+        guard !assistant.isWorking, !Task.isCancelled else { return }
+        if assistant.provider == "chatgpt" && assistant.routingMode == "manual" {
+            if userInitiated, [.unavailable, .unreadable, .unchecked].contains(chatGPT.status.storage) {
+                await chatGPT.load(userInitiated: true)
+            }
+            if chatGPT.status.planUsage {
+                await chatGPT.refreshModels()
+            }
+        }
+        guard !assistant.checking, !assistant.endpoint.isEmpty, !Task.isCancelled else { return }
         #if os(macOS)
         if userInitiated { await assistant.checkSavedConnection() }
         else { await assistant.refreshStatus(refresh: true) }
@@ -2017,6 +2136,7 @@ private struct NativeAssistantPreviewCard: View {
 /// A preview being applied, step by step, or the step that stopped it.
 private struct NativeAssistantApplyingCard: View {
     let applying: NativeAssistantApplying
+    let stop: () -> Void
     let dismiss: () -> Void
 
     var body: some View {
@@ -2030,6 +2150,10 @@ private struct NativeAssistantApplyingCard: View {
                 }
                 Text("Wait for it to finish before editing: a change to the project now stops this step before its result lands.")
                     .font(.caption).foregroundStyle(NativeEditorStyle.muted).fixedSize(horizontal: false, vertical: true)
+                Button(action: stop) { Label("Stop", systemImage: "stop.fill") }
+                    .buttonStyle(NativeSecondaryButtonStyle(height: NativeAssistantCardMetrics.touch ? 44 : 30))
+                    .accessibilityLabel("Stop applying preview")
+                    .accessibilityIdentifier("editor.assistant.stopApplyingPreview")
             } else {
                 Text(applying.error).font(.caption).foregroundStyle(NativeEditorStyle.error).fixedSize(horizontal: false, vertical: true)
                 Text("Edits made before the failure stay in the project. Use Undo to remove them together.").font(.caption).foregroundStyle(NativeEditorStyle.muted)

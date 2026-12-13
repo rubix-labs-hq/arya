@@ -3,13 +3,17 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DISPLAY_SPECS, LEGIBILITY_BUDGET, SLOTS, validateSlot } from './config.mjs';
+import { verifyPngInfo } from './render.mjs';
 import { REPO_ROOT, renderSearchTilePreviewHtml, renderSlideHtml } from './template.mjs';
 
 test('display specs match Apple App Store Connect dimensions and legibility floors', () => {
   assert.deepEqual([DISPLAY_SPECS['ios-6.7'].width, DISPLAY_SPECS['ios-6.7'].height], [1290, 2796]);
   assert.deepEqual([DISPLAY_SPECS['ios-6.9'].width, DISPLAY_SPECS['ios-6.9'].height], [1320, 2868]);
+  assert.deepEqual([DISPLAY_SPECS['ipad-13'].width, DISPLAY_SPECS['ipad-13'].height], [2064, 2752]);
   assert.deepEqual([DISPLAY_SPECS.macos.width, DISPLAY_SPECS.macos.height], [2880, 1800]);
   assert.equal(DISPLAY_SPECS.macos.headlinePx, 136);
+  assert.ok(DISPLAY_SPECS.macos.eyebrowPx >= 36, 'macOS eyebrow stays legible at thumbnail scale');
+  assert.ok(DISPLAY_SPECS.macos.proofPx >= 40, 'macOS proof strip stays legible at thumbnail scale');
   for (const spec of Object.values(DISPLAY_SPECS)) {
     assert.ok(spec.headlinePx / spec.width >= spec.minHeadlineRatio, `${spec.id} meets headline ratio`);
   }
@@ -83,5 +87,26 @@ test('template generator emits self-contained HTML without decorative nav clutte
   assert.match(preview, /Arya App Store Search Tile Verification/);
   assert.match(preview, /1290×2796 assets/);
   assert.match(preview, /2880×1800 assets/);
+  const subtitles = [...preview.matchAll(/<div class="store-meta">\s*<h2>[^<]+<\/h2>\s*<p>([^<]+)<\/p>/g)]
+    .map(([, raw]) => raw.replace(/&amp;/g, '&'));
+  assert.equal(subtitles.length, 2);
+  for (const subtitle of subtitles) {
+    assert.ok(subtitle.length <= 30, `App Store subtitle exceeds 30 chars (${subtitle.length}): ${subtitle}`);
+  }
   assert.equal(LEGIBILITY_BUDGET.maxHeadlineLines, 2);
+});
+
+test('verifyPngInfo enforces opaque RGB (colorType=2) when stripAlpha is enabled', () => {
+  assert.deepEqual(
+    verifyPngInfo({ width: 1290, height: 2796, colorType: 2 }, { width: 1290, height: 2796, stripAlpha: true }),
+    { width: 1290, height: 2796, colorType: 2 },
+  );
+  assert.throws(
+    () => verifyPngInfo({ width: 1290, height: 2796, colorType: 6 }, { width: 1290, height: 2796, stripAlpha: true }),
+    /colorType=2/,
+  );
+  assert.deepEqual(
+    verifyPngInfo({ width: 1290, height: 2796, colorType: 6 }, { width: 1290, height: 2796, stripAlpha: false }),
+    { width: 1290, height: 2796, colorType: 6 },
+  );
 });

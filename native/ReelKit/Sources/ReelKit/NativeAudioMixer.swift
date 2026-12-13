@@ -19,7 +19,7 @@ public enum NativeAudioMixer {
     static func estimatedMemoryBytes(plan: JSON, additionalBytes: UInt64 = 0) throws -> UInt64 {
         let graph=(try JSON.parse(plan.text) as? [String:Any]) ?? [:]
         let from=graph["from"] as? Double ?? 0,to=graph["to"] as? Double ?? 0,rate=graph["rate"] as? Int ?? 48000
-        guard from.isFinite,to.isFinite,to>from,(8000...192000).contains(rate),to-from<=3600,ceil((to-from)*Double(rate))<=172_800_000 else { throw ReelBackend.APIError("The native offline audio range must be non-empty and under one hour.") }
+        guard from.isFinite,to.isFinite,from>=0,from<=86_400,to>from,(8000...192000).contains(rate),to-from<=3600,ceil((to-from)*Double(rate))<=172_800_000 else { throw ReelBackend.APIError("The native offline audio range must be non-empty and under one hour.") }
         try validateAutomation(graph)
         var ranges:[String:(Double,Double)]=[:],depth=0,effectBytes=0.0
         let frames = ceil((to-from)*Double(rate))
@@ -92,10 +92,11 @@ public enum NativeAudioMixer {
     private static func renderResult(plan: JSON, folder: ProjectFolder, meterRange: Range<Int>?) async throws -> RenderWithMetersResult {
         try Task.checkCancellation()
         try validate(plan: plan)
-        guard let graph = try JSON.parse(plan.text) as? [String: Any], let from = graph["from"] as? Double, let to = graph["to"] as? Double, to > from else { throw ReelBackend.APIError("The audio plan has no range.") }
+        guard let graph = try JSON.parse(plan.text) as? [String: Any], let from = graph["from"] as? Double, let to = graph["to"] as? Double, from.isFinite, to.isFinite, from >= 0, from <= 86_400, to > from else { throw ReelBackend.APIError("The audio plan has no range.") }
         let rate = graph["rate"] as? Int ?? 48000
-        let count = Int(ceil((to-from)*Double(rate)))
-        guard count > 0, count <= 172_800_000 else { throw ReelBackend.APIError("The offline audio mix range must be under one hour.") }
+        let rawCount = ceil((to - from) * Double(rate))
+        guard rawCount.isFinite, rawCount >= 1, rawCount <= 172_800_000 else { throw ReelBackend.APIError("The offline audio mix range must be under one hour.") }
+        let count = Int(rawCount)
         var sources: [String: NativeAudioProcessing.PCM] = [:]
         func collect(_ buses: [[String: Any]], into out: inout [String: (Double, Double)]) {
             for bus in buses { for item in bus["items"] as? [[String: Any]] ?? [] {
@@ -184,9 +185,11 @@ private struct MixCurve {
     func at(_ time: Double) -> Double {
         if let constant { return constant }
         guard !values.isEmpty else { return 0 }
-        let p = max(0, min(Double(values.count-1), (time-from)/step))
-        let i = Int(p), f = p-Double(i)
-        return values[i] + (values[min(values.count-1,i+1)]-values[i])*f
+        let raw = (time - from) / step
+        let p = raw.isFinite ? max(0.0, min(Double(values.count - 1), raw)) : 0.0
+        let i = Int(p), f = p - Double(i)
+        let sample = values[i] + (values[min(values.count - 1, i + 1)] - values[i]) * f
+        return sample.isFinite ? sample : 0
     }
 }
 
@@ -210,14 +213,23 @@ private struct MixContext {
                     let start = item["from"] as? Double ?? from, end = item["to"] as? Double ?? from
                     // A reversed leaf starts at its latest source second and reads backwards.
                     let sourceIn = item["sourceIn"] as? Double ?? 0, speed = (item["speed"] as? Double ?? 1) * (item["reverse"] as? Bool == true ? -1 : 1)
-                    guard source.count > 0 else { continue }
-                    let a = max(0, Int(ceil((start-from)*Double(rate)))), b = min(count, Int(ceil((end-from)*Double(rate))))
+                    guard source.count > 0, start.isFinite, end.isFinite, sourceIn.isFinite, speed.isFinite else { continue }
+                    let rawA = ceil((start - from) * Double(rate))
+                    let rawB = ceil((end - from) * Double(rate))
+                    let a = Int(min(Double(count), max(0.0, rawA.isFinite ? rawA : 0.0)))
+                    let b = Int(min(Double(count), max(0.0, rawB.isFinite ? rawB : 0.0)))
                     if b > a { for i in a..<b {
                         if i % 8192 == 0 { try Task.checkCancellation() }
-                        let p = (sourceIn - (sourceOffsets[src] ?? 0) + (time(i)-start)*speed)*Double(rate)
-                        guard p.isFinite, p >= 0, p < Double(source.count) else { continue }
-                        let k = Int(floor(p)), f = Float(p-Double(k))
-                        for ch in 0..<2 { let data = source.channels[min(ch,source.channels.count-1)]; signal[ch][i] = data[k] + (data[min(k+1,data.count-1)]-data[k])*f }
+                        let p = (sourceIn - (sourceOffsets[src] ?? 0) + (time(i) - start) * speed) * Double(rate)
+                        guard p.isFinite, p >= 0, p <= Double(source.count) else { continue }
+                        if p == Double(source.count) {
+                            guard speed < 0 else { continue }
+                            let last = source.count - 1
+                            for ch in 0..<2 { let data = source.channels[min(ch, source.channels.count - 1)]; signal[ch][i] = data[last] }
+                            continue
+                        }
+                        let k = min(source.count - 1, Int(floor(p))), f = Float(p - Double(k))
+                        for ch in 0..<2 { let data = source.channels[min(ch, source.channels.count - 1)]; signal[ch][i] = data[k] + (data[min(k + 1, data.count - 1)] - data[k]) * f }
                     } }
                 }
                 try effects(&signal, item["chain"] as? [[String: Any]] ?? [])
@@ -235,10 +247,12 @@ private struct MixContext {
 
     func volumePan(_ audio: inout [[Float]], gain: Double, pan: Double) { for i in 0..<count { applyPan(&audio,i,gain,pan) } }
     func applyPan(_ audio: inout [[Float]], _ i: Int, _ gain: Double, _ position: Double) {
-        let pan = max(-1,min(1,position)), l = Double(audio[0][i]), r = Double(audio[1][i])
+        let safeGain = gain.isFinite ? max(0, min(1000, gain)) : 0
+        let pan = position.isFinite ? max(-1, min(1, position)) : 0
+        let l = Double(audio[0][i]), r = Double(audio[1][i])
         // StereoPannerNode preserves both inputs at center, then folds the opposite input.
-        if pan <= 0 { let a = (pan+1)*Double.pi/2; audio[0][i] = Float((l+r*cos(a))*gain); audio[1][i] = Float(r*sin(a)*gain) }
-        else { let a = pan*Double.pi/2; audio[0][i] = Float(l*cos(a)*gain); audio[1][i] = Float((r+l*sin(a))*gain) }
+        if pan <= 0 { let a = (pan + 1) * Double.pi / 2; audio[0][i] = Float((l + r * cos(a)) * safeGain); audio[1][i] = Float(r * sin(a) * safeGain) }
+        else { let a = pan * Double.pi / 2; audio[0][i] = Float(l * cos(a) * safeGain); audio[1][i] = Float((r + l * sin(a)) * safeGain) }
     }
 
     func effects(_ audio: inout [[Float]], _ chain: [[String: Any]]) throws {
@@ -249,12 +263,16 @@ private struct MixContext {
             func at(_ key: String, _ time: Double, _ fallback: Double) -> Double {
                 sampled[key]?.at(time) ?? (p[key] as? NSNumber)?.doubleValue ?? fallback
             }
-            func value(_ key: String, _ i: Int, _ fallback: Double) -> Double { at(key, time(i), fallback) }
+            func value(_ key: String, _ i: Int, _ fallback: Double) -> Double {
+                let raw = at(key, time(i), fallback)
+                return raw.isFinite ? raw : fallback
+            }
             switch type {
             case "gain":
                 for i in 0..<count {
                     if i % 8192 == 0 { try Task.checkCancellation() }
-                    let g = Float(pow(10, value("gain", i, 0) / 20))
+                    let db = max(-120.0, min(60.0, value("gain", i, 0)))
+                    let g = Float(pow(10, db / 20))
                     audio[0][i] *= g; audio[1][i] *= g
                 }
             case "eq":
@@ -281,39 +299,53 @@ private struct MixContext {
                     }
                 }
             case "compressor", "deesser", "gate":
-                var reduction = 0.0, envelope = 0.0, opened = false, hold = 0, gateDB = value("range",0,-60)
-                var hp = (0..<2).map { _ in Biquad.make("highpass",fs:Double(rate),freq:value("lo",0,4000)) }
-                var lp = (0..<2).map { _ in Biquad.make("lowpass",fs:Double(rate),freq:value("hi",0,9000)) }
+                var reduction = 0.0, envelope = 0.0, opened = false, hold = 0
+                var gateDB = max(-120.0, -abs(value("range", 0, -60)))
+                let initLo = max(20.0, min(Double(rate) * 0.45, value("lo", 0, 4000)))
+                let initHi = max(initLo * 1.2, value("hi", 0, 9000))
+                var hp = (0..<2).map { _ in Biquad.make("highpass", fs: Double(rate), freq: initLo) }
+                var lp = (0..<2).map { _ in Biquad.make("lowpass", fs: Double(rate), freq: initHi) }
                 for i in 0..<count {
                     if i % 8192 == 0 { try Task.checkCancellation() }
                     if type == "deesser", i % 128 == 0 {
-                        let highpass = Biquad.make("highpass", fs: Double(rate), freq: value("lo", i, 4000))
-                        let lowpass = Biquad.make("lowpass", fs: Double(rate), freq: value("hi", i, 9000))
+                        let lo = max(20.0, min(Double(rate) * 0.45, value("lo", i, 4000)))
+                        let hi = max(lo * 1.2, value("hi", i, 9000))
+                        let highpass = Biquad.make("highpass", fs: Double(rate), freq: lo)
+                        let lowpass = Biquad.make("lowpass", fs: Double(rate), freq: hi)
                         for ch in 0..<2 { hp[ch].set(highpass); lp[ch].set(lowpass) }
                     }
-                    var level = max(abs(Double(audio[0][i])),abs(Double(audio[1][i])))
-                    if type == "deesser" { level = max(abs(lp[0].next(hp[0].next(Double(audio[0][i])))),abs(lp[1].next(hp[1].next(Double(audio[1][i]))))) }
-                    let threshold = value("threshold",i,type == "gate" ? -45 : type == "deesser" ? -30 : -18)
-                    let attack = max(0.1,value("attack",i,type == "compressor" ? 10 : 1)), release = max(1,value("release",i,type == "deesser" ? 60 : 150))
+                    var level = max(abs(Double(audio[0][i])), abs(Double(audio[1][i])))
+                    if type == "deesser" { level = max(abs(lp[0].next(hp[0].next(Double(audio[0][i])))), abs(lp[1].next(hp[1].next(Double(audio[1][i]))))) }
+                    let threshold = max(-120.0, min(24.0, value("threshold", i, type == "gate" ? -45 : type == "deesser" ? -30 : -18)))
+                    let attack = max(0.1, min(5000.0, value("attack", i, type == "compressor" ? 10 : 1)))
+                    let release = max(1.0, min(10000.0, value("release", i, type == "deesser" ? 60 : 150)))
                     var g: Double
                     if type == "gate" {
-                        let range = -abs(value("range",i,-60))
-                        envelope = level > envelope ? level : envelope*exp(-1/(0.01*Double(rate)))
-                        if envelope >= pow(10,threshold/20) { opened = true; hold = Int(value("hold",i,50)/1000*Double(rate)) }
-                        else if envelope < pow(10,(threshold-4)/20) { if hold > 0 { hold -= 1 } else { opened = false } }
-                        let target = opened ? 0 : range, span = max(1,-range)
-                        gateDB = gateDB < target ? min(target,gateDB+span/(attack/1000*Double(rate))) : max(target,gateDB-span/(release/1000*Double(rate)))
-                        g = pow(10,gateDB/20)
+                        let range = max(-120.0, -abs(value("range", i, -60)))
+                        envelope = level > envelope ? level : envelope * exp(-1 / (0.01 * Double(rate)))
+                        if envelope >= pow(10, threshold / 20) {
+                            opened = true
+                            let clampedHoldMS = max(0.0, min(10_000.0, value("hold", i, 50)))
+                            hold = Int((clampedHoldMS / 1000.0 * Double(rate)).rounded())
+                        }
+                        else if envelope < pow(10, (threshold - 4) / 20) { if hold > 0 { hold -= 1 } else { opened = false } }
+                        let target = opened ? 0 : range, span = max(1, -range)
+                        gateDB = gateDB < target ? min(target, gateDB + span / (attack / 1000 * Double(rate))) : max(target, gateDB - span / (release / 1000 * Double(rate)))
+                        g = pow(10, gateDB / 20)
                     } else {
-                        let ratio = max(1,value("ratio",i,type == "deesser" ? 4 : 3)), knee = max(0,type == "deesser" ? 2 : value("knee",i,6)), over = 20*log10(level+1e-12)-threshold
-                        var target = over > 0 ? over/ratio-over : 0
-                        if knee > 0, 2*abs(over) <= knee { target = (1/ratio-1)*pow(over+knee/2,2)/(2*knee) }
-                        if type == "deesser" { target = max(-abs(value("range",i,12)),target) }
-                        let a = exp(-1/((target < reduction ? attack : release)/1000*Double(rate)))
-                        reduction = a*reduction+(1-a)*target
-                        g = pow(10,(reduction+(type == "deesser" ? 0 : value("makeup",i,0)))/20)
+                        let ratio = max(1.0, min(100.0, value("ratio", i, type == "deesser" ? 4 : 3)))
+                        let knee = max(0.0, min(40.0, type == "deesser" ? 2 : value("knee", i, 6)))
+                        let over = 20 * log10(level + 1e-12) - threshold
+                        var target = over > 0 ? over / ratio - over : 0
+                        if knee > 0, 2 * abs(over) <= knee { target = (1 / ratio - 1) * pow(over + knee / 2, 2) / (2 * knee) }
+                        if type == "deesser" { target = max(-min(120.0, abs(value("range", i, 12))), target) }
+                        let a = exp(-1 / ((target < reduction ? attack : release) / 1000 * Double(rate)))
+                        reduction = a * reduction + (1 - a) * target
+                        let makeup = type == "deesser" ? 0 : max(-60.0, min(60.0, value("makeup", i, 0)))
+                        g = pow(10, max(-120.0, min(60.0, reduction + makeup)) / 20)
                     }
-                    audio[0][i] *= Float(g); audio[1][i] *= Float(g)
+                    let safeG = g.isFinite ? Float(g) : 0
+                    audio[0][i] *= safeG; audio[1][i] *= safeG
                 }
             case "limiter":
                 if curves.isEmpty {
@@ -327,12 +359,15 @@ private struct MixContext {
                 var history = zero()
                 for i in 0..<count {
                     if i % 8192 == 0 { try Task.checkCancellation() }
-                    let delay = max(1,min(Double(rate)*2.5,value("time",i,350)/1000*Double(rate))), read = Double(i)-delay
-                    let k = Int(floor(read)), f = Float(read-Double(k)), feedback = Float(max(0,min(0.95,value("feedback",i,0.35)))), mix = Float(max(0,min(1,value("mix",i,0.25))))
+                    let delayMS = max(0.0, min(2500.0, value("time", i, 350)))
+                    let delay = max(1.0, min(Double(rate) * 2.5, delayMS / 1000 * Double(rate))), read = Double(i) - delay
+                    let k = Int(floor(read)), f = Float(read - Double(k))
+                    let feedback = Float(max(0.0, min(0.95, value("feedback", i, 0.35))))
+                    let mix = Float(max(0.0, min(1.0, value("mix", i, 0.25))))
                     for ch in 0..<2 {
-                        let wet: Float = k >= 0 ? history[ch][k] + (history[ch][min(i,k+1)]-history[ch][k])*f : 0
-                        history[ch][i] = audio[ch][i]+wet*feedback
-                        audio[ch][i] = audio[ch][i]*(1-mix)+wet*mix
+                        let wet: Float = k >= 0 ? history[ch][k] + (history[ch][min(i, k + 1)] - history[ch][k]) * f : 0
+                        history[ch][i] = audio[ch][i] + wet * feedback
+                        audio[ch][i] = audio[ch][i] * (1 - mix) + wet * mix
                     }
                 }
             case "reverb":

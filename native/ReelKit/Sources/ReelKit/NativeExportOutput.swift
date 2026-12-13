@@ -81,6 +81,56 @@ final class NativeExportOutput: @unchecked Sendable {
         guard directories.allSatisfy(matches), matches(stage), try folder.output(destination.path).path == destination.path else { throw ReelBackend.APIError("The export output folder changed. Its files were preserved.") }
     }
 
+    static func publishExclusive(
+        stageFD: Int32,
+        source: String,
+        parentFD: Int32,
+        destination: String,
+        isDirectory: Bool,
+        validateBeforeFallback: () throws -> Void = {},
+        renameExcl: (Int32, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>, UInt32) -> Int32 = { Darwin.renameatx_np($0, $1, $2, $3, $4) }
+    ) throws {
+        // RENAME_EXCL refuses every existing leaf, including an empty file or dangling link.
+        let exclResult = source.withCString { src in
+            destination.withCString { dst in renameExcl(stageFD, src, parentFD, dst, UInt32(RENAME_EXCL)) }
+        }
+        if exclResult == 0 { return }
+        let code = errno
+        if code == EEXIST { throw ReelBackend.APIError("The output appeared during export. It was preserved. Choose another name.") }
+        guard code == ENOTSUP || code == EOPNOTSUPP else { errno = code; throw Self.posix() }
+        // ExFAT/SMB volumes may not support RENAME_EXCL.
+        if !isDirectory {
+            let linkResult = source.withCString { src in
+                destination.withCString { dst in Darwin.linkat(stageFD, src, parentFD, dst, 0) }
+            }
+            if linkResult == 0 {
+                _ = source.withCString { Darwin.unlinkat(stageFD, $0, 0) }
+                return
+            }
+            let linkCode = errno
+            if linkCode == EEXIST { throw ReelBackend.APIError("The output appeared during export. It was preserved. Choose another name.") }
+            guard linkCode == ENOTSUP || linkCode == EOPNOTSUPP else { errno = linkCode; throw Self.posix() }
+        }
+        // Directory outputs (png-seq) and volumes without hard links (ExFAT): re-verify absence then rename.
+        try validateBeforeFallback()
+        var existing = Darwin.stat()
+        let statResult = destination.withCString { Darwin.fstatat(parentFD, $0, &existing, AT_SYMLINK_NOFOLLOW) }
+        if statResult == 0 { throw ReelBackend.APIError("The output appeared during export. It was preserved. Choose another name.") }
+        let statCode = errno
+        guard statCode == ENOENT else { errno = statCode; throw Self.posix() }
+        let renameResult = source.withCString { src in
+            destination.withCString { dst in Darwin.renameat(stageFD, src, parentFD, dst) }
+        }
+        guard renameResult == 0 else {
+            let renameCode = errno
+            if renameCode == EEXIST || renameCode == ENOTEMPTY {
+                throw ReelBackend.APIError("The output appeared during export. It was preserved. Choose another name.")
+            }
+            errno = renameCode
+            throw Self.posix()
+        }
+    }
+
     func publish() throws -> URL {
         try Task.checkCancellation()
         try validateDirectories()
@@ -88,11 +138,15 @@ final class NativeExportOutput: @unchecked Sendable {
         var info = Darwin.stat()
         guard Darwin.fstatat(stage.fd, "output.part", &info, AT_SYMLINK_NOFOLLOW) == 0,
               (info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1 && info.st_size > 0) || info.st_mode & S_IFMT == S_IFDIR else { throw ReelBackend.APIError("The owned export output is missing or invalid.") }
-        // RENAME_EXCL refuses every existing leaf, including an empty file or dangling link.
-        guard destination.lastPathComponent.withCString({ Darwin.renameatx_np(stage.fd, "output.part", parent.fd, $0, UInt32(RENAME_EXCL)) }) == 0 else {
-            if errno == EEXIST { throw ReelBackend.APIError("The output appeared during export. It was preserved. Choose another name.") }
-            throw Self.posix()
-        }
+        let isDirectory = (info.st_mode & S_IFMT) == S_IFDIR
+        try Self.publishExclusive(
+            stageFD: stage.fd,
+            source: "output.part",
+            parentFD: parent.fd,
+            destination: destination.lastPathComponent,
+            isDirectory: isDirectory,
+            validateBeforeFallback: { try self.validateDirectories() }
+        )
         try validateDirectories()
         return destination
     }

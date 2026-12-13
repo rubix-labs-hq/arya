@@ -4,6 +4,7 @@ const Stripe = require('stripe');
 // Signature verification needs no Stripe API credential and makes no API calls.
 const stripe = new Stripe('signature-verification-only');
 const MAX_BODY_BYTES = 512 * 1024;
+const MAX_SIGNATURE_BYTES = 1024;
 const supported = new Set([
   'checkout.session.completed',
   'checkout.session.async_payment_succeeded',
@@ -11,18 +12,25 @@ const supported = new Set([
 ]);
 
 function createHandler({ secret, liveMode = true, log = console.info } = {}) {
+  const signingSecret = typeof secret === 'string' ? secret.trim() : '';
   return async function webhook(req, res) {
     const reply = (status, body) => {
-      res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.writeHead(status, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
       res.end(JSON.stringify(body));
     };
     if (req.method !== 'POST') {
       res.setHeader('Allow', 'POST');
       return reply(405, { error: 'method_not_allowed' });
     }
-    if (!secret) return reply(503, { error: 'receiver_not_configured' });
+    if (!signingSecret) return reply(503, { error: 'receiver_not_configured' });
     const signature = req.headers['stripe-signature'];
-    if (typeof signature !== 'string') return reply(400, { error: 'invalid_signature' });
+    if (typeof signature !== 'string' || !signature.trim() || Buffer.byteLength(signature, 'utf8') > MAX_SIGNATURE_BYTES) {
+      return reply(400, { error: 'invalid_signature' });
+    }
     const declaredLength = req.headers['content-length'];
     if (declaredLength !== undefined) {
       const length = Number(declaredLength);
@@ -42,7 +50,7 @@ function createHandler({ secret, liveMode = true, log = console.info } = {}) {
     }
     let event;
     try {
-      event = stripe.webhooks.constructEvent(Buffer.concat(chunks), signature, secret);
+      event = stripe.webhooks.constructEvent(Buffer.concat(chunks), signature, signingSecret);
     } catch {
       return reply(400, { error: 'invalid_signature' });
     }

@@ -149,8 +149,8 @@ test('iPad and iPhone screens appear only while the App Store release is live', 
   assert.equal(macOnly.result.status, 0, macOnly.result.stderr);
   // Live: three device layers, phone first so a narrow screen starts on it.
   assert.deepEqual([...live.home.matchAll(/class="family-layer family-([a-z]+)"/g)].map(match => match[1]), ['iphone', 'ipad', 'mac']);
-  assert.ok(live.home.includes('<meta name="apple-itunes-app" content="app-id=6826357116">'));
-  assert.ok(live.download.includes('<meta name="apple-itunes-app" content="app-id=6826357116">'));
+  assert.ok(live.home.includes('<meta name="apple-itunes-app" content="app-id=6826357116, affiliate-data=pt=127784283&amp;ct=smart-banner-home">'));
+  assert.ok(live.download.includes('<meta name="apple-itunes-app" content="app-id=6826357116, affiliate-data=pt=127784283&amp;ct=smart-banner-download">'));
   assert.ok(live.home.includes('<h2 id="closing-heading">Start your first cut.</h2>'));
   assert.ok(text(live.home).includes(`Arya ${shipped.mobileRelease.version} for iPhone and iPad is on the App Store.`));
 
@@ -407,8 +407,12 @@ test('the home motion layer is home-only, illustrative and replaces nothing the 
   const script = await readFile(join(root, 'assets/home.mjs'), 'utf8');
   for (const phrase of ['Thinking about your request', 'Made 2 edits', '2 changes', 'Undo', 'Select Coastal arrival']) assert.ok(script.includes(phrase), phrase);
   assert.doesNotMatch(script, />Redo</);
-  // Nothing on the page is styled inline, so the strict content security policy holds.
-  assert.doesNotMatch(script + live.home, /style="|cssText|localStorage|sessionStorage|document\.cookie/);
+  // Nothing on the page is styled inline, and home motion uses no browser storage (only navBootstrap persists Android TWA mode).
+  assert.doesNotMatch(script, /style="|cssText|localStorage|sessionStorage|document\.cookie/);
+  assert.doesNotMatch(live.home, /style="|cssText|localStorage|document\.cookie/);
+  const homeCss = await readFile(join(root, 'assets/home.css'), 'utf8');
+  assert.ok(!homeCss.includes('html.is-intro{overflow:hidden}'), 'home intro must not scroll-lock the page');
+  assert.ok(!homeCss.includes('.is-intro .page-home [data-build]:not(.is-built){opacity:0'), 'home intro must keep hero H1, lead and CTAs visible at first paint');
   // Without a Mac release that has Ask Arya, the studio is not shown and the real captures lead the hero.
   const beta = await build({ ...shipped, release: { ...shipped.release, ready: false, notarized: false, version: null, sha256: null, macURL: null } });
   assert.equal(beta.result.status, 0, beta.result.stderr);

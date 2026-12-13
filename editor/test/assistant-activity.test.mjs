@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import fs from 'node:fs'
-import { assistantActivity, assistantStatusWord, elapsedLabel, outcomeWarning } from '../web/ui/assistant-activity.js'
+import { applePlatform, assistantActivity, assistantStatusWord, elapsedLabel, outcomeWarning } from '../web/ui/assistant-activity.js'
 import { createToolOutcomes, editedOutcome, unfinishedJobsOutcome, unresolvedToolOutcome } from '../agent/tool-outcomes.mjs'
 
 test('completed replies remain visibly complete and elapsed time stops', () => {
@@ -43,6 +43,11 @@ test('a run that is writing its reply says Writing', () => {
 })
 test('the status word follows the order the Mac app uses', () => {
   assert.equal(assistantStatusWord({hosted:true}),'Mac app')
+  assert.equal(assistantStatusWord({hosted:true,platform:'ios'}),'iPhone, iPad & Mac app')
+  assert.equal(applePlatform({userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',platform:'iPhone',maxTouchPoints:5}),'ios')
+  assert.equal(applePlatform({userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',platform:'MacIntel',maxTouchPoints:5}),'ios')
+  assert.equal(applePlatform({userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',platform:'MacIntel',maxTouchPoints:0}),'mac')
+  assert.equal(applePlatform({userAgent:'Mozilla/5.0 (X11; Linux x86_64)',platform:'Linux x86_64',maxTouchPoints:0}),'other')
   assert.equal(assistantStatusWord({connected:false,ready:true}),'Reconnecting')
   assert.equal(assistantStatusWord({run:{state:'cancelling'},ready:true,proposal:true}),'Stopping')
   assert.equal(assistantStatusWord({run:{state:'working'},ready:true,proposal:true}),'Working')

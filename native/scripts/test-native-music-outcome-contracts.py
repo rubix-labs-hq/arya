@@ -19,9 +19,9 @@ def section(source, start, end):
 # values pin each section as it stood in the reviewed baseline, so an unreviewed edit to
 # these sections fails the check.
 BASE_SECTIONS = {
-    # 5c44c4e measures the stopped run’s edits after awaiting the running task.
-    # The pin covers that bookkeeping and the existing job cancellation sequence.
-    ("    func cancel()", "    private func cancelOwnedJobs"): "5d899f46fbf767db368d46229c7f4a9bf4cb8c4285dfe89dc4aae0d978f67b63",
+    # Reviewed baseline: measures the stopped run’s edits after awaiting the running task,
+    # preserves one-step Undo via lastChange, clears run credentials, and keeps job cancellation intact.
+    ("    func cancel()", "    private func cancelOwnedJobs"): "ea5b76aed3609e47533723fe192899996a295ec7fcb18ea6973666cbccdc7624",
     ("    private func cancelOwnedJobs", "    /// Call when a project closes"): "c3bc69e669205d991ad30ce26866c847e4bca15c2ab50bec784863e8c31e54b8",
     ('        if method == "POST", ["/api/export"', "        let result: JSON"): "e43c3c4b7560758dfa8aa07c682f41c46aae0c4046d4b1fda432a02d69c1d61d",
     ("    private func retireFinishedJobs", "    private func capture"): "6f49e1dc0cb88c9052d5393f98fdb462279716196e6c8d4e40f9a0511490f5b5",

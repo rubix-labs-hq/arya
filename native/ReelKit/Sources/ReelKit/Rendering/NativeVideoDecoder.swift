@@ -192,22 +192,35 @@ final class NativeVideoDecoder {
     let track: AVAssetTrack
     let transform: CGAffineTransform
     let hasAlpha: Bool
-    let context = CIContext(options: [.cacheIntermediates: false])
+    let needsColorManagement: Bool
+    let context: CIContext
     private let sampleReader: NativeVideoSampleReader
 
-    init(asset: AVURLAsset, track: AVAssetTrack, transform: CGAffineTransform, hasAlpha: Bool, trackEnd: Double? = nil, nominalFrameRate: Float = 30) {
+    init(asset: AVURLAsset, track: AVAssetTrack, transform: CGAffineTransform, hasAlpha: Bool, needsColorManagement: Bool = false, context: CIContext? = nil, trackEnd: Double? = nil, nominalFrameRate: Float = 30) {
         self.asset = asset
         self.track = track
         self.transform = transform
         self.hasAlpha = hasAlpha
+        self.needsColorManagement = needsColorManagement
+        self.context = context ?? CIContext(options: [.cacheIntermediates: false])
+        let pixelFormat: OSType
+        if hasAlpha {
+            pixelFormat = needsColorManagement ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA
+        } else {
+            pixelFormat = needsColorManagement ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        }
+        var outputSettings: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: pixelFormat,
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+        ]
+        if needsColorManagement {
+            outputSettings[AVVideoAllowWideColorKey] = true
+        }
         self.sampleReader = NativeVideoSampleReader(
             asset: asset,
             track: track,
-            outputSettings: [
-                kCVPixelBufferPixelFormatTypeKey as String: hasAlpha ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-                kCVPixelBufferMetalCompatibilityKey as String: true,
-                kCVPixelBufferIOSurfacePropertiesKey as String: [:],
-            ],
+            outputSettings: outputSettings,
             trackEnd: trackEnd,
             nominalFrameRate: nominalFrameRate,
             decodeErrorMessage: "could not decode video",
@@ -215,13 +228,20 @@ final class NativeVideoDecoder {
         )
     }
 
-    static func make(url: URL) async throws -> NativeVideoDecoder {
+    static func make(url: URL, context: CIContext? = nil) async throws -> NativeVideoDecoder {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ReelRenderingError("source has no video track: \(url.lastPathComponent)") }
         let formats = try await track.load(.formatDescriptions)
         let alpha = formats.contains { (CMFormatDescriptionGetExtension($0, extensionKey: kCMFormatDescriptionExtension_ContainsAlphaChannel) as? Bool) == true || CMFormatDescriptionGetMediaSubType($0) == kCMVideoCodecType_AppleProRes4444 || CMFormatDescriptionGetMediaSubType($0) == kCMVideoCodecType_AppleProRes4444XQ }
+        let needsColorManagement = formats.contains { format in
+            let transfer = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
+            let primaries = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_ColorPrimaries) as? String
+            return transfer == (kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String)
+                || transfer == (kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String)
+                || primaries == (kCMFormatDescriptionColorPrimaries_ITU_R_2020 as String)
+        }
         let timing = try await NativeVideoSampleReader.trackTiming(for: track)
-        return try await NativeVideoDecoder(asset: asset, track: track, transform: track.load(.preferredTransform), hasAlpha: alpha, trackEnd: timing.end, nominalFrameRate: timing.nominalFrameRate)
+        return try await NativeVideoDecoder(asset: asset, track: track, transform: track.load(.preferredTransform), hasAlpha: alpha, needsColorManagement: needsColorManagement, context: context, trackEnd: timing.end, nominalFrameRate: timing.nominalFrameRate)
     }
 
     func buffer(at time: Double) throws -> CVPixelBuffer {

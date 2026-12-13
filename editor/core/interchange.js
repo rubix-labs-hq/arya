@@ -184,6 +184,7 @@ function decodeEntities(t) {
 
 const XML_NAME = /[A-Za-z_:][\w.:-]*/y
 const XML_ATTR = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y
+const MAX_NESTING_DEPTH = 256
 const isSpace = c => c === ' ' || c === '\n' || c === '\t' || c === '\r'
 
 /**
@@ -193,7 +194,7 @@ const isSpace = c => c === ' ' || c === '\n' || c === '\t' || c === '\r'
  */
 export function parseXML(src) {
   const s = String(src)
-  const root = { name: '#document', attrs: {}, children: [] }
+  const root = { name: '#document', attrs: Object.create(null), children: [] }
   const stack = [root]
   const top = () => stack[stack.length - 1]
   const text = t => {
@@ -236,8 +237,9 @@ export function parseXML(src) {
         if (quote) {
           if (ch === quote) quote = null
         } else if (ch === '"' || ch === "'") quote = ch
-        else if (ch === '[') depth++
-        else if (ch === ']') depth--
+        else if (ch === '[') {
+          if (++depth > MAX_NESTING_DEPTH) throw new Error(`XML: nesting exceeds ${MAX_NESTING_DEPTH} levels`)
+        } else if (ch === ']') depth--
         else if (ch === '>' && depth <= 0) break
       }
       i = j + 1
@@ -255,12 +257,13 @@ export function parseXML(src) {
     XML_NAME.lastIndex = lt + 1
     const m = XML_NAME.exec(s)
     if (!m) throw new Error(`XML: a tag at character ${lt} has no name`)
-    const node = { name: m[0], attrs: {}, children: [] }
+    const node = { name: m[0], attrs: Object.create(null), children: [] }
     let j = XML_NAME.lastIndex
     for (;;) {
       while (j < s.length && isSpace(s[j])) j++
       if (j >= s.length) throw new Error(`XML: <${node.name}> is not finished`)
       if (s[j] === '>') {
+        if (stack.length > MAX_NESTING_DEPTH) throw new Error(`XML: nesting exceeds ${MAX_NESTING_DEPTH} levels`)
         top().children.push(node)
         stack.push(node)
         j++
@@ -1730,18 +1733,54 @@ export function toOTIO(project, root = '', options = {}) {
  * audio tracks); a video and an audio clip of the same source over the same span are linked.
  * options: { warnings: [] }
  */
+function checkJSONDepth(text, limit = MAX_NESTING_DEPTH) {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i)
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === 92) escaped = true
+      else if (ch === 34) inString = false
+      continue
+    }
+    if (ch === 34) inString = true
+    else if (ch === 123 || ch === 91) {
+      if (++depth > limit) throw new Error(`OTIO: nesting exceeds ${limit} levels`)
+    } else if (ch === 125 || ch === 93) depth = Math.max(0, depth - 1)
+  }
+}
+
+function checkObjectDepth(value, limit = MAX_NESTING_DEPTH) {
+  const stack = [[value, 0]]
+  while (stack.length) {
+    const [cur, depth] = stack.pop()
+    if (!cur || typeof cur !== 'object') continue
+    if (depth > limit) throw new Error(`OTIO: nesting exceeds ${limit} levels`)
+    const children = Array.isArray(cur) ? cur : Object.values(cur)
+    for (let i = 0; i < children.length; i++) {
+      const next = children[i]
+      if (next && typeof next === 'object') stack.push([next, depth + 1])
+    }
+  }
+}
+
 export function fromOTIO(input, root = '', options = {}) {
   const warnings = options.warnings ?? []
   const warn = m => !warnings.includes(m) && warnings.push(m)
+  if (typeof input === 'string') checkJSONDepth(input)
   let tl = typeof input === 'string' ? JSON.parse(input) : input
+  checkObjectDepth(tl)
   if (String(tl?.OTIO_SCHEMA ?? '').startsWith('SerializableCollection')) tl = (tl.children ?? []).find(x => String(x?.OTIO_SCHEMA ?? '').startsWith('Timeline'))
   if (!String(tl?.OTIO_SCHEMA ?? '').startsWith('Timeline')) throw new Error('not an OpenTimelineIO timeline')
   const md = tl.metadata?.reel?.format === 'reel' ? tl.metadata.reel : null
   let firstRate = tl.global_start_time?.rate
-  const scan = n => {
+  const scan = (n, depth = 0) => {
     if (firstRate || !n || typeof n !== 'object') return
+    if (depth > MAX_NESTING_DEPTH) throw new Error(`OTIO: nesting exceeds ${MAX_NESTING_DEPTH} levels`)
     if (n.OTIO_SCHEMA === 'RationalTime.1' && n.rate > 0) firstRate = n.rate
-    for (const v of Object.values(n)) scan(v)
+    for (const v of Object.values(n)) scan(v, depth + 1)
   }
   scan(tl.tracks)
   const fps = isNum(md?.fps) && md.fps > 0 ? md.fps : normalizeFps(isNum(firstRate) && firstRate > 0 ? firstRate : 24)

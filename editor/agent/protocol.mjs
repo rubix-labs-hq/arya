@@ -69,8 +69,9 @@ export function promptFor(request) {
 export function redact(value, secrets = []) {
   let text = String(value)
   for (const secret of secrets.filter(Boolean)) text = text.split(secret).join('[redacted]')
-  // Provider keys, Figma, GitHub, Slack, AWS and Google tokens, bearer headers and password fields.
+  // Provider keys, Figma, GitHub, Slack, AWS, Google tokens, bare JWTs, bearer headers and secret fields.
   return text
     .replace(/\b(?:sk-(?:ant-)?[A-Za-z0-9_-]{12,}|Bearer\s+[A-Za-z0-9._~-]{16,}|figd_[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})/gi, '[redacted]')
-    .replace(/\b(password|passwd|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)(\s*[=:]\s*)("[^"]{6,}"|'[^']{6,}'|[^\s,;&"']{6,})/gi, '$1$2[redacted]')
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[redacted]')
+    .replace(/\b(password|passwd|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|client[_-]?secret)(\s*[=:]\s*)("[^"]{6,}"|'[^']{6,}'|[^\s,;&"']{6,})/gi, '$1$2[redacted]')
 }

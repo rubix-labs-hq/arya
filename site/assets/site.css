@@ -101,10 +101,11 @@ button.text-link{background:transparent;border:0;padding:0;font:inherit;cursor:p
 .hero-note{margin:2px 0 0;color:var(--muted);font-size:.8125rem}
 .hero-links .text-link{font-size:.9375rem}
 /* Device-aware CTA elevation for iPad/iPhone visitors at any viewport width and non-Mac desktop visitors */
-html[data-visitor-platform=ios] .hero-actions .hero-ios,html[data-visitor-platform=ios] .closing-actions .closing-ios{order:-1;background:var(--amber);color:var(--ink);border-color:transparent}
-html[data-visitor-platform=ios] .hero-actions .hero-ios:hover,html[data-visitor-platform=ios] .closing-actions .closing-ios:hover{background:#f6cf8b;border-color:transparent}
-html[data-visitor-platform=ios] .hero-actions:has(.hero-ios) .button:not(.secondary),html[data-visitor-platform=ios] .closing-actions:has(.closing-ios) .button:not(.secondary){background:#ffffff08;color:var(--paper);border-color:rgba(242,240,233,.38)}
-html[data-visitor-platform=ios] .hero-actions:has(.hero-ios) .button:not(.secondary):hover,html[data-visitor-platform=ios] .closing-actions:has(.closing-ios) .button:not(.secondary):hover{background:#ffffff12;border-color:rgba(242,240,233,.52)}
+html[data-visitor-platform=ios] .hero-actions .hero-ios,html[data-visitor-platform=ios] .landing-actions .hero-ios,html[data-visitor-platform=ios] .assistant-cta .hero-ios,html[data-visitor-platform=ios] .closing-actions .closing-ios,html[data-visitor-platform=ios] .reading-surface .landing-cta .actions .closing-ios{order:-1;background:var(--amber);color:var(--ink);border-color:transparent}
+html[data-visitor-platform=ios] .hero-actions .hero-ios:hover,html[data-visitor-platform=ios] .landing-actions .hero-ios:hover,html[data-visitor-platform=ios] .assistant-cta .hero-ios:hover,html[data-visitor-platform=ios] .closing-actions .closing-ios:hover,html[data-visitor-platform=ios] .reading-surface .landing-cta .actions .closing-ios:hover{background:#f6cf8b;border-color:transparent}
+html[data-visitor-platform=ios] .hero-actions:has(.hero-ios) .button:not(.secondary),html[data-visitor-platform=ios] .landing-actions:has(.hero-ios) .button:not(.secondary),html[data-visitor-platform=ios] .assistant-cta:has(.hero-ios) .button:not(.secondary),html[data-visitor-platform=ios] .closing-actions:has(.closing-ios) .button:not(.secondary),html[data-visitor-platform=ios] .reading-surface .landing-cta .actions:has(.closing-ios) .button:not(.secondary){background:#ffffff08;color:var(--paper);border-color:rgba(242,240,233,.38)}
+html[data-visitor-platform=ios] .hero-actions:has(.hero-ios) .button:not(.secondary):hover,html[data-visitor-platform=ios] .landing-actions:has(.hero-ios) .button:not(.secondary):hover,html[data-visitor-platform=ios] .assistant-cta:has(.hero-ios) .button:not(.secondary):hover,html[data-visitor-platform=ios] .closing-actions:has(.closing-ios) .button:not(.secondary):hover,html[data-visitor-platform=ios] .reading-surface .landing-cta .actions:has(.closing-ios) .button:not(.secondary):hover{background:#ffffff12;border-color:rgba(242,240,233,.52)}
+html[data-visitor-platform=ios] #hero-release-chip,html[data-visitor-platform=other] #hero-release-chip,html[data-visitor-platform=ios] #hero-brew,html[data-visitor-platform=other] #hero-brew{display:none}
 html[data-visitor-platform=other] .hero-links [data-browser-cta]{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:9px 18px;margin-top:10px;background:var(--amber);color:var(--ink);border:1px solid transparent;border-radius:8px;text-decoration:none;font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.36),0 1px 2px rgba(0,0,0,.32)}
 html[data-visitor-platform=other] .hero-links [data-browser-cta]:hover{background:#f6cf8b;color:var(--ink)}
 .assistant-cta{margin:18px 0 6px;gap:10px}
@@ -427,6 +428,10 @@ td{color:var(--soft)}
 .edition:first-child{border-color:var(--amber-ink)}
 .edition-grid:has(.edition.is-recommended) .edition:first-child{border-color:var(--paper-stroke)}
 .edition-grid:has(.edition.is-recommended) .edition.is-recommended,.edition.is-recommended{border-color:var(--amber-ink)}
+.reading-surface .edition-grid:has(.edition.is-recommended) .edition:not(.is-recommended) .button{background:transparent;color:var(--ink);border-color:var(--ink)}
+.reading-surface .edition-grid:has(.edition.is-recommended) .edition:not(.is-recommended) .button:hover{background:rgba(21,22,21,.07);border-color:var(--ink);box-shadow:0 4px 14px rgba(21,22,21,.12)}
+.reading-surface .edition.is-recommended .button,.reading-surface .edition.is-recommended .button.secondary{background:var(--ink);color:var(--paper);border-color:transparent}
+.reading-surface .edition.is-recommended .button:hover,.reading-surface .edition.is-recommended .button.secondary:hover{background:#2f342b;border-color:transparent}
 .edition-head{display:grid;justify-items:start;align-content:end;gap:8px;width:100%}
 .edition h2,.download-help h2{font-size:clamp(1.5rem,2.5vw,2.125rem)}
 .edition p,.download-help p{margin:0;color:var(--paper-text)}
@@ -607,11 +612,11 @@ td{color:var(--soft)}
   .hero-brew-label{grid-area:label}
   .hero-brew .hero-brew-command{grid-area:command}
   .hero-brew-copy{grid-area:copy;align-self:center}
-  /* A phone visitor's download comes first */
-  .hero-actions .hero-ios,.closing-actions .closing-ios{order:-1;background:var(--amber);color:var(--ink);border-color:transparent}
-  .hero-actions .hero-ios:hover,.closing-actions .closing-ios:hover{background:#f6cf8b;border-color:transparent}
-  .hero-actions:has(.hero-ios) .button:not(.secondary),.closing-actions:has(.closing-ios) .button:not(.secondary){background:#ffffff08;color:var(--paper);border-color:rgba(242,240,233,.38)}
-  .hero-actions:has(.hero-ios) .button:not(.secondary):hover,.closing-actions:has(.closing-ios) .button:not(.secondary):hover{background:#ffffff12;border-color:rgba(242,240,233,.52)}
+  /* A phone visitor's download comes first (iOS/no-JS fallback; never promote Apple App Store on Android) */
+  html:not([data-visitor-platform=other]) .hero-actions .hero-ios,html:not([data-visitor-platform=other]) .landing-actions .hero-ios,html:not([data-visitor-platform=other]) .closing-actions .closing-ios,html:not([data-visitor-platform=other]) .reading-surface .landing-cta .actions .closing-ios{order:-1;background:var(--amber);color:var(--ink);border-color:transparent}
+  html:not([data-visitor-platform=other]) .hero-actions .hero-ios:hover,html:not([data-visitor-platform=other]) .landing-actions .hero-ios:hover,html:not([data-visitor-platform=other]) .closing-actions .closing-ios:hover,html:not([data-visitor-platform=other]) .reading-surface .landing-cta .actions .closing-ios:hover{background:#f6cf8b;border-color:transparent}
+  html:not([data-visitor-platform=other]) .hero-actions:has(.hero-ios) .button:not(.secondary),html:not([data-visitor-platform=other]) .landing-actions:has(.hero-ios) .button:not(.secondary),html:not([data-visitor-platform=other]) .closing-actions:has(.closing-ios) .button:not(.secondary),html:not([data-visitor-platform=other]) .reading-surface .landing-cta .actions:has(.closing-ios) .button:not(.secondary){background:#ffffff08;color:var(--paper);border-color:rgba(242,240,233,.38)}
+  html:not([data-visitor-platform=other]) .hero-actions:has(.hero-ios) .button:not(.secondary):hover,html:not([data-visitor-platform=other]) .landing-actions:has(.hero-ios) .button:not(.secondary):hover,html:not([data-visitor-platform=other]) .closing-actions:has(.closing-ios) .button:not(.secondary):hover,html:not([data-visitor-platform=other]) .reading-surface .landing-cta .actions:has(.closing-ios) .button:not(.secondary):hover{background:#ffffff12;border-color:rgba(242,240,233,.52)}
   .eyebrow{font-size:.8125rem}
   .plate-mac-media-panel{grid-template-columns:150px minmax(0,1fr);gap:16px}
   .workspace-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
@@ -705,7 +710,11 @@ html[data-app=android] [data-brew-row],
 html[data-app=android] #mobile-action,
 html[data-app=android] #release-action,
 html[data-app=android] #contribution-form,
+html[data-app=android] #purchases,
+html[data-app=android] a[href="#purchases"],
 html[data-app=android] a[href*="apps.apple.com"],
+html[data-app=android] a[href*="reportaproblem.apple.com"],
+html[data-app=android] a[href*="apple.com/legal"],
 html[data-app=android] a[href*="/download/"],
 html[data-app=android] a[href*="/install/"],
 html[data-app=android] a[href*="/support/"],

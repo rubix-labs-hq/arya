@@ -18,8 +18,12 @@ APP_MANIFEST = "native/App/Shared/PrivacyInfo.xcprivacy"
 # Both targets copy the one source manifest. ReelKit and NativeProjectIO link statically into
 # each app executable, so this app manifest declares their API use too.
 BUNDLE_INFO = {"macos": "Contents/Info.plist", "ios": "Info.plist"}
-BUNDLE_MANIFEST = {"macos": "Contents/Resources/PrivacyInfo.xcprivacy", "ios": "PrivacyInfo.xcprivacy"}
-BUNDLE_IDENTIFIER = {"macos": "app.reel.Reel", "ios": "app.reel.ios"}
+BUNDLE_MANIFEST = {
+    "macos": "Contents/Resources/PrivacyInfo.xcprivacy",
+    "maccatalyst": "Contents/Resources/PrivacyInfo.xcprivacy",
+    "ios": "PrivacyInfo.xcprivacy",
+}
+BUNDLE_IDENTIFIER = {"macos": "app.reel.Reel", "maccatalyst": "app.reel.ios", "ios": "app.reel.ios"}
 MANIFEST_KEYS = {"NSPrivacyTracking", "NSPrivacyTrackingDomains", "NSPrivacyCollectedDataTypes", "NSPrivacyAccessedAPITypes"}
 # Apple's approved reasons per required reason API category ("Describing use of required
 # reason API"). The SDK-only wrapper reasons 0A2A.1 and C56D.1 are omitted because Arya is an app.
@@ -134,11 +138,16 @@ def built_app_checks(root, app):
     """Manifest-only check for any built Arya bundle, including unsigned Debug builds."""
     require(app.is_dir() and not app.is_symlink(), "Pass a real app bundle directory")
     app = app.resolve()
-    layouts = [platform for platform, info in BUNDLE_INFO.items() if (app / info).is_file()]
+    layouts = [layout for layout, info in BUNDLE_INFO.items() if (app / info).is_file()]
     require(len(layouts) == 1, "Expected exactly one macOS or iOS bundle layout")
-    platform = layouts[0]
-    info = plistlib.loads(bundle_regular(app, app / BUNDLE_INFO[platform]))
-    require(isinstance(info, dict) and info.get("CFBundleIdentifier") == BUNDLE_IDENTIFIER[platform], "Bundle identifier differs")
+    layout = layouts[0]
+    info = plistlib.loads(bundle_regular(app, app / BUNDLE_INFO[layout]))
+    require(isinstance(info, dict), "Expected an Info.plist dictionary")
+    if layout == "macos" and info.get("CFBundleIdentifier") == BUNDLE_IDENTIFIER["maccatalyst"]:
+        platform = "maccatalyst"
+    else:
+        require(info.get("CFBundleIdentifier") == BUNDLE_IDENTIFIER[layout], "Bundle identifier differs")
+        platform = layout
     manifest, declared = bundled_manifest(root, app, platform)
     return {"platform": platform, "app_path": str(app), "manifest_path": BUNDLE_MANIFEST[platform],
             "manifest_sha256": sha256(manifest), "privacy_manifest_checks": "passed", "accessed_api_reasons": declared}
@@ -169,11 +178,13 @@ def source_checks(root):
     require(bool(info.get("NSSpeechRecognitionUsageDescription")), "Speech purpose string is missing")
     spec = (root / "native/project.yml").read_text()
     require('TARGETED_DEVICE_FAMILY: "1,2"' in spec, "iPhone/iPad target family differs")
-    icons = json.loads((root / "native/App/Shared/Assets.xcassets/AppIcon-iOS.appiconset/Contents.json").read_text())
-    for image in icons["images"]:
-        name = image.get("filename")
-        if name:
-            require((root / "native/App/Shared/Assets.xcassets/AppIcon-iOS.appiconset" / name).is_file(), f"Missing app icon: {name}")
+    for iconset in ["AppIcon-iOS.appiconset", "AppIcon-macOS.appiconset"]:
+        icon_dir = root / "native/App/Shared/Assets.xcassets" / iconset
+        icons = json.loads((icon_dir / "Contents.json").read_text())
+        for image in icons["images"]:
+            name = image.get("filename")
+            if name:
+                require((icon_dir / name).is_file(), f"Missing app icon: {iconset}/{name}")
     declared = validate_manifest(regular(root / APP_MANIFEST))
     return {"scope": "source_only", "technical_source_checks": "passed", "versions": versions,
             "privacy_manifests_checked": True, "accessed_api_reasons": declared, "privacy_declarations_accepted": False,

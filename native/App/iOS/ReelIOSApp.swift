@@ -89,16 +89,28 @@ private struct NativeMobileProjectPicker: View {
     }
 }
 
-/// The session ID lasts one launch, including all its windows. Only the App Store target builds this ledger.
+/// Rotates the active session ID across long iOS suspend/resume cycles (4h gap or new calendar day).
+/// Only the App Store target builds this ledger.
 @MainActor
 enum NativeReviewPromptLedger {
     private static let key = "review.prompt.state"
-    private static let session = UUID().uuidString
+    private static var sessionTracker = ReviewPromptSession()
+    static var session: String { sessionTracker.id }
     private static var paywalls = 0
     private static var dismissedPaywall = false
     private static let suppressed = ReviewPromptPolicy.suppressed(
         arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment
     )
+
+    static func appDidBecomeActive(now: Date = Date()) {
+        if sessionTracker.rotateIfNeeded(now: now) {
+            dismissedPaywall = false
+        }
+    }
+
+    static func appWillLeaveForeground(now: Date = Date()) {
+        sessionTracker.noteActivity(at: now)
+    }
 
     static func paywallOpened() { paywalls += 1 }
     static func paywallClosed(purchased: Bool) {
@@ -140,6 +152,7 @@ enum NativeReviewPromptLedger {
 @main
 struct ReelIOSApp: App {
     @UIApplicationDelegateAdaptor(NativeMobileAppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session = EditorSession(platform: nil)
     @State private var presentation = NativeMobilePresentation()
     /// The same stored flag the editor reads, so the View menu names what it will do.
@@ -179,7 +192,18 @@ struct ReelIOSApp: App {
                     presentation.projectRouteChanged()
                     session.continueProject(activity)
                 }
-                .onChange(of: session.sessionID) { _, value in presentation.invalidateStalePicker(sessionID: value) }
+                .onChange(of: session.sessionID) { _, value in
+                    presentation.invalidateStalePicker(sessionID: value)
+                    NativeMobileExport.shared.attach(session)
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active {
+                        NativeReviewPromptLedger.appDidBecomeActive()
+                        Task { await NativeProStore.shared.refreshAccess() }
+                    } else {
+                        NativeReviewPromptLedger.appWillLeaveForeground()
+                    }
+                }
                 .onReceive(NativeProStore.shared.$pendingIntent) { intent in
                     if intent != nil { presentation.presentSheet(.support) }
                 }

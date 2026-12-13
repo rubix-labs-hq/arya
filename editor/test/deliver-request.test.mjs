@@ -234,15 +234,26 @@ test('the hosted editor explains an audio-only browser instead of silently offer
 test('Deliver and the Welcome card show the audio-only notice only in the hosted browser editor', () => {
   const deliver = fs.readFileSync(new URL('../web/ui/deliver.js', import.meta.url), 'utf8')
   const app = fs.readFileSync(new URL('../web/ui/app.js', import.meta.url), 'utf8')
-  assert.match(deliver, /host\.kind === 'browser-local' && browserExportNotice\(s\.caps\) \? html`<div class="hint deliver-codec-notice" role="note">/)
-  assert.match(app, /host\.kind === 'browser-local' && browserExportNotice\(s\.caps\) \? html`<p class="hint welcome-codec-notice" role="note">/)
+  assert.match(deliver, /host\.kind === 'browser-local' && browserExportNotice\(s\.caps, \{ android \}\) \? html`<div class="hint deliver-codec-notice" role="note">/)
+  assert.match(app, /host\.kind === 'browser-local' && browserExportNotice\(s\.caps, \{ android \}\) \? html`<p class="hint welcome-codec-notice" role="note">/)
+  assert.doesNotMatch(deliver, /hosted beta/i)
 })
 
-test('actual hosted DeliverPage renders the audio-only notice with a download link, and nothing when video encodes', () => {
+test('actual hosted DeliverPage renders the audio-only notice with a download link, omits store copy in Android TWA, and shows nothing when video encodes', () => {
   const audioOnly = component({ hostKind: 'browser-local', caps: { presets: ['audio-wav'] } })
   const note = audioOnly.find(audioOnly.render(), 'deliver-codec-notice')
   assert.ok(note); assert.match(note.values[0], /cannot encode MP4 video/)
-  assert.ok(note.strings.join('').includes('href="/download/"'))
+  assert.ok(audioOnly.find(note, 'href="/download/"'))
+  const androidNotice = browserExportNotice({ presets: ['audio-wav'] }, { android: true })
+  assert.match(androidNotice, /This device cannot encode MP4 video/)
+  assert.doesNotMatch(androidNotice, /Arya for Mac|iPhone|iPad|native/i)
+  const androidAudioOnly = component({ hostKind: 'browser-local', caps: { presets: ['audio-wav'] } })
+  androidAudioOnly.state.androidApp = true
+  const androidRendered = androidAudioOnly.render()
+  const androidNote = androidAudioOnly.find(androidRendered, 'deliver-codec-notice')
+  assert.ok(androidNote)
+  assert.equal(androidAudioOnly.find(androidNote, 'href="/download/"'), null)
+  assert.doesNotMatch(JSON.stringify(androidRendered, (k, v) => typeof v === 'function' ? undefined : v), /Arya for Mac|iPhone|iPad|hosted beta/i)
   const video = component({ hostKind: 'browser-local', caps: { presets: ['audio-wav', 'h264-high'] } })
   assert.equal(video.find(video.render(), 'deliver-codec-notice'), null)
   const local = component({ hostKind: 'browser', caps: { presets: ['audio-wav'] } })

@@ -56,20 +56,9 @@
 .page-home .hero-trust{margin:18px 0 0}
 .page-home .hero .craft-pills{justify-content:center;margin-top:14px}
 
-/* ---------- Intro and build states (only while html.is-intro) ---------- */
-html.is-intro{overflow:hidden}
-.page-home [data-build]{transition:opacity .9s var(--ease),transform 1s var(--out),filter .9s var(--ease)}
-.is-intro .page-home [data-build]:not(.is-built){opacity:0;transform:translateY(22px);filter:blur(10px)}
-/* The title stays hidden as a whole until assets/home.mjs has split it into words. */
-.is-intro .page-home [data-build=title]:has(.word):not(.is-built){opacity:1;filter:none;transform:none}
-.page-home .hero h1 .category{transition:opacity .8s var(--ease),filter .8s var(--ease)}
-.is-intro .page-home [data-build=title]:not(.is-built) .category{opacity:0;filter:blur(8px)}
-.is-intro .page-home [data-build=title]:not(.is-built) .word{opacity:0;transform:translateY(.5em) rotate(4deg);filter:blur(8px)}
-.page-home [data-build=title].is-built .line .word:nth-child(2){transition-delay:.08s}
-.page-home [data-build=title].is-built .line+.line .word{transition-delay:.16s}
-.page-home [data-build=title].is-built .line+.line .word+.word{transition-delay:.24s}
-.is-intro .page-home [data-build=studio]:not(.is-built){transform:translateY(90px) scale(.96)}
-.is-intro .page-home .site-header:not(.is-built){opacity:0;transform:translateY(-30px)}
+/* ---------- Non-blocking intro polish (H1, lead, header and hero CTAs stay visible and scrollable at first paint) ---------- */
+.page-home [data-build=studio]{transition:transform .8s var(--out)}
+.is-intro .page-home [data-build=studio]:not(.is-built){transform:translateY(24px) scale(.985)}
 
 .intro{position:fixed;inset:0;z-index:100;pointer-events:none;transition:opacity .5s var(--ease)}
 .intro.is-done{opacity:0}

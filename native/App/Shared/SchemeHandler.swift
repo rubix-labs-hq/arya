@@ -24,7 +24,12 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         let id = ObjectIdentifier(task)
         live.insert(id)
-        guard let url = task.request.url, url.host == Self.host else {
+        guard let url = task.request.url else {
+            live.remove(id)
+            task.didFailWithError(URLError(.badURL))
+            return
+        }
+        guard url.host == Self.host else {
             return fail(task, 404, "not found")
         }
         let path = url.path.isEmpty ? "/" : url.path
@@ -56,7 +61,7 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
 
     // MARK: answering
 
-    private func headers(type: String, length: UInt64) -> [String: String] {
+    private nonisolated func headers(type: String, length: UInt64) -> [String: String] {
         let code = type.hasPrefix("text/") || type.hasPrefix("application/json")
         return [
             "Content-Type": type,
@@ -66,15 +71,52 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
         ]
     }
 
+    private nonisolated func makeResponse(url: URL, status: Int, fields: [String: String]) -> URLResponse {
+        HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: fields)
+            ?? URLResponse(url: url, mimeType: fields["Content-Type"], expectedContentLength: Int(fields["Content-Length"] ?? "") ?? -1, textEncodingName: nil)
+    }
+
     private func serve(_ resource: Resource, task: WKURLSchemeTask, range: String?) {
         guard live.contains(ObjectIdentifier(task)), let url = task.request.url else { return }
         switch resource {
         case .data(let data, let type):
-            task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers(type: type, length: UInt64(data.count)))!)
+            task.didReceive(makeResponse(url: url, status: 200, fields: headers(type: type, length: UInt64(data.count))))
             task.didReceive(data)
             finish(task)
         case .file(let file, let type):
-            let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.uint64Value ?? 0
+            stream(file, type: type, url: url, range: range, task: task)
+        }
+    }
+
+    /// Opens and seeks the file before sending headers, then streams the byte range in chunks
+    /// off the main thread. After headers have been sent, read errors report via didFailWithError
+    /// instead of sending a second HTTPURLResponse.
+    private struct TaskBox: @unchecked Sendable {
+        let task: WKURLSchemeTask
+    }
+
+    private nonisolated func stream(_ file: URL, type: String, url: URL, range: String?, task: WKURLSchemeTask) {
+        let id = ObjectIdentifier(task)
+        let box = TaskBox(task: task)
+        io.async { [weak self] in
+            guard let self else { return }
+            let handle: FileHandle
+            do {
+                handle = try FileHandle(forReadingFrom: file)
+            } catch {
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.fail(box.task, 404, "cannot read \(file.lastPathComponent)") } }
+                return
+            }
+            defer { try? handle.close() }
+
+            let size: UInt64
+            do {
+                size = try handle.seekToEnd()
+            } catch {
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.fail(box.task, 500, "cannot read \(file.lastPathComponent)") } }
+                return
+            }
+
             var status = 200
             var start: UInt64 = 0
             var length = size
@@ -83,8 +125,15 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
                 guard let r = ByteRange(header: range, size: size) else {
                     var bad = headers(type: "text/plain", length: 0)
                     bad["Content-Range"] = "bytes */\(size)"
-                    task.didReceive(HTTPURLResponse(url: url, statusCode: 416, httpVersion: "HTTP/1.1", headerFields: bad)!)
-                    return finish(task)
+                    let response = makeResponse(url: url, status: 416, fields: bad)
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard self.live.contains(id) else { return }
+                            box.task.didReceive(response)
+                            self.finish(box.task)
+                        }
+                    }
+                    return
                 }
                 status = 206
                 start = r.start
@@ -92,38 +141,47 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
                 fields = headers(type: type, length: length)
                 fields["Content-Range"] = "bytes \(r.start)-\(r.end)/\(size)"
             }
-            task.didReceive(HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: fields)!)
-            stream(file, from: start, length: length, task: task)
-        }
-    }
 
-    /// Reads the byte range in chunks off the main thread and hands each chunk to WebKit on
-    /// the main thread, stopping as soon as WebKit cancels the task.
-    private nonisolated func stream(_ file: URL, from start: UInt64, length: UInt64, task: WKURLSchemeTask) {
-        let id = ObjectIdentifier(task)
-        io.async { [weak self] in
-            guard let self else { return }
-            guard let handle = try? FileHandle(forReadingFrom: file) else {
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.fail(task, 404, "cannot read \(file.lastPathComponent)") } }
+            do {
+                try handle.seek(toOffset: start)
+            } catch {
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.fail(box.task, 500, "cannot seek \(file.lastPathComponent)") } }
                 return
             }
-            defer { try? handle.close() }
-            do { try handle.seek(toOffset: start) } catch {}
+
+            let response = makeResponse(url: url, status: status, fields: fields)
+            var stopped = false
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated {
+                    if self.live.contains(id) { box.task.didReceive(response) } else { stopped = true }
+                }
+            }
+            if stopped { return }
+
             var remaining = length
             let chunk: UInt64 = 1 << 20
             while remaining > 0 {
-                let data = (try? handle.read(upToCount: Int(min(chunk, remaining)))) ?? Data()
-                if data.isEmpty { break }
+                let data: Data
+                do {
+                    data = try handle.read(upToCount: Int(min(chunk, remaining))) ?? Data()
+                } catch {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self.failAfterResponse(box.task, error: error) } }
+                    return
+                }
+                if data.isEmpty {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self.failAfterResponse(box.task, error: CocoaError(.fileReadUnknown)) } }
+                    return
+                }
                 remaining -= UInt64(data.count)
-                var stopped = false
+                var cancelled = false
                 DispatchQueue.main.sync {
                     MainActor.assumeIsolated {
-                        if self.live.contains(id) { task.didReceive(data) } else { stopped = true }
+                        if self.live.contains(id) { box.task.didReceive(data) } else { cancelled = true }
                     }
                 }
-                if stopped { return }
+                if cancelled { return }
             }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.finish(task) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.finish(box.task) } }
         }
     }
 
@@ -135,8 +193,13 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
     private func fail(_ task: WKURLSchemeTask, _ status: Int, _ message: String) {
         guard live.contains(ObjectIdentifier(task)), let url = task.request.url else { return }
         let body = Data(message.utf8)
-        task.didReceive(HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers(type: "text/plain; charset=utf-8", length: UInt64(body.count)))!)
+        task.didReceive(makeResponse(url: url, status: status, fields: headers(type: "text/plain; charset=utf-8", length: UInt64(body.count))))
         task.didReceive(body)
         finish(task)
+    }
+
+    private func failAfterResponse(_ task: WKURLSchemeTask, error: Error) {
+        guard live.remove(ObjectIdentifier(task)) != nil else { return }
+        task.didFailWithError(error)
     }
 }

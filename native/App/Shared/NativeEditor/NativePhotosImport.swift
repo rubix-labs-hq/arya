@@ -338,24 +338,133 @@ enum NativePhotosImportBatch {
 }
 // END PHOTOS IMPORT CONTROLLER
 
+enum NativePhotosImportCleanup {
+    static let directoryPrefix = "reel-photos-"
+    static let defaultStaleAge: TimeInterval = 3600
+
+    /// Removes a single temporary Photos import directory (`reel-photos-*`) inside `temporaryDirectory`.
+    static func removeTemporaryItem(at url: URL, in temporaryDirectory: URL = FileManager.default.temporaryDirectory) {
+        let tempRoot = temporaryDirectory.standardizedFileURL.resolvingSymlinksInPath()
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+        let candidate: URL
+        if resolved.lastPathComponent.hasPrefix(directoryPrefix),
+           resolved.deletingLastPathComponent() == tempRoot {
+            candidate = resolved
+        } else if resolved.deletingLastPathComponent().lastPathComponent.hasPrefix(directoryPrefix),
+                  resolved.deletingLastPathComponent().deletingLastPathComponent() == tempRoot {
+            candidate = resolved.deletingLastPathComponent()
+        } else {
+            return
+        }
+        try? FileManager.default.removeItem(at: candidate)
+    }
+
+    /// Prunes abandoned `tmp/reel-photos-*` directories older than `maxAge` seconds.
+    @discardableResult
+    static func pruneStaleTemporaryDirectories(
+        in temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+        olderThan maxAge: TimeInterval = defaultStaleAge,
+        now: Date = Date()
+    ) -> Int {
+        let manager = FileManager.default
+        guard let entries = try? manager.contentsOfDirectory(
+            at: temporaryDirectory,
+            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey, .creationDateKey, .isSymbolicLinkKey],
+            options: [.skipsSubdirectoryDescendants]
+        ) else { return 0 }
+        let cutoff = now.addingTimeInterval(-max(0, maxAge))
+        var removed = 0
+        for entry in entries where entry.lastPathComponent.hasPrefix(directoryPrefix) {
+            guard let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .creationDateKey, .isSymbolicLinkKey]),
+                  values.isDirectory == true, values.isSymbolicLink != true else { continue }
+            let stamp = values.contentModificationDate ?? values.creationDate ?? .distantPast
+            guard stamp <= cutoff else { continue }
+            if (try? manager.removeItem(at: entry)) != nil { removed += 1 }
+        }
+        return removed
+    }
+}
+
 #if os(iOS)
 import CoreTransferable
 import PhotosUI
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
-private struct ImportedPhotoFile: Transferable {
+@MainActor
+private final class PhotosImportBackgroundLease {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+    var onExpire: (@MainActor () -> Void)?
+
+    func begin() {
+        #if !targetEnvironment(macCatalyst)
+        end()
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "Arya Photos import") { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.onExpire?()
+                self?.end()
+            }
+        }
+        #endif
+    }
+
+    func end() {
+        onExpire = nil
+        #if !targetEnvironment(macCatalyst)
+        guard identifier != .invalid else { return }
+        let id = identifier
+        identifier = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+        #endif
+    }
+}
+
+/// Automatically removes its `reel-photos-*` temp directory if a transfer is dropped or cancelled
+/// before ownership is handed to `NativePhotosImportBatch`.
+private final class TempPhotoFileBox: @unchecked Sendable {
     let url: URL
+    private let lock = NSLock()
+    private var disarmed = false
+
+    init(url: URL) { self.url = url }
+
+    func takeURL() -> URL {
+        lock.withLock { disarmed = true }
+        return url
+    }
+
+    deinit {
+        let shouldRemove = lock.withLock { !disarmed }
+        if shouldRemove {
+            NativePhotosImportCleanup.removeTemporaryItem(at: url)
+        }
+    }
+}
+
+private struct ImportedPhotoFile: Transferable {
+    private let box: TempPhotoFileBox
+    func takeURL() -> URL { box.takeURL() }
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .movie) { received in try copy(received.file) }
         FileRepresentation(importedContentType: .image) { received in try copy(received.file) }
     }
     private static func copy(_ source: URL) throws -> ImportedPhotoFile {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reel-photos-\(UUID().uuidString)", isDirectory: true)
+        try Task.checkCancellation()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("\(NativePhotosImportCleanup.directoryPrefix)\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent(source.lastPathComponent)
-        do { try FileManager.default.copyItem(at: source, to: url); return ImportedPhotoFile(url: url) }
-        catch { try? FileManager.default.removeItem(at: folder); throw error }
+        do {
+            try FileManager.default.copyItem(at: source, to: url)
+            if Task.isCancelled {
+                try? FileManager.default.removeItem(at: folder)
+                throw CancellationError()
+            }
+            return ImportedPhotoFile(box: TempPhotoFileBox(url: url))
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
     }
 }
 
@@ -401,8 +510,14 @@ struct NativePhotosImport: View {
             onStart()
             importing = true
             let contextID = model.processingContextID
-            task = Task {
+            DispatchQueue.global(qos: .utility).async {
+                NativePhotosImportCleanup.pruneStaleTemporaryDirectories()
+            }
+            let backgroundLease = PhotosImportBackgroundLease()
+            backgroundLease.begin()
+            let importTask = Task {
                 defer {
+                    backgroundLease.end()
                     if model.mediaImportRequest?.id == request.id { importing = false; items = []; task = nil }
                 }
                 do {
@@ -413,7 +528,7 @@ struct NativePhotosImport: View {
                     var outcome = try await NativePhotosImportBatch.run(items: selection, isCurrent: isCurrent,
                         transfer: { item in
                             onProgress("Loading the selected photo or video from Photos…")
-                            return try await item.loadTransferable(type: ImportedPhotoFile.self)?.url
+                            return try await item.loadTransferable(type: ImportedPhotoFile.self)?.takeURL()
                         },
                         copy: { url in
                             onProgress("Copying and checking the selected media…")
@@ -437,7 +552,7 @@ struct NativePhotosImport: View {
                             receiptDetails += registration.details
                             return try NativePhotosImportBatch.confirmed(receipt)
                         },
-                        cleanup: { url in try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) })
+                        cleanup: { url in NativePhotosImportCleanup.removeTemporaryItem(at: url) })
                     try Task.checkCancellation()
                     guard isCurrent() else { throw CancellationError() }
                     onProgress("Confirming the imported items in Media…")
@@ -464,6 +579,8 @@ struct NativePhotosImport: View {
                     onFailure(error.localizedDescription)
                 }
             }
+            backgroundLease.onExpire = { importTask.cancel() }
+            task = importTask
         }
     }
 }
