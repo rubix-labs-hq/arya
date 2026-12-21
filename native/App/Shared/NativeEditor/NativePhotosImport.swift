@@ -1430,3 +1430,148 @@ struct NativeMediaImportSheet: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 }
+
+#if os(iOS)
+struct NativeQuickStart: View {
+    @ObservedObject var session: EditorSession
+    @State private var items: [PhotosPickerItem] = []
+    @State private var options = false
+    @State private var captions = false
+    @State private var failure: String?
+    @State private var work: Task<Void, Never>?
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if let work {
+                ProgressView("Preparing your timeline…")
+                Button("Cancel") { work.cancel() }.frame(minHeight: 44)
+            } else {
+                PhotosPicker(selection: $items, maxSelectionCount: 12, selectionBehavior: .ordered,
+                             matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
+                    Label("Start with Photos", systemImage: "photo.on.rectangle.angled")
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent).tint(NativeEditorStyle.accent)
+                .foregroundStyle(NativeEditorStyle.accentInk)
+                .accessibilityIdentifier("welcome.photos")
+                Button("Try a sample edit") { begin(.sample) }
+                    .frame(minHeight: 44).accessibilityIdentifier("welcome.sample")
+            }
+            if let failure { Text(failure).font(.footnote).foregroundStyle(NativeEditorStyle.error) }
+        }
+        .onChange(of: items) { _, next in if !next.isEmpty { options = true } }
+        .sheet(isPresented: $options, onDismiss: { items = [] }) {
+            NavigationStack {
+                List {
+                    Section {
+                        Button("Keep full clips") { begin(.original) }
+                    } footer: {
+                        Text("Match the first image or video and keep your selection order.")
+                    }
+                    Section {
+                        Toggle("Caption speech on device", isOn: $captions)
+                        Button("Make a vertical short") { begin(.short) }
+                    } footer: {
+                        Text("Center-crop to 9:16 and cut to original music. Use up to two seconds per shot, or eight for a single video. You can change every cut, caption and music clip later.")
+                    }
+                }
+                .navigationTitle(items.count == 1 ? "Start with 1 item" : "Start with \(items.count) items")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { options = false } } }
+            }
+            .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }
+        .onDisappear { work?.cancel() }
+    }
+
+    private func begin(_ mode: QuickCut.Mode) {
+        guard work == nil, session.folder == nil else { return }
+        let selection = items, owner = session.sessionID, wantsCaptions = captions
+        options = false
+        failure = nil
+        work = Task { @MainActor in
+            defer { work = nil }
+            let fm = FileManager.default
+            let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? fm.removeItem(at: scratch) }
+            var originals: [URL] = []
+            defer { originals.forEach { NativePhotosImportCleanup.removeTemporaryItem(at: $0) } }
+            do {
+                try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
+                for item in selection {
+                    try Task.checkCancellation()
+                    guard let file = try await item.loadTransferable(type: ImportedPhotoFile.self) else {
+                        throw ReelBackend.APIError("An item could not be loaded. Download it in Photos and try again.")
+                    }
+                    originals.append(file.takeURL())
+                }
+                let sources = mode == .sample ? try Self.postcards(in: scratch) : originals
+                let docs = try fm.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                let name = NativeProjectCreation.defaultName(in: docs, base: mode == .sample ? "Afterglow" : mode == .short ? "Vertical Short" : "Photos Edit")
+                let stage = scratch.appendingPathComponent("Edit")
+                let result = try await QuickCut.build(in: stage, name: name, sources: sources, mode: mode,
+                                                      captions: wantsCaptions, coreScript: session.editor.coreScript)
+                try Task.checkCancellation()
+                guard session.sessionID == owner, session.folder == nil else { return }
+                let projects = docs.appendingPathComponent("Projects")
+                if !fm.fileExists(atPath: projects.path) { try fm.createDirectory(at: projects, withIntermediateDirectories: false) }
+                let props = try projects.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                guard props.isDirectory == true, props.isSymbolicLink != true else { throw ReelBackend.APIError("Check the Projects folder in Files.") }
+                let target = projects.appendingPathComponent(name)
+                try fm.moveItem(at: stage, to: target)
+                session.open(target, completion: { outcome in
+                    switch outcome {
+                    case .success:
+                        if mode != .sample { EditingMilestones.shared.mark(.imported) }
+                        session.nativeEditor.quickStartTools = true
+                        if result.missingCaptions { session.toast("Some speech could not be captioned. Open Captions to review the short.") }
+                    case .failure(let error):
+                        if !(error is CancellationError) { session.error = error.localizedDescription }
+                    }
+                })
+            } catch is CancellationError { }
+            catch { failure = error.localizedDescription }
+        }
+    }
+
+    /// Three original dusk landscapes, generated locally and saved as separate stills.
+    private static func postcards(in folder: URL) throws -> [URL] {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 1080, height: 1920), format: format)
+        return try (0..<3).map { scene in
+            let url = folder.appendingPathComponent("Coast-\(scene).png")
+            let data = renderer.pngData { context in
+                let c = context.cgContext
+                func ink(_ rgb: Int) -> CGColor {
+                    UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1).cgColor
+                }
+                let palette = [[0x223F77, 0xF68A77, 0xFECC9B], [0x18244B, 0x9368AA, 0xFF9C78], [0x0C1539, 0x31478A, 0xBB7596]][scene]
+                let colors = palette.map(ink) as CFArray
+                if let fill = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: nil) {
+                    c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 0, y: 1160), options: .drawsAfterEndLocation)
+                }
+                let x = CGFloat([690, 360, 550][scene])
+                c.setFillColor(ink(0xFFF1CE))
+                c.fillEllipse(in: CGRect(x: x - 154, y: CGFloat(560 + 145 * scene), width: 308, height: 308))
+                for layer in 0..<5 {
+                    c.setFillColor(ink([0x846596, 0x58477F, 0x3D3568, 0x272451, 0x141735][layer]))
+                    c.beginPath()
+                    c.move(to: CGPoint(x: 0, y: 1920))
+                    for column in stride(from: 0, through: 1080, by: 6) {
+                        let t = CGFloat(column) / 1080
+                        let phase = CGFloat(layer * 5 + scene * 3)
+                        let ridge = 115 * sin(5 * t + phase) + 55 * cos(12 * t + phase) + 14 * sin(39 * t)
+                        c.addLine(to: CGPoint(x: CGFloat(column), y: CGFloat(1030 + layer * 146) + ridge))
+                    }
+                    c.addLine(to: CGPoint(x: 1080, y: 1920))
+                    c.fillPath()
+                }
+            }
+            try data.write(to: url)
+            return url
+        }
+    }
+}
+#endif

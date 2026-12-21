@@ -708,6 +708,7 @@ final class NativeEditorModel: ObservableObject {
     private var applyingSelection = false
     @Published var composition: String? { didSet { discardRenderPreview(redraw: false); viewerComparison = nil; selectedID = nil; seek(0) } }
     @Published var panel: NativePanel = .edit { didSet { if oldValue != panel { discardRenderPreview() }; if panel == .color { if let metalFrame { frame = try? metalFrame.cgImage() }; requestFrame() } } }
+    @Published var quickStartTools = false
     @Published var requestedWorkspace: NativePanel?
     /// Counted up by the menu bar's Show Assistant command. The editor view answers each change with the
     /// same toggle as Ask Arya. A count cannot stick, so a press with no editor on screen is dropped.
@@ -1029,6 +1030,7 @@ final class NativeEditorModel: ObservableObject {
     // Call only after the owning import batch's validated receipt and stale-context guard.
     func confirmImportFeedback(imported: Int, failed: Int) {
         guard !Task.isCancelled else { return }
+        if imported > 0 { EditingMilestones.shared.mark(.imported) }
         emitHaptic(NativeHapticPolicy.imported(count: imported, failures: failed))
     }
     func registerExportFeedback(_ reply: [String: Any]) {
@@ -1044,6 +1046,9 @@ final class NativeEditorModel: ObservableObject {
         }
         #endif
         guard kind == .success else { return }
+        if ["mp4", "mov"].contains((job.string("output") as NSString).pathExtension.lowercased()) {
+            EditingMilestones.shared.mark(.exported)
+        }
         let showSupport = NativeSupportPromptLedger.successfulExport()
         #if os(iOS)
         let video = NativeReviewPromptLedger.successfulExport(output: job.string("output"))
@@ -1131,6 +1136,7 @@ final class NativeEditorModel: ObservableObject {
         mediaRestoreTask = nil; restoringMediaSource = nil
         missingMediaRestoreRequest = nil
         mediaImportRequest = nil; mediaImportNavigation = nil
+        quickStartTools = false
         requestedWorkspace = nil
         transcript.projectDidChange()
         discardRenderPreview(redraw: false); projectRevision = UUID()
@@ -1220,6 +1226,10 @@ final class NativeEditorModel: ObservableObject {
         let value = try await session.request(method: method ?? (body == nil ? "GET" : "POST"), path: path, body: body.map { JSON(any: $0).text })
         guard session.backend === backend, !Task.isCancelled else { throw CancellationError() }
         let fields = try JSON.parse(value.text) as? [String: Any] ?? [:]
+        if path == "/api/ops", fields["project"] != nil,
+           let ops = body?["ops"] as? [[String: Any]], ops.contains(where: { ($0["op"] as? String) != "import" }) {
+            EditingMilestones.shared.mark(.edited)
+        }
         if fields["project"] != nil { receive("project", value.text) }
         return fields
     }

@@ -9,7 +9,7 @@ export const pageLastModified = {
   install: '2026-12-12',
   help: '2026-12-12',
   support: '2026-12-12',
-  privacy: '2026-12-12',
+  privacy: '2026-12-21',
   terms: '2026-12-12',
   project: '2026-12-12',
   mac: '2026-12-12',

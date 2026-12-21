@@ -200,3 +200,28 @@ export function validateSlot(slot, spec) {
   }
   return errors;
 }
+
+// Alternative iPhone sequence for the 1.5 listing. Keep the current set as control.
+export const AFTERGLOW = [
+  {
+    slot: 1, id: '01-finished-short', eyebrow: 'FREE 1080P EXPORT',
+    headline: ['Your video.', 'No watermark.'], accentLine: 1,
+    proof: ['No ads', 'No account'], layout: 'ios-result',
+    capture: 'scripts/app-store-screenshots/assets/afterglow-poster.webp',
+    captureAlt: 'First exported frame of the Afterglow sample short',
+  },
+  {
+    slot: 2, id: '02-timeline', eyebrow: 'START WITH PHOTOS',
+    headline: ['Cut to music.', 'Edit every shot.'], accentLine: 1,
+    proof: ['Trim clips', 'Style captions'], layout: 'ios-device',
+    capture: 'scripts/app-store-screenshots/assets/afterglow-edit.webp',
+    captureAlt: 'Arya on iPhone with the vertical Afterglow project on the timeline',
+  },
+  {
+    slot: 3, id: '03-share', eyebrow: 'SAVE TO PHOTOS',
+    headline: ['Export free.', 'Share in 1080p.'], accentLine: 1,
+    proof: ['On your device', 'No login'], layout: 'ios-device',
+    capture: 'scripts/app-store-screenshots/assets/afterglow-saved.webp',
+    captureAlt: 'A completed H.264 export with Share video and Save to Photos actions',
+  },
+];
