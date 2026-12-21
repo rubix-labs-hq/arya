@@ -1,7 +1,7 @@
 import { appStoreCampaignURL } from '../assets/config.mjs';
 import { assistantCopy, brewRowMarkup, footageCredit, primaryAction, proCopy } from './product-home.mjs';
 
-export const landingRoutes = ['mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma'];
+export const landingRoutes = ['mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma', 'free-video-editor-no-watermark', 'capcut-alternative', 'automatic-captions', 'vertical-video-editor'];
 
 export function landingPages({
   esc,
@@ -409,7 +409,82 @@ ${ctaBand(
   `${macButton('Download Arya for Mac', '', 'site-figma-closing')}${iosButton('site-figma-closing', 'Download on the App Store', 'secondary closing-ios')}${button('/install/', 'Installation guide', 'secondary')}`
 )}`);
 
+  const guides = [
+    {
+      route: 'free-video-editor-no-watermark',
+      title: 'Free video editor without a watermark',
+      lead: 'Export a finished video without a logo, an end card or an account. Try a six-second project before you bring your own footage.',
+      task: 'Save a clean MP4',
+      steps: [
+        'Open Afterglow and press Play. Watch the bottom of each frame. The words are editable captions. Select a caption on the timeline to change it.',
+        'Choose Export video to open Deliver. Keep Entire timeline selected to include all three shots. Choose a video preset your browser supports, then select Render.',
+        'In Saved exports, choose Download. Open the file outside Arya and check the first and last frames. To keep editing on another device, also download a project backup under Projects &amp; backups.',
+      ],
+      detail: 'The hosted editor renders up to five minutes per export. For a longer cut, start in the direct Mac edition. It includes free ProRes and HDR export. The App Store edition has its own export options.',
+      question: 'Does the free browser editor add a watermark?',
+      answer: 'No. The MP4 contains the layers you put on the timeline. You can change or remove the example captions before exporting.',
+    },
+    {
+      route: 'capcut-alternative',
+      title: 'An open-source CapCut alternative',
+      lead: 'Moving a short to Arya? Bring the original clips for a flexible recut, or bring a finished video to make a quick trim. Here is what you can change in each case.',
+      task: 'Rebuild a short from source clips',
+      steps: [
+        'Use the existing export as a timing reference. Write down where the cuts land and keep a copy of the original footage and music you have permission to use.',
+        'Open Afterglow to see a three-shot sequence. In the timeline, each image lasts two seconds. Select one shot to try a trim, then undo it. The score and captions have separate tracks.',
+        'Start a new vertical project from Projects &amp; backups. Import your originals, place them in order, and rebuild your titles and timing. If you only have the final MP4, you can cut it and add layers, but its baked-in titles stay in the picture.',
+      ],
+      detail: 'Arya does not open CapCut project files. Keep the original project until you have checked the new export. See the <a href="/compare/">format comparison</a> for other editing tools and timeline formats.',
+      question: 'Can I keep the video on my device?',
+      answer: 'Yes. Manual editing and rendering in the browser use local storage. Download a backup before clearing site data. The direct Mac app saves projects as folders.',
+    },
+    {
+      route: 'automatic-captions',
+      title: 'Automatic captions you can edit',
+      lead: 'Turn recorded speech into timed words in the native app. Then correct names, adjust timing and check the text against the picture before you export.',
+      task: 'Check the timing of a caption',
+      steps: [
+        'In the native app, select a clip with speech and open the transcript tools. Transcribe the clip, then listen back while you check names, numbers and pauses.',
+        'Create captions from the corrected transcript. For a quick timing exercise, open Afterglow in the browser. It contains three prepared captions and an instrumental score.',
+        'Find the cut at two seconds, where THE COAST changes to AFTER HOURS. Select the second caption and adjust its start. Play across the cut to check whether the first word lands on the new picture.',
+      ],
+      detail: 'The hosted browser example lets you edit existing captions. It does not transcribe audio. Native transcription uses Apple Speech on device where supported and may use Apple’s service otherwise. The locally run editor uses whisper.cpp.',
+      question: 'Can I deliver a separate subtitle file?',
+      answer: 'The native and locally run editors support SRT and WebVTT. For a video with the words always visible, use a caption track with burn-in enabled.',
+    },
+    {
+      route: 'vertical-video-editor',
+      title: 'A vertical video editor for 9:16 shorts',
+      lead: 'See how three two-second shots fit a six-second music loop. Adjust the framing and change the pace without flattening your edit.',
+      task: 'Cut three shots to the beat',
+      steps: [
+        'Press Play in Afterglow. At 120 beats per minute, four beats take two seconds. Watch where the sun changes position at the two- and four-second marks.',
+        'Select a shot on the video track. Adjust its position in the inspector, keeping the horizon and subject inside the tall frame. Check how the caption sits over the darker hills.',
+        'Choose Deliver and check that the height is greater than the width. Render the entire timeline, download the result, and watch it on your phone before posting.',
+      ],
+      detail: 'For your own footage, choose New 9:16 project in the browser. In the native editor you can also create a separate short from a longer recording and adjust the reframing over time.',
+      question: 'Can I change the music without rebuilding the cut?',
+      answer: 'Yes. The music is a separate audio clip. Mute its track to compare the rhythm, then add a track you have permission to use.',
+    },
+  ]
+  const guidePages = guides.map(({ route, title, lead, task, steps, detail, question, answer }) => {
+    const entries = [[question, answer]]
+    const demo = browserEditor ? `<a class="button" data-placement="${route}" href="${browserEditor}?demo=afterglow">Edit Afterglow in your browser</a>` : ''
+    const intro = hero('Arya editing guide', title, lead, demo + macButton('Download Arya for Mac', 'secondary'), browserEditor ? 'Chrome or Edge · No install · Creates a separate project' : '')
+    const body = article([['example', 'Watch the export'], ['practice', task], ['faq', 'Questions'], ['more', 'More guides']], `
+<h2 id="example">Afterglow in six seconds</h2>
+<figure class="afterglow-film"><video controls playsinline preload="none" width="1080" height="1920" aria-label="Afterglow, three sunset illustrations with instrumental music and the captions The Coast, After Hours and Last Light" poster="/assets/product/afterglow.webp" src="/assets/product/afterglow.mp4"></video>
+<figcaption>Exported from Arya in Chrome. Three original landscapes, three caption clips and a separate music track.</figcaption></figure>
+<h2 id="practice">${task}</h2><ol>${steps.map(step => `<li>${step}</li>`).join('')}</ol>
+<p>${detail}</p>
+${demo ? `<div class="actions">${demo}</div>` : ''}
+<h2 id="faq">Questions</h2>${faq(entries)}
+<h2 id="more">More editing guides</h2><ul>${guides.filter(g => g.route !== route).map(g => `<li><a href="/${g.route}/">${g.title}</a></li>`).join('')}</ul>`)
+    return [route, title + ' | Arya', lead, intro + body, entries]
+  })
+
   return [
+    ...guidePages,
     [
       'mac',
       'Arya for Mac | Free open-source video editor',

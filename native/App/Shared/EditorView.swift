@@ -337,6 +337,9 @@ struct StartView: View {
                     .frame(maxWidth: 560)
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("Quick start project formats")
+                    #else
+                    NativeQuickStart(session: session)
+                        .controlSize(.large).frame(maxWidth: 400)
                     #endif
                     Group {
                         if NativeWelcomeLayout.horizontalActions(width: geometry.size.width, height: geometry.size.height, accessibility: dynamicTypeSize.isAccessibilitySize) {

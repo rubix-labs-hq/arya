@@ -32,7 +32,7 @@ const noLeaks = (pages, label) => {
     assert.doesNotMatch(text(file), /\bundefined\b|\bnull\b|\bNaN\b|\[object Object\]/, `${name} prints a missing value (${label})`);
   }
 };
-const outputs = ['index.html', '404.html', ...['download', 'install', 'help', 'support', 'privacy', 'terms', 'project', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma'].map(route => `${route}/index.html`), 'llms.txt', 'llms-full.txt'];
+const outputs = ['index.html', '404.html', ...['download', 'install', 'help', 'support', 'privacy', 'terms', 'project', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma', 'free-video-editor-no-watermark', 'capcut-alternative', 'automatic-captions', 'vertical-video-editor'].map(route => `${route}/index.html`), 'llms.txt', 'llms-full.txt'];
 const text = html => html.replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
 
 async function build(config) {

@@ -225,3 +225,28 @@ export const AFTERGLOW = [
     captureAlt: 'A completed H.264 export with Share video and Save to Photos actions',
   },
 ];
+
+// Variant B uses actual Mac windows from one continuous edit of the bundled sample.
+export const MAC_AFTERGLOW = [
+  {
+    slot: 1, id: '01-edit', eyebrow: 'START WITH PHOTOS',
+    headline: ['Make a short.', 'Keep every cut.'], accentLine: 1,
+    proof: ['Editable timeline', 'Original music'], layout: 'mac-hero-window',
+    capture: 'scripts/app-store-screenshots/assets/mac-afterglow-edit.webp',
+    captureAlt: 'Afterglow on the Mac timeline with three separate portrait shots',
+  },
+  {
+    slot: 2, id: '02-caption', eyebrow: 'CAPTIONS',
+    headline: ['Time each line.', 'Set the type.'], accentLine: 1,
+    proof: ['Text', 'Timing', 'Type size'], layout: 'mac-hero-window',
+    capture: 'scripts/app-store-screenshots/assets/mac-afterglow-caption.webp',
+    captureAlt: 'A selected caption and its timing, text and type controls in Arya',
+  },
+  {
+    slot: 3, id: '03-grade', eyebrow: 'COLOR & SCOPES',
+    headline: ['Shape the light.', 'Shot by shot.'], accentLine: 1,
+    proof: ['Color wheels', 'Live waveform'], layout: 'mac-hero-window',
+    capture: 'scripts/app-store-screenshots/assets/mac-afterglow-grade.webp',
+    captureAlt: 'The first sunset shot with color wheels and a waveform scope',
+  },
+];

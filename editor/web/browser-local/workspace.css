@@ -32,3 +32,34 @@
 .browser-export-preview audio { width: 100%; }
 .browser-export-preview button { min-height: 44px; }
 .browser-export-name { overflow-wrap: anywhere; }
+
+.sample-start { display: flex; align-items: center; gap: 14px; margin: 14px 0; min-height: 76px; text-align: left; color: var(--text); padding: 8px 16px 8px 8px; border-radius: 12px; background: linear-gradient(110deg, #332a41, #25212a); border: 1px solid #64516a; text-decoration: none; }
+.sample-start:hover, .sample-start:focus-visible { border-color: var(--accent); }
+.sample-start small { display: block; color: #d5ccdb; margin-top: 4px; font-size: 12px; line-height: 1.4; }
+.sample-start strong { color: #ffe0ad; font-size: 15px; }
+.sample-start > :last-child { margin-left: auto; font-size: 22px; color: #ffe0ad; }
+.sample-art { flex: 0 0 58px; height: 60px; border-radius: 7px; background: radial-gradient(ellipse 80% 44% at 20% 104%, #222044 99%, transparent), radial-gradient(ellipse 78% 52% at 90% 109%, #59447d 99%, transparent), radial-gradient(circle at 62% 47%, #fff1ce 18%, transparent 19%), linear-gradient(#364576, #f68a77 65%, #fecc9b); }
+.sample-guide { color: var(--text); display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.sample-guide button { min-width: 44px; font-size: 19px; }
+@media (max-width: 760px) {
+  .browser-workspace:has(.sample-guide) { gap: 0 8px; justify-content: space-between; }
+  .browser-workspace:has(.sample-guide) .browser-download-cta { display: none; }
+  .sample-guide { width: 100%; justify-content: space-between; }
+  .browser-project-dialog input, .browser-project-dialog select, .browser-project-dialog button, .welcome-formats button, .welcome-media-button, .deliver-render { min-height: 44px; touch-action: manipulation; }
+  .welcome .welcome-media-hint { display: none; }
+  .browser-project-dialog { overscroll-behavior: contain; }
+}
+@media (max-width: 760px) {
+  /* A single scrollable transport row keeps the picture visible above the timeline. */
+  .page.phone-edit .viewer .transport, .page.deliver .viewer .transport {
+    flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
+  }
+  .page.phone-edit .viewer .transport > *, .page.deliver .viewer .transport > * { flex: none; flex-wrap: nowrap; max-width: none; }
+  .page.phone-edit .viewer .transport .buttons:not(.right), .page.deliver .viewer .transport .buttons:not(.right) { order: -1; }
+  .page.deliver .deliver-viewer-tools:has(button:only-child:disabled) { display: none; }
+  .page.deliver .deliver-settings { order: -1; }
+  .page.deliver .deliver-queue:has(.job) { order: -2; max-height: min(62dvh, 450px); overflow-y: auto; }
+  .page.deliver .deliver-queue button { min-height: 44px; min-width: 44px; }
+  .page.deliver .deliver-center { height: max(280px, 40dvh); }
+  .welcome .sample-start { margin: 0; }
+}

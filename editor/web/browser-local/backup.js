@@ -1,3 +1,4 @@
+import { afterglow } from './afterglow.js'
 import { admitBackupProject } from './project-admission.js'
 const MAGIC = 'ARYA-BROWSER-BACKUP-1\n'
 const MAX_HEADER = 16 * 1024 * 1024
@@ -102,8 +103,19 @@ export async function readBackup(file) {
 }
 
 export async function restoreBackup(backend, file, signal, onPhase = () => {}) {
-  if ([...backend.jobs.values()].some(job => ['running', 'queued', 'cancelling', 'committing'].includes(job.state)) || backend.importController) throw new Error('Finish or cancel the current import or export before reopening a backup.')
-  const context = backend.context(), backup = await readBackup(file), id = backend.uuid(), files = new Map()
+  return createFromMedia(backend, () => readBackup(file), signal, onPhase)
+}
+
+export async function openSample(backend, signal, onPhase = () => {}) {
+  const result = await createFromMedia(backend, () => afterglow(backend.core), signal, onPhase)
+  backend.sampleRoot = result.root
+  backend.resetImportResult()
+  return result
+}
+
+async function createFromMedia(backend, prepare, signal, onPhase) {
+  if ([...backend.jobs.values()].some(job => ['running', 'queued', 'cancelling', 'committing'].includes(job.state)) || backend.importController) throw new Error('Finish or cancel the current import or export before opening a project.')
+  const context = backend.context(), backup = await prepare(), id = backend.uuid(), files = new Map()
   const release = await backend.storage.holdRestore(id)
   try {
   // Restoration creates a separate project. Failed copies never overwrite the current one.
