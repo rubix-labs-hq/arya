@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { DISPLAY_SPECS, LEGIBILITY_BUDGET, SLOTS, validateSlot } from './config.mjs';
+import { AFTERGLOW, DISPLAY_SPECS, LEGIBILITY_BUDGET, SLOTS, validateSlot } from './config.mjs';
 import { verifyPngInfo } from './render.mjs';
 import { REPO_ROOT, renderSearchTilePreviewHtml, renderSlideHtml } from './template.mjs';
 
@@ -109,4 +109,14 @@ test('verifyPngInfo enforces opaque RGB (colorType=2) when stripAlpha is enabled
     verifyPngInfo({ width: 1290, height: 2796, colorType: 6 }, { width: 1290, height: 2796, stripAlpha: false }),
     { width: 1290, height: 2796, colorType: 6 },
   );
+});
+
+test('Afterglow treatment has three real assets and passes both phone budgets', () => {
+  assert.deepEqual(AFTERGLOW.map(slot => slot.slot), [1, 2, 3]);
+  for (const spec of Object.values(DISPLAY_SPECS).filter(s => s.platform === 'ios')) {
+    for (const slot of AFTERGLOW) {
+      assert.deepEqual(validateSlot(slot, spec), []);
+      assert.match(renderSlideHtml(slot, spec, REPO_ROOT), /data:image\/webp;base64,/);
+    }
+  }
 });

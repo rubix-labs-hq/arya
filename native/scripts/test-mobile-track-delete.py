@@ -11,7 +11,8 @@ args=parser.parse_args();repo=args.repo_root;candidate=args.source_root or repo
 editor=repo/'native/App/Shared/NativeEditor'
 timeline=(candidate/'native/App/Shared/NativeEditor/NativeTimeline.swift').read_text()
 project=(editor/'NativeProject.swift').read_text();model=(editor/'NativeEditorModel.swift').read_text()
-backend=(repo/'native/ReelKit/Sources/ReelKit/ReelBackend.swift').read_text()
+kit=repo/'native/ReelKit/Sources/ReelKit'
+backend=(kit/'ReelBackend.swift').read_text()
 controller=timeline.split('// BEGIN TRACK DELETION CONTROLLER\n',1)[1].split('// END TRACK DELETION CONTROLLER',1)[0]
 helpers=project[project.index('extension Dictionary where Key == String, Value == Any {'):project.index('// Foundation-only receipt helpers')]
 projections=project[project.index('struct NativeProject {'):project.index('enum NativeProcessingRequests {')]
@@ -167,5 +168,5 @@ source='import Foundation\n'+haptics+helpers+projections+controller+r'''
 source=source.replace('__REAL_MODEL_DISPATCH__',call+edits).replace('__VERSION_GUARD__',version_guard)
 with tempfile.TemporaryDirectory(prefix='arya-track-delete-') as temp:
  d=Path(temp);swift=d/'Checks.swift';binary=d/'checks';swift.write_text(source)
- subprocess.run(['swiftc','-j1','-parse-as-library','-module-cache-path',str(d/'cache'),str(repo/'native/ReelKit/Sources/ReelKit/JSON.swift'),str(swift),'-o',str(binary)],check=True)
+ subprocess.run(['swiftc','-j1','-parse-as-library','-module-cache-path',str(d/'cache'),str(kit/'JSON.swift'),str(kit/'EditingMilestones.swift'),str(swift),'-o',str(binary)],check=True)
  subprocess.run([str(binary)],check=True)

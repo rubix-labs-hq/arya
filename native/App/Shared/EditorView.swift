@@ -276,9 +276,14 @@ struct StartView: View {
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .padding(.horizontal, 12)
         }
+        #if os(iOS)
+        .buttonStyle(.bordered)
+        .foregroundStyle(NativeEditorStyle.text)
+        #else
         .buttonStyle(.borderedProminent)
         .tint(NativeEditorStyle.accent)
         .foregroundStyle(NativeEditorStyle.accentInk)
+        #endif
         .keyboardShortcut("n")
         .accessibilityLabel("New Arya project")
         .accessibilityHint("Create a project to start editing")
@@ -313,6 +318,7 @@ struct StartView: View {
                     Text("Free 1080p export. No watermark, no ads, no account.")
                         .font(.subheadline).foregroundStyle(NativeEditorStyle.muted).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
+                    NativeQuickStart(session: session)
                     Group {
                         if dynamicTypeSize.isAccessibilitySize {
                             VStack(spacing: 10) {
