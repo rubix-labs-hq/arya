@@ -37,6 +37,7 @@ def main():
         'func editBatch(_ operations:',
     ])
     kit = repo / 'native/ReelKit/Sources/ReelKit'
+    milestones = kit / 'EditingMilestones.swift'
     json_source = (kit / 'JSON.swift').read_text()
     folder = block((kit / 'ProjectFolder.swift').read_text(), 'public struct ProjectFolder: Sendable')
     projections = project[project.index('struct NativeProject {'):project.index('enum NativeProcessingRequests {')]
@@ -331,7 +332,7 @@ func require(_ yes: Bool, _ text: String) { if !yes { fatalError(text) } }
         binary = temp / 'ImportChecks'
         cache = temp / 'module-cache'
         swift.write_text(source)
-        subprocess.run(['xcrun','swiftc','-j1','-parse-as-library','-module-cache-path',str(cache),str(swift),'-o',str(binary)],check=True)
+        subprocess.run(['xcrun','swiftc','-j1','-parse-as-library','-module-cache-path',str(cache),str(milestones),str(swift),'-o',str(binary)],check=True)
         replay = temp / 'post-import-edit.json'
         subprocess.run([str(binary),str(temp / 'fixtures'),str(replay)],check=True)
         js = '''import fs from 'node:fs'; import assert from 'node:assert/strict'; import {applyOps} from './editor/core/project.js';
@@ -353,6 +354,7 @@ console.log('Passed post-import production editBatch request through shared appl
         ui_fixture = fixture.replace('var folder: URL?', '@Published var folder: URL?').replace('var project: NativeProject?', '@Published var project: NativeProject?').replace('var version = 7', '@Published var version = 7').replace('var composition: String?', '@Published var composition: String?')
         model_helpers = '''
     var busy = false
+    @Published var quickStartTools = false
     var capabilities: [String: Any] = [:]
     var jobs: [[String: Any]] = []
     var metalFrame: Int?
@@ -420,7 +422,7 @@ extension View { func aryaContextAIMenu(_ model: NativeEditorModel, _ target: Na
         swift.write_text(ui_source)
         for sdk,target in [('macosx','arm64-apple-macos14.0'),('iphonesimulator','arm64-apple-ios17.0-simulator')]:
             sdk_path = subprocess.check_output(['xcrun','--sdk',sdk,'--show-sdk-path'],text=True).strip()
-            subprocess.run(['xcrun','swiftc','-j1','-typecheck','-sdk',sdk_path,'-target',target,'-module-cache-path',str(cache),str(swift)],check=True)
+            subprocess.run(['xcrun','swiftc','-j1','-typecheck','-sdk',sdk_path,'-target',target,'-module-cache-path',str(cache),str(milestones),str(swift)],check=True)
         print('Production Deliver panel and import sheet type-check for macOS 14 and iOS 17 Simulator. No app build or UI launch ran.')
 
 
