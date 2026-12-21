@@ -290,7 +290,7 @@ test('/privacy/?app=android and /download/?app=android stay completely free of A
   }
 });
 
-test('normal web pages without ?app=android remain unchanged with Arya 1.4.11 Mac and 1.4.11 iOS copy intact', async () => {
+test('normal web pages without ?app=android remain unchanged with Arya 1.5.0 Mac and 1.4.11 iOS copy intact', async () => {
   const { docRoot, fetchCalls } = await runPageInVM('help', '');
   assert.equal(docRoot.dataset.app, undefined);
   assert.equal(fetchCalls.length, 0, '/help/ does not unnecessarily fetch /config.json');
@@ -307,8 +307,8 @@ test('normal web pages without ?app=android remain unchanged with Arya 1.4.11 Ma
   const downloadHtml = await readFile(join(root, 'download/index.html'), 'utf8');
   const iosHtml = await readFile(join(root, 'ios/index.html'), 'utf8');
   const macHtml = await readFile(join(root, 'mac/index.html'), 'utf8');
-  assert.match(downloadHtml, /Version 1\.4\.11/);
-  assert.match(downloadHtml, /Version 1\.4\.11/);
+  assert.match(downloadHtml, /id="release-state"[^>]*>Version 1\.5\.0</);
+  assert.match(downloadHtml, /iPhone and iPad · Version 1\.4\.11/);
   assert.match(iosHtml, /1\.4\.11/);
-  assert.match(macHtml, /1\.4\.11/);
+  assert.match(macHtml, /1\.5\.0/);
 });

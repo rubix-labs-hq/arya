@@ -27,13 +27,9 @@ const proLive = macAppStoreRelease => {
 const macStoreTips = { version: '1.1.1', build: '5', pro: false };
 const universal = 'One Arya Pro purchase covers iPhone, iPad and the Mac App Store edition.';
 const early = 'If you installed Arya from the App Store before version 1.2.0, Arya Pro is included at no charge.';
-// No page prints a missing value, and no page names the release that is still being prepared.
-// That version is assembled here so this file does not name it either.
-const unreleased = [1, 5, 0].join('.');
 const noLeaks = (pages, label) => {
   for (const [name, file] of Object.entries(pages)) {
     assert.doesNotMatch(text(file), /\bundefined\b|\bnull\b|\bNaN\b|\[object Object\]/, `${name} prints a missing value (${label})`);
-    assert.ok(!file.includes(unreleased), `${name} names the unreleased version (${label})`);
   }
 };
 const outputs = ['index.html', '404.html', ...['download', 'install', 'help', 'support', 'privacy', 'terms', 'project', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma'].map(route => `${route}/index.html`), 'llms.txt', 'llms-full.txt'];
@@ -46,7 +42,15 @@ async function build(config) {
     await writeFile(join(directory, 'config.json'), JSON.stringify(config));
     const result = spawnSync(process.execPath, [join(directory, 'scripts/build.mjs')], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
-    return Object.fromEntries(await Promise.all(outputs.map(async name => [name, await readFile(join(directory, name), 'utf8')])));
+    const pages = Object.fromEntries(await Promise.all(outputs.map(async name => [name, await readFile(join(directory, name), 'utf8')])));
+    // The direct download can ship ahead of the stores. 1.2.0 is the historical Pro cutoff.
+    const versions = new Set(['1.2.0', config.release.version, config.mobileRelease.version, config.macAppStoreRelease?.version]);
+    for (const [name, file] of Object.entries(pages)) {
+      for (const [, version] of file.matchAll(/(?:Arya[ -]|[Vv]ersion |"softwareVersion":"|releases\/(?:tag|download)\/v)(\d+\.\d+\.\d+)/g)) {
+        assert.ok(versions.has(version), `${name} names an unconfigured Arya version ${version}`);
+      }
+    }
+    return pages;
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
