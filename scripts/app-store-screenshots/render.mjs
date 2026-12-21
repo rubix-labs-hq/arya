@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { AFTERGLOW, DISPLAY_SPECS, SLOTS, validateSlot } from './config.mjs';
+import { AFTERGLOW, MAC_AFTERGLOW, DISPLAY_SPECS, SLOTS, validateSlot } from './config.mjs';
 import { REPO_ROOT, renderSearchTilePreviewHtml, renderSlideHtml } from './template.mjs';
 
 const CHROME_CANDIDATES = [
@@ -110,7 +110,7 @@ export function renderAll({ outDir, afterglow = false, targets = ['ios-6.7', 'io
     for (const targetId of targets) {
       const spec = DISPLAY_SPECS[targetId];
       if (!spec) throw new Error(`Unknown display target: ${targetId}`);
-      const slots = afterglow && spec.platform === 'ios' ? AFTERGLOW : SLOTS[spec.platform];
+      const slots = (afterglow && ({ ios: AFTERGLOW, macos: MAC_AFTERGLOW })[spec.platform]) || SLOTS[spec.platform];
       const specDir = join(targetDir, spec.id);
       mkdirSync(specDir, { recursive: true });
 

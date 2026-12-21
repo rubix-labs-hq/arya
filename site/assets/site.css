@@ -730,3 +730,6 @@ html[data-app=android] a[href*="github.com"]{display:none!important}
 html[data-app=android] .android-footer-nav{display:flex;flex-wrap:wrap;gap:4px 18px}
 html[data-app=android] .android-footer-nav a{display:inline-flex;align-items:center;min-height:44px;color:var(--muted);text-decoration:none;font-size:.9375rem}
 html[data-app=android] .android-footer-nav a:hover,html[data-app=android] .android-footer-nav a[aria-current=page]{color:var(--paper);text-decoration:underline;text-underline-offset:4px}
+.afterglow-film{display:grid;align-items:center;justify-items:center;gap:16px;margin:24px 0}
+.afterglow-film video{display:block;width:min(100%,290px);height:auto;aspect-ratio:9/16;border-radius:14px;background:#161423}
+.afterglow-film figcaption{max-width:42ch;text-align:center;font-size:.95rem;line-height:1.5}

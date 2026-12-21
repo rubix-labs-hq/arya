@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { AFTERGLOW, DISPLAY_SPECS, LEGIBILITY_BUDGET, SLOTS, validateSlot } from './config.mjs';
+import { AFTERGLOW, MAC_AFTERGLOW, DISPLAY_SPECS, LEGIBILITY_BUDGET, SLOTS, validateSlot } from './config.mjs';
 import { verifyPngInfo } from './render.mjs';
 import { REPO_ROOT, renderSearchTilePreviewHtml, renderSlideHtml } from './template.mjs';
 
@@ -118,5 +118,13 @@ test('Afterglow treatment has three real assets and passes both phone budgets', 
       assert.deepEqual(validateSlot(slot, spec), []);
       assert.match(renderSlideHtml(slot, spec, REPO_ROOT), /data:image\/webp;base64,/);
     }
+  }
+});
+
+test('Mac Afterglow slots render native window captures within the landscape budget', () => {
+  assert.deepEqual(MAC_AFTERGLOW.map(slot => slot.slot), [1, 2, 3]);
+  for (const slot of MAC_AFTERGLOW) {
+    assert.deepEqual(validateSlot(slot, DISPLAY_SPECS.macos), []);
+    assert.match(renderSlideHtml(slot, DISPLAY_SPECS.macos, REPO_ROOT), /data:image\/webp;base64,/);
   }
 });

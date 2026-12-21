@@ -53,3 +53,21 @@ node scripts/arya-store-report.mjs 2026-12-14 2026-12-14 \
 ```
 
 The report keeps the latest revision for each day, separates Pro trials from paid units and flags missing dates. Downloads per thousand impressions use event counts. They do not measure unique people. Usage flags sent through voluntary feedback describe only the people who chose to share them.
+
+## Mac Afterglow treatment for 1.5.1
+
+```sh
+node scripts/app-store-screenshots/render.mjs --afterglow --only macos --out build/afterglow-mac
+```
+
+These three 2880×1800 images use window captures from the native Mac app. The same six-second project appears in the timeline, caption inspector and color workspace. The first image shows the editable sample. It contains no personal Photos footage.
+
+The companion 18-second preview uses a recording of that window. It shows playback, color, caption controls, audio and delivery. The soundtrack comes from the project's original score. The 16:10 window fits inside a 1920×1080 video with side margins. The renderer regenerates the screenshots only.
+
+Keep the current listing as the control. Once this version is available on the Mac App Store, test the screenshots together while holding the preview, price and copy constant. Compare first-time downloads per thousand Mac impressions over complete reporting days. Test the video separately so its effect is distinguishable. Rendering these files does not change App Store Connect.
+
+## Weekly report
+
+The daily monitor imports the standalone module in `scripts/arya-weekly.mjs`. It passes in Arya sales rows for the previous seven UTC days, lists missing days and saves a separate Monday through Sunday summary after Sunday closes. Each currency has its own estimated proceeds. A free trial is separate from paid units, and refunds reduce the paid total.
+
+Editing milestones come from voluntary feedback. One message can include multiple milestones and a person can send more than one message. The counts describe those messages only. No feedback means activation is unknown. The summary contains no customer text or contact details.

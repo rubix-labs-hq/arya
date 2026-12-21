@@ -217,6 +217,7 @@ export function productHome({ esc = value => String(value).replace(/[&<>"']/g, c
   // on the download page; the hero version line belongs to the direct download.
   const storeLabel = scope.macVersion ? 'App Store for iPhone, iPad and Mac' : 'App Store for iPhone and iPad';
   const heroActions = [
+    browserEditor ? `<a class="button afterglow-demo" data-placement="home-afterglow" href="${browserEditor}?demo=afterglow">Try a 6-second edit</a>` : '',
     releaseReady && releaseURL
       ? `<a class="button" data-placement="site-home-hero" href="${releaseURL}" data-direct-download>Download Arya for Mac</a>`
       : button(action.href, action.label),
@@ -495,6 +496,10 @@ ${studio ? family : ''}
 <div class="section-head"><h2 id="switch-heading">Bring your timeline with you.</h2><p>Move timelines with FCPXML or OpenTimelineIO, and captions with SRT or WebVTT. This is what carries over from the tool you use now, and what does not yet.</p></div>
 <div class="table-wrap" tabindex="0" role="region" aria-label="What carries over from other tools"><table role="table"><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Coming from</th><th scope="col" role="columnheader">What carries over</th><th scope="col" role="columnheader">What does not, yet</th></tr></thead><tbody role="rowgroup">${switching}</tbody></table></div>
 <div class="actions switch-cta">${button('/compare/', 'Compare editors and migration guide', 'secondary')}${releaseReady ? button(action.href, action.label) : ''}</div>
+</section>
+<section class="wrap practice-links" aria-labelledby="practice-title">
+<h2 id="practice-title">Try an edit</h2>
+<div><a href="/free-video-editor-no-watermark/">Free video editor without a watermark <span aria-hidden="true">↗</span></a><a href="/capcut-alternative/">An open-source CapCut alternative <span aria-hidden="true">↗</span></a><a href="/automatic-captions/">Automatic captions you can edit <span aria-hidden="true">↗</span></a><a href="/vertical-video-editor/">A vertical video editor for 9:16 shorts <span aria-hidden="true">↗</span></a></div>
 </section>
 <section class="faq-section wrap" id="faq" aria-labelledby="faq-heading">
 <h2 id="faq-heading">Questions before you start</h2>

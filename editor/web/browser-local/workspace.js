@@ -7,7 +7,7 @@ import { host } from '../host.js'
 import { applePlatform } from '../ui/assistant-activity.js'
 import { formatFileSize } from './delivery-preview.js'
 import { importedMediaNavigation } from './import-result.js'
-import { restoreBackup, writeBackup } from './backup.js'
+import { openSample, restoreBackup, writeBackup } from './backup.js'
 
 const html = htm.bind(h)
 export function BrowserWorkspace() {
@@ -78,11 +78,20 @@ export function BrowserWorkspace() {
     if (!patch) return toast('These imported files are no longer available in the current project.', 'error')
     set(patch)
   }
+  const sample = () => run('Opening Afterglow', (signal, phase) => backend.queue(async () => {
+    apply(await openSample(backend, signal, phase))
+    set({ page: 'edit', chatOpen: false })
+    setOpen(false)
+  }))
+  const [dismissed, dismiss] = useState(null)
+  const guiding = state.project && state.root === backend.sampleRoot && state.root !== dismissed
   const saveLabel = hasPendingEdits() ? 'Saving edit or waiting for recovery' : state.project ? `Saved on this browser · revision ${backend.record?.version ?? state.version}` : 'Projects stay on this browser'
   const lowStorage = Boolean(storage?.quota > 0 && (storage.usage ?? 0) / storage.quota >= 0.8)
   const idle = !busy && !importing && !hasPendingEdits() && !lowStorage && !missingMedia.length && !importedNavigation && !importState.error && (open || !error)
   return html`<div class="browser-workspace" role="region" aria-label="Browser project storage" data-idle=${idle ? 'true' : undefined}>
     <button type="button" class="ghost" ref=${trigger} aria-haspopup="dialog" aria-expanded=${open} onClick=${() => setOpen(true)}>Projects & backups</button>
+    ${guiding && state.page !== 'deliver' ? html`<button type="button" class="primary sample-export" onClick=${() => { player.pause(); set({ page: 'deliver' }) }}>Export video</button>` : null}
+    ${guiding ? html`<div class="sample-guide"><span>${state.page === 'deliver' ? 'Select Render, then Download in Saved exports.' : 'Afterglow · Press play, then select a clip to edit it.'}</span><button type="button" class="ghost" aria-label="Dismiss editing tip" onClick=${() => dismiss(state.root)}>×</button></div>` : null}
     <span class="browser-save-state" role="status" aria-live="polite">${busy || (importing ? `${importState.state === 'committing' ? 'Saving imported media' : importState.state === 'copying' ? 'Copying' : 'Adding media'} ${importState.name ?? ''} ${Math.round((importState.progress ?? 0) * 100)}%` : saveLabel)}</span>
     ${lowStorage ? html`<span class="browser-storage-warn" role="status">Browser storage ${Math.round(((storage.usage ?? 0) / storage.quota) * 100)}% full. Download a backup.</span>` : null}
     ${missingMedia.length ? html`<button type="button" class="ghost browser-storage-warn" onClick=${() => setOpen(true)}>${missingMedia.length} offline media ${missingMedia.length === 1 ? 'file' : 'files'} · Recover</button>` : null}
@@ -104,6 +113,7 @@ export function BrowserWorkspace() {
       ${busy ? html`<p role="status">${busy}. Keep this tab open.</p>${cancellable ? html`<button class="ghost" onClick=${() => controller.current?.abort()}>Cancel</button>` : html`<span class="hint">Saving has started. Keep this tab open.</span>`}` : null}
       ${temporary.length ? html`<h3>Temporary backup files</h3><p>These are download preparation files. Your project media and saved exports are separate. Keep this tab open while the .arya file downloads. Release its temporary file only after the download has finished saving. Files left by interrupted tabs can also be released here.</p>${temporary.map(row => html`<button class="ghost" disabled=${blocked} onClick=${() => run('Releasing temporary backup', () => backend.queue(async () => { const context = backend.context(); await backend.releaseTemporaryBackup(context.id, row.key, true); backend.assert(context) }))}>${backend.temporaryConsumers.has(`${backend.record?.id}:${row.key}`) ? 'I saved the backup · Release temporary' : 'Release interrupted temporary backup'} · ${formatFileSize(row.size)}</button>`)}` : null}
       ${staged.length ? html`<h3>Interrupted backup restores</h3><p>These copies belong to backup restores that have not become saved projects. Your current project and original backups are separate. Release only these staged copies when you no longer need that restore attempt.</p>${staged.map(row => html`<button class="ghost" disabled=${blocked} onClick=${() => run('Releasing interrupted restore copies', () => backend.queue(() => backend.storage.clearStagedRestore(row.id, row.files)))}>Release ${row.files.length} interrupted restore copies · ${formatFileSize(row.bytes)}</button>`)}` : null}
+      <button type="button" class="ghost" disabled=${blocked} onClick=${sample}>Open a fresh copy of Afterglow</button>
       <h3>New project</h3><form class="browser-new-project" onSubmit=${event => { event.preventDefault(); return run('Creating project', async () => { const result = await backend.request('/api/new', { name, ...({ landscape: { width: 1920, height: 1080 }, vertical: { width: 1080, height: 1920 }, uhd: { width: 3840, height: 2160 }, vertical4k: { width: 2160, height: 3840 } }[format]) }); apply(result); setOpen(false) }) }}>
       <label>Name<input required maxLength="120" value=${name} disabled=${blocked} onInput=${event => setName(event.target.value)} /></label>
       <label>Format<select value=${format} disabled=${blocked} onChange=${event => setFormat(event.target.value)}><option value="landscape">16:9 · 1920×1080</option><option value="vertical">9:16 · 1080×1920</option><option value="uhd">4K UHD 16:9 · 3840×2160</option><option value="vertical4k">4K vertical 9:16 · 2160×3840</option></select></label><button type="submit" class="primary" disabled=${blocked}>Create project</button></form>
