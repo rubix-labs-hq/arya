@@ -17,22 +17,22 @@ export const assistantCopy = {
   scope: 'In the Mac app and the local browser editor',
   scopeMobile: 'In the Mac, iPad and iPhone apps and the local browser editor',
   heading: 'Edit with your AI account.',
-  lead: 'Select clips, a title or a range and say what should change. The assistant reads your selection, playhead, transcript and rendered frames, then edits through the same timeline operations you use by hand.',
+  lead: 'Select some clips, a title or a stretch of the timeline and say what you want changed. The assistant looks at your selection, playhead, transcript and rendered frames, then makes the edit with the same timeline operations you use by hand.',
   points: [
-    ['Review every change.', 'Each change comes with a receipt of what changed and reverses with Undo.'],
+    ['See what it did.', 'A card lists what changed, and one Undo takes it all back.'],
     ['Use your own account.', `Connect ChatGPT where offered, or ${assistantProviders} on a Mac. Arya includes no AI credits.`],
     ['Always optional.', 'You can edit and export without connecting an account.'],
   ],
   // Shown after the account point while the App Store release is live. It names no CLI provider,
   // because those run on a Mac.
   mobilePoint: ['On iPad and iPhone.', 'Use ChatGPT where offered, an Anthropic API key, or a connection to Arya on your Mac.'],
-  ask: 'Open Ask Arya in the top bar on any editor page, or right-click any clip, media item or grade for context-aware suggestions and Add to Ask Arya chips. After an edit, the reply comes first. A card below it shows what changed, with Undo on it. Turn on Preview to see the edit before you choose Apply or Discard.',
+  ask: 'Open Ask Arya from the top bar on any editor page. For suggestions about a clip, right-click it on Mac, or press and hold it on a touch screen. When the edit is done, a card shows what changed, with Undo on it. Turn on Preview if you want to look before you choose Apply or Discard.',
   card: 'Assistant editing with your own AI account.',
   hostedLimit: 'The browser editor has no assistant, Figma import or transcription.',
   link: ['/install/#accounts', 'How assistant sign-in works'],
   // The "AI assistant" row of What works where: Mac app, local browser editor, hosted browser editor.
   editions: [
-    `Sign in with ChatGPT, or connect your own ${assistantProviders} account. Ordinary timeline edits with a change receipt and Undo.`,
+    `Sign in with ChatGPT, or connect your own ${assistantProviders} account. It makes ordinary timeline edits you can undo.`,
     `Sign in with ChatGPT, or connect your own ${assistantProviders} account through the local server.`,
     'Not available in the hosted browser editor.',
   ],
@@ -148,7 +148,7 @@ export function homeFaqEntries({ releaseReady = false, version = null, mobileURL
     ? `Yes. Arya ${version} for Mac is on the <a href="/download/">download page</a> with its version, requirements and SHA-256 checksum. It is free, signed, notarized and licensed under MIT. ${mobileURL ? `Arya ${mobileVersion} is also available on the App Store for iPhone and iPad.${pro ? ` ${scope.store}` : ''}` : 'iPhone and iPad builds are coming later.'}`
     : `${mobileURL ? 'Not for Mac yet. The Mac app is in a private beta by invitation. It' : 'Not yet. Arya is in a private beta by invitation. The Mac app'} needs final interface checks, a signed package and Apple notarization before a public download. ${accessURL ? 'You can request beta access on the download page.' : betaRequestsClosed}${mobileURL ? ` Arya ${mobileVersion} is available on the App Store for iPhone and iPad.${pro ? ` ${scope.store}` : ''}` : ''}`;
   const hostedDiff = browserEditor
-    ? ' The hosted browser editor at /editor/ runs entirely in your browser storage with no AI assistant, Figma import, transcription, captions, audio cleanup, multicam audio sync or FCPXML and OTIO interchange.'
+    ? ' The hosted browser editor at /editor/ keeps projects in your browser storage and has no AI assistant, Figma import, transcription, captions, audio cleanup, multicam audio sync or FCPXML and OTIO interchange.'
     : ' A hosted browser editor is not enabled on this site.';
   const hostedFootage = browserEditor
     ? ' In the hosted browser editor, files stay in your browser profile storage.'
@@ -298,7 +298,7 @@ ${track('Audio 1', '')}
   const craft = `<div class="pixel-band to-paper" aria-hidden="true"><canvas></canvas></div>
 <section class="craft" aria-labelledby="craft-heading">
 <div class="wrap">
-<h2 class="craft-title" id="craft-heading">Everything a cut needs. <span>In one project.</span></h2>
+<h2 class="craft-title" id="craft-heading">The tools, <span>at a glance.</span></h2>
 <p class="craft-lead">Shorts, transcription, captions and multicam audio sync need the native app${mobileURL ? 's' : ''} or the local browser editor. <a href="#editions">See what works where</a>.</p>
 <ul class="cards">${cards}</ul>
 </div>
@@ -311,31 +311,31 @@ ${track('Audio 1', '')}
   const chapters = [
     {
       id: 'media', statement: 'Import, skim and drop onto any track.',
-      text: `On Mac, use Import Media or drag files into Arya, skim thumbnails live in the media browser and drag clips directly onto timeline tracks. Your project file and media stay in the local folder you choose.${mobileURL ? ' On iPhone and iPad, add media from Files or Photos.' : ''}`,
-      highlights: ['Live browser skimming', 'Drag directly to tracks', 'Local project folders'],
+      text: `On Mac, drag files into Arya or use Import Media. Skim each clip in the media browser, then drag the one you want onto a track. Your project file and media stay in the local folder you choose.${mobileURL ? ' On iPhone and iPad, add media from Files or Photos.' : ''}`,
+      highlights: ['Skim in the media browser', 'Drag onto any track', 'Local project folders'],
       layout: 'plate', plate: plate('mac-media-panel'),
     },
     {
       id: 'edit', statement: 'Cut on a magnetic multitrack timeline.',
-      text: 'Cut on a magnetic timeline that closes gaps automatically, or switch it off for free track placement. Skim live across every track with blade, ripple, roll, slip and slide tools, snapping, markers, automatic proxies, nested compositions and nine-angle multicam audio sync.',
-      highlights: ['Magnetic timeline (toggleable)', 'Live timeline skimming', 'Drag-and-drop tracks', 'Context-aware menus'],
+      text: 'The magnetic timeline closes gaps as you cut. Switch it off and clips stay where you put them. Skim across every track, and trim with blade, ripple, roll, slip and slide tools. Arya also has snapping, markers, automatic proxies, nested compositions and multicam, with up to nine angles synced by audio.',
+      highlights: ['Magnetic timeline (toggleable)', 'Live timeline skimming', 'Drag-and-drop tracks', 'Right-click menus'],
       layout: 'wide', figure: `<figure class="chapter-figure figure-mac-edit"><a class="figure-link" href="${shot('mac-edit').src}">${picture(shot('mac-edit'))}</a><figcaption><span class="plate-label">${shot('mac-edit').label}</span> ${shot('mac-edit').caption}${pictured(shot('mac-edit'))}</figcaption></figure>`,
     },
     {
       id: 'motion', statement: 'Keyframes, expressions and vector layers.',
-      text: 'Animate position, scale, rotation and opacity with easing presets or custom curves in the value and speed graphs. Write expressions such as <code>wiggle(2, 30)</code>, parent layers to nulls, draw masks, apply alpha or luma track mattes and drive layers from a point or box tracker.',
+      text: 'Animate position, scale, rotation and opacity with easing presets, or shape your own curves in the value and speed graphs. Write expressions such as <code>wiggle(2, 30)</code>, parent layers to nulls, draw masks and use alpha or luma track mattes. Pin a title or shape to something that moves with the point or box tracker.',
       highlights: ['Value & speed graphs', 'Expressions', 'Masks & track mattes', 'Point & box tracker'],
       layout: 'duo', plateFirst: true, plate: plate('mac-motion-inspector'), figure: figure('motion'),
     },
     {
       id: 'color', statement: 'Grade with nodes, then check the scopes.',
-      text: 'Build serial, parallel and layer-mixer graphs. Each corrector has its own lift, gamma, gain and offset wheels, curves, HSL qualifier and circle, rectangle or linear window. Load .cube LUTs, copy grades across clips and read the signal on the waveform, RGB parade, vectorscope and histogram.',
+      text: 'Build serial, parallel and layer-mixer graphs. Each corrector has its own lift, gamma, gain and offset wheels, curves, HSL qualifier and circle, rectangle or linear window. Load a .cube LUT, copy a grade to other clips, and check it all on the waveform, RGB parade, vectorscope and histogram.',
       highlights: ['Serial, parallel & layer nodes', '.cube LUTs', 'Four live scopes'],
       layout: 'duo', plateFirst: true, plate: plate('mac-color-inspector'), figure: figure('color'),
     },
     {
       id: 'audio', statement: 'Mix to a loudness target.',
-      text: 'Every track has a fader, pan and an effect rack with parametric EQ, compressor, gate, de-esser, limiter, reverb and delay. Clean dialogue with denoise and voice cleanup, measure integrated LUFS and true peak, then normalize clips to -14, -16 or -23 LUFS.',
+      text: 'Every track has a fader, pan and an effect rack with parametric EQ, compressor, gate, de-esser, limiter, reverb and delay. Use denoise and voice cleanup on rough dialogue. Then measure integrated LUFS and true peak, and normalize clips to -14, -16 or -23 LUFS.',
       highlights: ['Track effect rack', 'Denoise & voice cleanup', 'LUFS normalization'],
       layout: 'side', figure: figure('audio'),
     },
@@ -363,7 +363,7 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
     ['Motion', 'Keyframes, value and speed graphs, expressions, vector titles and shapes, masks, track mattes, parenting, point and box tracker.', 'Keyframes, value and speed graphs, expressions, vector titles and shapes, masks, track mattes and point or box tracker.', 'Included (point and box tracker; no planar tracker).', 'Included (point and box tracker; no planar tracker).'],
     ['Audio', 'Track mixer, EQ, dynamics, reverb, delay, denoise, voice cleanup, LUFS and true-peak metering, normalize to -14, -16 or -23 LUFS.', 'Track mixer, EQ, dynamics, reverb, delay, denoise, voice cleanup, LUFS metering and normalization.', 'Included, with offline LUFS measurement and normalization.', 'Track mixer, effects, loudness metering and normalization. No denoise or voice cleanup.'],
     ['Shorts and transcription', '9:16, 1:1 and 16:9 compositions, reframing, four caption styles, and transcription with Apple Speech, on device where the Mac supports it.', '9:16, 1:1 and 16:9 compositions, reframing, four caption styles and Apple Speech transcription.', 'Included, with local transcription when whisper.cpp is installed.', 'Manual 16:9, 9:16, 1:1 or custom aspect ratios. No transcription, captions or shorts tools.'],
-    ['AI assistant', assistantCopy.editions[0], 'Sign in with ChatGPT, Anthropic API key, or a paired Mac companion over HTTPS. Undoable change receipts.', assistantCopy.editions[1], assistantCopy.editions[2]],
+    ['AI assistant', assistantCopy.editions[0], 'Sign in with ChatGPT, Anthropic API key, or a paired Mac over HTTPS.', assistantCopy.editions[1], assistantCopy.editions[2]],
     ['Figma import', 'Import frames as editable text, shape and nested layers with a personal access token, or paste Figma MCP node data.', 'Import frames with a personal access token or pasted Figma MCP node data.', 'Import frames with a personal access token, or ask Claude Code through the Figma MCP server.', 'Not available in the hosted browser editor.'],
   ].map(([feature, mac, ios, local, hosted]) => `<tr role="row"><th scope="row" role="rowheader">${feature}</th><td role="cell"><span class="comparison-label" aria-hidden="true">Mac app</span>${mac}</td>${mobileURL ? `<td role="cell"><span class="comparison-label" aria-hidden="true">iPhone and iPad</span>${ios}</td>` : ''}<td role="cell"><span class="comparison-label" aria-hidden="true">Local browser editor</span>${local}</td><td role="cell"><span class="comparison-label" aria-hidden="true">Hosted browser editor</span>${hosted}</td></tr>`).join('');
   const switching = [
@@ -379,7 +379,7 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
   const askOnMobile = Boolean(mobileURL) && atLeastMinor(mobileVersion, '1.3');
   const askOnMac = releaseReady && atLeastMinor(version, '1.3');
   const askEditions = [askOnMac && 'the direct Mac download', askOnMobile && 'the iPhone and iPad apps'].filter(Boolean);
-  const askWorkflowTags = ['Right-click anywhere', 'Context-aware suggestions', 'Add to Ask Arya chips', 'Preview & Undo']
+  const askWorkflowTags = ['Right-click anywhere', 'Suggestions for what you clicked', 'Add to Ask Arya', 'Preview & Undo']
     .map(label => `<li>${label}</li>`).join('');
   const askNote = askEditions.length
     ? `<div class="assistant-workflow"><h3>Using Ask Arya in ${askEditions.join(' and ')}</h3><p>${assistantCopy.ask}</p><ul class="workflow-tags" aria-label="Ask Arya workflow">${askWorkflowTags}</ul></div>`
@@ -388,7 +388,7 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
     'Magnetic timeline',
     'Live skimming',
     'Drag media to tracks',
-    askEditions.length ? 'Right-click to Ask Arya' : 'Context-aware menus',
+    askEditions.length ? 'Right-click to Ask Arya' : 'Right-click menus',
   ].map(label => `<li>${label}</li>`).join('');
   const assistantFigure = askOnMobile && shot('iphone-assistant')
     ? plate('iphone-assistant', native.editions?.[shot('iphone-assistant').edition])
@@ -451,7 +451,7 @@ ${assistantFigure}
 </section>
 ${launchFilm}<section class="pages" id="suite" tabindex="-1" aria-labelledby="suite-heading">
 <div class="wrap">
-<div class="section-head"><h2 id="suite-heading">Six pages. One project.</h2><p>Cut, grade, animate, mix and deliver without round trips. Every workspace edits the same project file, so a grade, a title or a short stays live and editable.</p></div>
+<div class="section-head"><h2 id="suite-heading">Six pages, one project file.</h2><p>Cut, grade, animate, mix and export without sending anything to another app. All six pages work on the same project, so you can still fix a title after you've graded the shot under it.</p></div>
 <div class="pages-grid">
 <nav class="page-rail" aria-label="The six pages">${rail}</nav>
 <div class="chapters">
