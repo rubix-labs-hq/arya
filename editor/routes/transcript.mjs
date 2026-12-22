@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { KEEP_AUDIO_TIME } from '../core/audio-time.mjs'
 import { runProcessingProcess } from '../core/processing-process.mjs'
 import { buildShortsOps, captionItems, framingKeys, proposeShorts, subjectCenters, transcriptDeleteOps, validateWords } from '../core/shorts.js'
 import { guardedOutput } from '../core/output-path.js'
@@ -139,7 +140,7 @@ export function createTranscriptRoutes({ root, resolveMedia, getProject, getVers
         job.state = 'running'; job.progress = 0; job.message = 'Preparing audio'; publish(job)
         const wav = path.join(temp, 'speech.wav'), prefix = path.join(temp, 'words')
         guardedOutput(root, wav)
-        await process('ffmpeg', ['-nostdin', '-n', '-loglevel', 'error', '-i', info.file, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav], { signal: controller.signal })
+        await process('ffmpeg', ['-nostdin', '-n', '-loglevel', 'error', '-i', info.file, '-vn', '-af', KEEP_AUDIO_TIME, '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav], { signal: controller.signal })
         check(controller.signal); guardedOutput(root, wav); guardedOutput(root, `${prefix}.json`)
         // false only when every sample was read and none reached the level. A WAV that cannot be
         // read gives null and is recognized as before.

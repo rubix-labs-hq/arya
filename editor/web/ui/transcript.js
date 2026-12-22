@@ -52,8 +52,8 @@ export function Transcript() {
 
 function BrowserTranscript() {
   return html`<section class="tr-editor" aria-label="Transcript availability">
-    <p class="tr-status">Automatic transcription, timed transcript import and automatic captions need a supported native app or local Arya connection. They are unavailable in this browser edition. You can create and edit titles manually.</p>
-    <button type="button" class="ghost btn-small" onClick=${() => { revealMedia(); set({ page: 'edit', browserTab: 'titles' }) }}>Open Titles</button>
+    <p class="tr-status">This browser edition does not transcribe speech. You can type captions or import an SRT or WebVTT file in the Captions tab.</p>
+    <button type="button" class="ghost btn-small" onClick=${() => { revealMedia(); set({ page: 'edit', browserTab: 'captions' }) }}>Open Captions</button>
   </section>`
 }
 

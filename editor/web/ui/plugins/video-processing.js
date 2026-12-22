@@ -9,6 +9,8 @@ import { api, edit, set, store, toast, useStore, viewProject } from '../store.js
 import { captureMatches, createProcessingRuns, processingBody, processingCapture, denoiseSource, restoreDenoiseOps, sourceKey, trackedReframe } from '../processing-workflows.js'
 
 const html = htm.bind(h)
+// Denoise runs through ffmpeg or the native processor, so the hosted editor offers only reframing.
+const hosted = host.kind === 'browser-local'
 const actions = createProcessingRuns({ api, edit, notify: toast, current: () => ({ s: store, p: viewProject() }), changed: () => set(s => ({ processingTick: (s.processingTick ?? 0) + 1 })) })
 
 export function VideoProcessing({ clip }) {
@@ -72,7 +74,7 @@ export function VideoProcessing({ clip }) {
   const nativeReframe = s.caps.analysis?.autoReframe === true
   return html`<div class="section-body">
     ${issue ? html`<p role="status">${issue}</p>` : null}
-    <h4>Denoise video</h4>
+    ${hosted ? null : html`<h4>Denoise video</h4>
     <p class="dim">Save a processed copy and replace this clip's source range. The original file remains available and Undo restores it.</p>
     <p class="dim">${host.kind === 'native' ? 'Uses the native video processor with automatic HDR and alpha codec preservation.' : 'Uses local ffmpeg on 8-bit SDR video. HDR, alpha and high bit-depth sources require the native processor.'}</p>
     <div class="field"><label>Quality</label><select aria-label="Denoise quality" value=${quality} onChange=${e => setQuality(e.target.value)}>${['fast', 'balanced', 'high'].map(value => html`<option value=${value}>${value}</option>`)}</select></div>
@@ -82,7 +84,7 @@ export function VideoProcessing({ clip }) {
     ${originalIssue ? html`<p role="status">${originalIssue}</p>` : null}
     <button disabled=${!capture || caps?.videoDenoise !== true || !!originalIssue || host.kind === 'native' && !!original || denoise?.state === 'running'} onClick=${() => run('denoise', '/api/video/denoise', { quality, strength, spatial, temporal, detail, sigma, codec: 'auto', apply: true, useOriginal: host.kind !== 'native' && !!original }, { jobPrefix: host.kind === 'native' ? '/api/analysis/jobs' : '/api/video/jobs' })}>Denoise selected clip</button>
     ${caps?.reason ? html`<p role="status">${caps.reason}</p>` : caps === null ? html`<p class="dim">Checking video processor…</p>` : null}
-    ${status(denoise)}
+    ${status(denoise)}`}
     <h4>Reframe subject</h4>
     <p class="dim">Uses the current composition dimensions. Replaces position and scale animation with an editable subject path and cover fit. Undo restores the previous framing.</p>
     ${nativeReframe ? html`<button disabled=${!capture || reframe?.state === 'running'} onClick=${() => run('reframe', '/api/analysis/autoreframe', { width: capture.width, height: capture.height, fps: 2, apply: false }, { applyReframe: true })}>Detect subject and reframe</button>` : html`<p class="dim">Draw a box on a textured subject, track forward from the first frame through the last in Track, then return here to apply the path.</p>`}
@@ -93,5 +95,5 @@ export function VideoProcessing({ clip }) {
   </div>`
 }
 
-registerInspector({ id: 'processing', label: 'Process', order: 63, when: c => c.kind === 'video' && c.src, component: VideoProcessing })
-registerClipMenu((_p, { clip }) => clip.kind === 'video' && clip.src ? [{ label: 'Denoise or reframe…', run: () => { revealInspector(); set({ page: 'edit', selection: [clip.id], inspectorTab: 'processing', viewerMode: 'timeline', source: null }) } }] : [])
+registerInspector({ id: 'processing', label: hosted ? 'Reframe' : 'Process', order: 63, when: c => c.kind === 'video' && c.src, component: VideoProcessing })
+registerClipMenu((_p, { clip }) => clip.kind === 'video' && clip.src ? [{ label: hosted ? 'Reframe…' : 'Denoise or reframe…', run: () => { revealInspector(); set({ page: 'edit', selection: [clip.id], inspectorTab: 'processing', viewerMode: 'timeline', source: null }) } }] : [])

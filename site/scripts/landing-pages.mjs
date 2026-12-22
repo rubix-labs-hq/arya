@@ -110,7 +110,7 @@ ${mobileReady && scope.macVersion ? '<p><strong>Direct Mac vs Mac App Store.</st
 <ul>
 <li><strong>No watermarks or paywalls.</strong> The direct Mac download exports every supported format free, including ProRes 422, 422 HQ and 4444, PNG sequences, H.264, HEVC, WAV and AAC.</li>
 <li><strong>Magnetic or freeform timeline.</strong> Toggle the magnetic timeline on to close gaps automatically, or turn it off for traditional track placement. Blade, ripple, roll, slip, slide, nested compositions and 9-angle multicam are built in.</li>
-<li><strong>Timeline interchange.</strong> Import and export FCPXML and OpenTimelineIO, import and export SRT and WebVTT captions, and export CMX 3600 EDL from the Mac app or the local browser editor.</li>
+<li><strong>Timeline interchange.</strong> Import and export FCPXML and OpenTimelineIO, import and export SRT and WebVTT captions, and export CMX 3600 EDL from the Mac app or the browser editor.</li>
 </ul>
 ${nativeFigure('mac-edit')}
 <h2 id="tools">Six workspaces in one Mac app</h2>
@@ -259,7 +259,7 @@ ${ctaBand(
 
   // 4. /compare/ - Compare Arya & Switch from Final Cut, Resolve, Premiere, CapCut, Opus Clip
   const compareFaq = [
-    ['Can I open Final Cut Pro or DaVinci Resolve timelines in Arya?', 'Yes. Arya imports and exports FCPXML (including .fcpxmld bundles) and OpenTimelineIO (OTIO). Resolve grades, Fusion compositions and Premiere XML/AAF do not import yet.'],
+    ['Can I open Final Cut Pro or DaVinci Resolve timelines in Arya?', 'Yes. Arya imports and exports FCPXML and OpenTimelineIO (OTIO). It also opens .fcpxmld bundles, except in the hosted browser editor, which takes the .fcpxml file inside. Resolve grades, Fusion compositions and Premiere XML/AAF do not import yet.'],
     ['How does Arya compare to CapCut for free editing?', pro
       ? `Arya has no watermarks, no ads, no required account and no analytics in the app. The direct Mac download is free for all formats; ${scope.where.charAt(0).toLowerCase()}${scope.where.slice(1)}, editing and 1080p export are free while Arya Pro adds 4K to 8K, ProRes and HDR.`
       : 'Arya has no watermarks, no ads, no required account and no analytics in the app, with local project folders you own.'],
@@ -288,7 +288,7 @@ ${ctaBand(
 <tr><th scope="row">Watermark, ads &amp; accounts</th><td>None. No watermark, no ads, no forced account and no analytics in the app.</td></tr>
 <tr><th scope="row">Platforms</th><td>Native SwiftUI &amp; Metal app for Mac${mobileReady ? ', iPhone and iPad' : ''}, plus a local and hosted browser editor sharing one project format.</td></tr>
 <tr><th scope="row">AI editing</th><td>Optional Ask Arya assistant using your own ChatGPT, Claude Code, Codex, Antigravity or Anthropic API account, making ordinary timeline edits with Preview and Undo.</td></tr>
-<tr><th scope="row">Interchange</th><td>FCPXML &amp; OpenTimelineIO import/export, SRT &amp; WebVTT captions, CMX 3600 EDL export from the Mac app or the local browser editor.</td></tr>
+<tr><th scope="row">Interchange</th><td>FCPXML &amp; OpenTimelineIO import/export, SRT &amp; WebVTT captions, CMX 3600 EDL export from the Mac app or the browser editor.</td></tr>
 </tbody></table></div>
 <h2 id="final-cut">Switching from Final Cut Pro</h2>
 <p><strong>What carries over.</strong> Toggleable magnetic timeline, live skimming across media and timeline, multicam editing, and FCPXML (<code>.fcpxml</code> and <code>.fcpxmld</code>) import and export.</p>
@@ -297,7 +297,7 @@ ${ctaBand(
 <p><strong>What carries over.</strong> Six-page workflow (Media, Edit, Motion, Color, Audio, Deliver), serial/parallel/layer-mixer color nodes, lift/gamma/gain/offset wheels, curves, HSL qualifiers, circle/rectangle/linear windows, <code>.cube</code> LUTs, four live scopes, and timeline interchange via FCPXML or OpenTimelineIO.</p>
 <p><strong>Current limits.</strong> Resolve color grades and Fusion compositions do not import into Arya, and there is no planar tracker or Fairlight third-party VST/AU host.</p>
 <h2 id="premiere-ae">Switching from Premiere Pro &amp; After Effects</h2>
-<p><strong>What carries over.</strong> Multitrack editing (magnetic mode off), linked J/L cuts, keyframe value and speed graphs, expressions (<code>wiggle</code>, <code>loopOut</code>), precompose, parenting, masks, alpha and luma track mattes, vector shapes/titles, SRT/WebVTT captions, and CMX 3600 EDL export from the Mac app or the local browser editor.</p>
+<p><strong>What carries over.</strong> Multitrack editing (magnetic mode off), linked J/L cuts, keyframe value and speed graphs, expressions (<code>wiggle</code>, <code>loopOut</code>), precompose, parenting, masks, alpha and luma track mattes, vector shapes/titles, SRT/WebVTT captions, and CMX 3600 EDL export from the Mac app or the browser editor.</p>
 <p><strong>Current limits.</strong> Premiere XML and AAF are not supported, EDL is export only, and there is no planar tracking or third-party plug-in ecosystem.</p>
 <h2 id="capcut-opus">Switching from CapCut &amp; Opus Clip</h2>
 <p><strong>What carries over.</strong> Fast 9:16, 1:1 and 16:9 shorts creation, local speech transcription, four editable caption styles (plain, boxed, word highlight and one word at a time) and tracked reframing, without watermarks, ads, cloud uploads or forced accounts. Every short remains an editable composition.</p>
@@ -350,7 +350,7 @@ ${browserFigure('shorts', '')}
 <h2 id="reframe">Track subjects and keyframe reframing</h2>
 <p>Keep speakers centered when moving from 16:9 to 9:16 or 1:1 using editable position keyframes and Arya's built-in point and box tracker. You can adjust any curve in the Motion graph editor afterward.</p>
 <h2 id="local">Local transcription, clear edition boundaries</h2>
-<p>Native apps on Mac${mobileReady ? ', iPhone and iPad' : ''} transcribe with Apple Speech (on device where supported). The local browser editor run from source uses <code>whisper.cpp</code> on your Mac. The hosted browser editor at <code>/editor/</code> supports manual 9:16, 1:1 and 16:9 timelines but has no transcription, captions or shorts tools.</p>
+<p>Native apps on Mac${mobileReady ? ', iPhone and iPad' : ''} transcribe with Apple Speech (on device where supported). The local browser editor run from source uses <code>whisper.cpp</code> on your Mac. The hosted browser editor at <code>/editor/</code> supports manual 9:16, 1:1 and 16:9 timelines and captions, but has no transcription or shorts tools.</p>
 <h2 id="faq">Shorts and captions FAQ</h2>
 ${faq(shortsFaq)}
 ${ctaBand(
@@ -448,9 +448,9 @@ ${ctaBand(
         'Create captions from the corrected transcript. For a quick timing exercise, open Afterglow in the browser. It contains three prepared captions and an instrumental score.',
         'Find the cut at two seconds, where THE COAST changes to AFTER HOURS. Select the second caption and adjust its start. Play across the cut to check whether the first word lands on the new picture.',
       ],
-      detail: 'The hosted browser example lets you edit existing captions. It does not transcribe audio. Native transcription uses Apple Speech on device where supported and may use Apple’s service otherwise. The locally run editor uses whisper.cpp.',
+      detail: 'The hosted browser editor lets you type captions, edit them and import SRT or WebVTT. It does not transcribe audio. Native transcription uses Apple Speech on device where supported and may use Apple’s service otherwise. The locally run editor uses whisper.cpp.',
       question: 'Can I deliver a separate subtitle file?',
-      answer: 'The native and locally run editors support SRT and WebVTT. For a video with the words always visible, use a caption track with burn-in enabled.',
+      answer: 'Yes. The native apps and the browser editor import and export SRT and WebVTT. For a video with the words always visible, use a caption track with burn-in enabled.',
     },
     {
       route: 'vertical-video-editor',

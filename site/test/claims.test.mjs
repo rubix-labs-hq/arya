@@ -42,11 +42,11 @@ test('home states the limits next to the claims they qualify', async () => {
   ]) assert.ok(home.includes(required), required);
 });
 
-test('EDL export is credited to the Mac app as well as the local browser editor', async () => {
+test('EDL export is credited to the Mac app as well as the browser editor', async () => {
   // NativeDeliverPanel offers "CMX 3600 EDL" and README.md lists it for the Mac app.
   const home = await page('');
   assert.match(home, /FCPXML and OTIO, CMX 3600 EDL export, ProRes 4444/);
-  assert.match(home, /CMX 3600 EDL from the Mac app or the local browser editor/);
+  assert.match(home, /CMX 3600 EDL from the Mac app or the browser editor/);
   for (const route of ['', 'project', 'help', 'install', 'download', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma']) assert.doesNotMatch(await page(route), /EDL[^.]{0,40}from the local browser editor/, route);
 });
 
