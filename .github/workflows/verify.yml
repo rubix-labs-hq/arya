@@ -69,7 +69,7 @@ jobs:
           node --test scripts/test-third-party-notices.mjs
           node scripts/check-third-party-notices.mjs
           node --test scripts/test-ci-rerun-starved.mjs
-          node --test scripts/app-store-screenshots/test-app-store-screenshots.mjs
+          node --test scripts/app-store-screenshots/test-app-store-screenshots.mjs scripts/test-arya-store-report.mjs
   android:
     if: github.repository == 'rubix-labs-hq/arya' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

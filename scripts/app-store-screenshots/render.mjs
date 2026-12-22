@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DISPLAY_SPECS, SLOTS, validateSlot } from './config.mjs';
+import { AFTERGLOW, MAC_AFTERGLOW, DISPLAY_SPECS, SLOTS, validateSlot } from './config.mjs';
 import { REPO_ROOT, renderSearchTilePreviewHtml, renderSlideHtml } from './template.mjs';
 
 const CHROME_CANDIDATES = [
@@ -89,14 +89,15 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--out' && argv[i + 1]) options.outDir = resolve(argv[++i]);
+    if (arg === '--afterglow') options.afterglow = true;
+    else if (arg === '--out' && argv[i + 1]) options.outDir = resolve(argv[++i]);
     else if (arg === '--only' && argv[i + 1]) options.targets = argv[++i].split(',').map(s => s.trim()).filter(Boolean);
     else if (arg === '--preview' && argv[i + 1]) options.previewPath = resolve(argv[++i]);
   }
   return options;
 }
 
-export function renderAll({ outDir, targets = ['ios-6.7', 'ios-6.9', 'ipad-13', 'macos'], previewPath = null } = {}) {
+export function renderAll({ outDir, afterglow = false, targets = ['ios-6.7', 'ios-6.9', 'ipad-13', 'macos'], previewPath = null } = {}) {
   const chrome = findChrome();
   const targetDir = resolve(outDir || join(REPO_ROOT, 'build/app-store-screenshots'));
   mkdirSync(targetDir, { recursive: true });
@@ -109,7 +110,7 @@ export function renderAll({ outDir, targets = ['ios-6.7', 'ios-6.9', 'ipad-13', 
     for (const targetId of targets) {
       const spec = DISPLAY_SPECS[targetId];
       if (!spec) throw new Error(`Unknown display target: ${targetId}`);
-      const slots = SLOTS[spec.platform];
+      const slots = (afterglow && ({ ios: AFTERGLOW, macos: MAC_AFTERGLOW })[spec.platform]) || SLOTS[spec.platform];
       const specDir = join(targetDir, spec.id);
       mkdirSync(specDir, { recursive: true });
 

@@ -153,7 +153,7 @@ function renderIosSlide(slot, spec, root) {
   const scale = spec.width / 1290;
   const padX = Math.round(72 * scale);
   const padTop = Math.round(86 * scale);
-  const deviceW = Math.round(1018 * scale);
+  const deviceW = Math.round((slot.layout === 'ios-result' ? 1216 : 1018) * scale);
   const deviceH = Math.round(2154 * scale);
   const deviceRadius = Math.round(122 * scale);
   const bezelPad = Math.round(20 * scale);

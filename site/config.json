@@ -18,9 +18,9 @@
   },
   "release": {
     "ready": true,
-    "version": "1.4.11",
-    "macURL": "https://github.com/rubix-labs-hq/arya/releases/download/v1.4.11/Arya-1.4.11.dmg",
-    "sha256": "d7b4bc8df037aa84102934350641d0af371d6c29b7f1b6e2a6eb5485d1a59836",
+    "version": "1.5.1",
+    "macURL": "https://github.com/rubix-labs-hq/arya/releases/download/v1.5.1/Arya-1.5.1.dmg",
+    "sha256": "c4bf0c3bd279011b56a35343200f83143936d95cf1f0e7d9f458cbd6978ff90a",
     "size": "106 MB",
     "minimumOS": "macOS 14",
     "architectures": "Apple silicon and Intel",
@@ -31,8 +31,8 @@
   },
   "mobileRelease": {
     "ready": true,
-    "version": "1.4.10",
-    "build": "29",
+    "version": "1.4.11",
+    "build": "30",
     "appStoreURL": "https://apps.apple.com/app/arya-video-editor/id6826357116",
     "appId": "6826357116",
     "providerToken": "127784283",

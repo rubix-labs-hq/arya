@@ -15,6 +15,10 @@
 
 ## Guides and comparisons
 
+- [Free video editor without a watermark](https://editwitharya.app/free-video-editor-no-watermark/): Save a clean MP4.
+- [An open-source CapCut alternative](https://editwitharya.app/capcut-alternative/): Rebuild a short from source clips.
+- [Automatic captions you can edit](https://editwitharya.app/automatic-captions/): Check the timing of a caption.
+- [A vertical video editor for 9:16 shorts](https://editwitharya.app/vertical-video-editor/): Cut three shots to the beat.
 - [Arya for Mac](https://editwitharya.app/mac/): Free open-source Mac video editor features, formats and requirements.
 - [Arya for iPhone and iPad](https://editwitharya.app/ios/): Native iPhone and iPad editor, local Files projects and export options.
 - [AI video editor (Ask Arya)](https://editwitharya.app/ai-editor/): Plain-language timeline editing with your own AI account, Preview and Undo.

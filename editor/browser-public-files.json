@@ -140,6 +140,10 @@
     "target": "editor/assets/brand/wordmark.svg"
   },
   {
+    "source": "web/browser-local/afterglow.js",
+    "target": "editor/browser-local/afterglow.js"
+  },
+  {
     "source": "web/browser-local/backend.js",
     "target": "editor/browser-local/backend.js"
   },
