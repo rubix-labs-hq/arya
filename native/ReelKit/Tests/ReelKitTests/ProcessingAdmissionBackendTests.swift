@@ -406,7 +406,7 @@ final class ProcessingAdmissionBackendTests: XCTestCase {
         let job = try await call(fixture, "/api/export", ["renderer": "webcodecs", "name": "Final", "width": 64, "height": 64, "fps": 1, "range": ["in": 0, "out": 1]])
         let id = try XCTUnwrap(job["id"] as? String); try await waitUntilRunning(fixture, id)
         let cohort = try XCTUnwrap(job["sourceCohortID"] as? String)
-        let key = try ProjectFolder.cacheKey(source, "wav-stereo-energy-v2", "0.000", "0.100", "export-cohort:" + cohort + "." + id)
+        let key = try ProjectFolder.cacheKey(source, "wav-stereo-energy-v3", "0.000", "0.100", "export-cohort:" + cohort + "." + id)
         let audio = folder.cacheDir.appendingPathComponent("audio/\(key).wav")
         try FileManager.default.createDirectory(at: audio.deletingLastPathComponent(), withIntermediateDirectories: true)
         let cached = [Float](repeating: 0.25, count: 4800)
