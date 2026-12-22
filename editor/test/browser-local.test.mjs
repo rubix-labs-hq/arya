@@ -413,7 +413,7 @@ test('repeat explicit import navigation issues a fresh reveal key so Media filte
   assert.equal(second.mediaReveal.seekToken, first.mediaReveal.seekToken + 1)
 })
 
-test('actual hosted transcript component renders one truthful notice and a reachable manual Titles action', async () => {
+test('actual hosted transcript component renders one truthful notice and a reachable Captions action', async () => {
   const source = await readFile(new URL('../web/ui/transcript.js', import.meta.url), 'utf8')
   const start = source.indexOf('export function Transcript()'), end = source.indexOf('function ConnectedTranscript()')
   assert.ok(start >= 0 && end > start)
@@ -430,10 +430,10 @@ test('actual hosted transcript component renders one truthful notice and a reach
   assert.equal(all.filter(node => node.type === 'p').length, 1)
   assert.equal(all.filter(node => node.type === 'input' || node.type === 'details').length, 0)
   const paragraph = all.find(node => node.type === 'p').children.join('')
-  assert.match(paragraph, /timed transcript import/); assert.match(paragraph, /unavailable in this browser edition/)
-  assert.doesNotMatch(paragraph, /You can import|Install whisper|in Captions/)
-  const button = all.find(node => node.type === 'button'); assert.equal(button.children.join(''), 'Open Titles')
-  button.props.onClick(); assert.equal(revealed, 1); assert.deepEqual(changes, [{ page: 'edit', browserTab: 'titles' }])
+  assert.match(paragraph, /does not transcribe speech/); assert.match(paragraph, /import an SRT or WebVTT file in the Captions tab/)
+  assert.doesNotMatch(paragraph, /Install whisper/)
+  const button = all.find(node => node.type === 'button'); assert.equal(button.children.join(''), 'Open Captions')
+  button.props.onClick(); assert.equal(revealed, 1); assert.deepEqual(changes, [{ page: 'edit', browserTab: 'captions' }])
   for (const kind of ['http', 'native']) {
     const retained = new Function('html', 'host', 'set', 'ConnectedTranscript', 'revealMedia', `${source.slice(start, end).replace('export function', 'function')};return Transcript`) (html, { kind }, () => {}, connected, () => {})
     assert.equal(retained().type, connected)
@@ -918,4 +918,60 @@ test('Afterglow has independently editable shots, captions and a complete local 
   const paths = names.map(name => 'media/' + name)
   assert.doesNotThrow(() => admitBackupProject(project, paths))
   assert.throws(() => admitBackupProject(project, paths.slice(0, 3)))
+})
+
+// Captures what the hosted editor offers as a download, in place of the page's link click.
+function downloads(f) { const offered = []; f.backend.download = (blob, name) => { offered.push({ blob, name }) }; return offered }
+
+test('a hosted timeline downloads, comes back in one undoable step and refuses a stale preview', async () => {
+  const f = await started(), offered = downloads(f), path = await imported(f)
+  await f.backend.request('/api/ops', { ops: [{ op: 'add_clip', kind: 'video', src: path, track: 'V1', start: 0, in: 1, dur: 3 }] })
+  assert.equal(f.backend.caps().interchange.available, true)
+  const exported = await f.backend.request('/api/interchange/export', { format: 'otio' })
+  assert.deepEqual({ path: exported.path, downloaded: exported.downloaded }, { path: 'Journey.otio', downloaded: true })
+  const text = await offered[0].blob.text()
+  assert.match(text, /café/); assert.ok(!text.includes(`Arya/${path}`), 'other editors see the original name, not the stored copy')
+  await edit(f.backend, 'Later title')
+  const preview = await f.backend.request('/api/interchange/import', { name: 'Journey.otio', text })
+  assert.deepEqual(preview.missing, []); assert.equal(preview.version, f.backend.record.version)
+  const before = clone(f.backend.record.project)
+  await edit(f.backend, 'Made during the preview')
+  await assert.rejects(f.backend.request('/api/interchange/import', { name: 'Journey.otio', text, apply: true, expectedVersion: preview.version }), /project changed/)
+  await f.backend.request('/api/undo', {})
+  const applied = await f.backend.request('/api/interchange/import', { name: 'Journey.otio', text, apply: true, expectedVersion: f.backend.record.version })
+  assert.equal(applied.applied, true)
+  const clips = f.backend.record.project.tracks.flatMap(track => track.clips)
+  assert.deepEqual(clips.map(clip => clip.src), [path]); assert.equal(clips[0].in, 1)
+  const saved = await writeBackup(f.backend, new AbortController().signal)
+  assert.ok(saved.bytes > 0, 'an imported timeline can still be backed up')
+  await f.backend.request('/api/undo', {})
+  assert.deepEqual(f.backend.record.project.tracks, before.tracks)
+})
+
+test('media a hosted timeline names but the browser does not hold is offline until it is relinked', async () => {
+  const f = await started(), offered = downloads(f), path = await imported(f)
+  await f.backend.request('/api/ops', { ops: [{ op: 'add_clip', kind: 'video', src: path, track: 'V1', start: 0, in: 0, dur: 3 }] })
+  await f.backend.request('/api/interchange/export', { format: 'fcpxml' })
+  const text = await offered[0].blob.text()
+  await f.backend.request('/api/new', { name: 'Empty' })
+  await f.backend.request('/api/interchange/import', { name: 'cut.fcpxml', text, apply: true })
+  assert.equal(f.backend.missingMedia.length, 1); assert.equal(f.backend.missingMedia[0].name, 'café 🎬.mp4')
+  await f.backend.relink(f.backend.missingMedia[0].path, new File(['owned original media bytes'], 'café 🎬.mp4', { type: 'video/mp4' }))
+  assert.equal(f.backend.missingMedia.length, 0)
+})
+
+test('hosted multicam sync reads only project media, names files as Media does and drops a stale result', async () => {
+  const f = await started(), a = await imported(f), b = (await copied(f, 'two.mp4')).path
+  await f.backend.request('/api/import', { paths: [b] })
+  f.media.monoSignal = async () => new Float64Array(16000)
+  let seen; f.media.alignSignals = async (signals, request) => { seen = request; return { offsets: signals.map(() => 0), warnings: [] } }
+  assert.deepEqual((await f.backend.request('/api/multicam/sync', { srcs: [a, b] })).offsets, [0, 0])
+  assert.deepEqual(seen.srcs, ['café 🎬.mp4', 'two.mp4']); assert.equal(seen.rate, 8000)
+  await assert.rejects(f.backend.request('/api/multicam/sync', { srcs: [a, 'media/elsewhere.mp4'] }), /copied into the current project/)
+  await assert.rejects(f.backend.request('/api/multicam/sync', { srcs: [a] }), /2 to 16 sources/)
+  const held = deferred(); f.media.alignSignals = () => held.promise
+  const pending = f.backend.request('/api/multicam/sync', { srcs: [a, b] })
+  await new Promise(resolve => setImmediate(resolve))
+  await f.backend.request('/api/new', { name: 'Elsewhere' }); held.resolve({ offsets: [0, 0] })
+  await assert.rejects(pending, /project changed/)
 })

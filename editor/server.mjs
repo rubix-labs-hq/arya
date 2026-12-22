@@ -17,6 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { KEEP_AUDIO_TIME } from './core/audio-time.mjs'
 import { prepareLibraryOps, verifyLibraryInputs } from './core/library-resources.js'
 import { applyOps, compView, duration, migrate, newProject, outline, OPS_DOC } from './core/project.js'
 import { describeFocus } from './core/describe.js'
@@ -631,10 +632,6 @@ async function filmstrip(rel, high = false) {
     } finally { try { fs.unlinkSync(guardedOutput(ROOT, part)) } catch {} }
   })
 }
-
-// An audio track can start after the picture or have gaps. ffmpeg writes raw samples and WAV without
-// them, which moves every later sound earlier, so this filter puts the silence back.
-const KEEP_AUDIO_TIME = 'aresample=async=1:first_pts=0'
 
 // Waveform peaks that are already in the cache are answered without a processing slot.
 async function cachedPeaks(rel) {

@@ -122,7 +122,7 @@ export function compDuration(comp) {
 /** The project-shaped view of a composition: its own tracks, size and rate, the project's media. */
 // Denoise, deshake, optical-flow retime and person-masking point the clip at a processed copy and
 // keep the original in these fields only so the step can be undone. A render never reads it.
-const RETAINED_ORIGINALS = new Set(['noiseReduction', 'deshake', 'retime', 'magicMask'])
+export const RETAINED_ORIGINALS = new Set(['noiseReduction', 'deshake', 'retime', 'magicMask'])
 
 /**
  * Project-relative files the project names. By default: all of Media with its preview copies, and

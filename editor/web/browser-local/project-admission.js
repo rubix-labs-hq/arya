@@ -1,6 +1,9 @@
 import { validateLibraryItem } from '../../core/library.js'
 import { EQ_BAND_TYPES, FX_TYPES } from '../../core/audio-fx.js'
 
+/** Clips a browser project can hold, across the timeline and its compositions. A larger one cannot be backed up. */
+export const MAX_CLIPS = 2000
+
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const fail = message => { throw new Error(`Backup project: ${message}`) }
 const id = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
@@ -98,7 +101,7 @@ export function admitBackupProject(project, ownedPaths) {
       for (const key of ['muted', 'hidden', 'soloHidden', 'locked', 'solo', 'burnIn']) if (track[key] !== undefined && typeof track[key] !== 'boolean') fail('invalid track flag')
       for (const key of ['volume', 'pan']) if (track[key] !== undefined && !finite(track[key])) fail('invalid track mix')
       for (const clip of track.clips) {
-        if (++clipCount > 2000 || !id(clip.id) || ids.has(clip.id)) fail('invalid, duplicate or excessive clips')
+        if (++clipCount > MAX_CLIPS || !id(clip.id) || ids.has(clip.id)) fail('invalid, duplicate or excessive clips')
         ids.add(clip.id); fx(clip.fx)
         if (clip.solo !== undefined && typeof clip.solo !== 'boolean') fail('invalid layer solo')
         if (clip.source?.clip && !clips(scope).some(candidate => candidate.id === clip.source.clip)) fail('unresolved caption clip reference')

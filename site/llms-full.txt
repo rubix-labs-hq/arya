@@ -15,7 +15,7 @@ Arya supports timeline editing, titles and shapes, color adjustments, motion key
 
 ## Hosted browser limits
 
-The hosted editor has no assistant, Figma import, speech transcription, captions, denoise, voice cleanup, multicam audio sync or FCPXML/OTIO interchange. Hosted exports are limited to H.264, HEVC, WAV and AAC and five minutes.
+The hosted editor has no assistant, Figma import, speech transcription, shorts tools, denoise or voice cleanup. It does include captions with SRT and WebVTT, multicam audio sync, motion tracking, and FCPXML and OTIO interchange. Hosted exports are limited to H.264, HEVC, WAV and AAC and five minutes.
 
 ## Optional connections
 

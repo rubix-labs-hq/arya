@@ -1,3 +1,6 @@
+import { syncRequest } from '../../core/multicam-sync.js'
+import { exportInterchange, readInterchange } from './interchange.js'
+
 const copy = value => structuredClone(value)
 const unsupported = 'This feature needs the Arya Mac app or the local editor. Hosted browser projects stay on your device; no agent or cloud service is connected.'
 const unsupportedAndroid = 'Not available on this device. Projects stay on this device; no agent or cloud service is connected.'
@@ -304,7 +307,7 @@ export class BrowserBackend {
   caps() {
     const reason = this.unsupportedMessage()
     const codec = this.codecCaps ?? {}, presets = ['audio-wav', ...(codec.aac ? ['audio-m4a'] : []), ...(codec.h264 ? ['h264-high', 'h264-web'] : []), ...(codec.hevc ? ['hevc'] : [])]
-    return { host: 'browser-local', presets, chrome: false, whisper: false, export: { renderer: 'webcodecs', presets, still: false }, analysis: { transcript: false, scenes: false, silence: false, beats: false, loudness: false, opticalFlow: false }, processing: { audioClean: false, multicamSync: false, deshake: false }, transcription: { available: false, reason }, shorts: { available: false, reason }, figma: { available: false, reason }, assistant: { available: false, reason }, music: { available: false, reason }, interchange: { available: false, reason }, color: { gpu: codec.gpu }, video: { videoDenoise: false, reason } }
+    return { host: 'browser-local', presets, chrome: false, whisper: false, export: { renderer: 'webcodecs', presets, still: false }, analysis: { transcript: false, scenes: false, silence: false, beats: false, loudness: false, opticalFlow: false }, processing: { audioClean: false, multicamSync: true, deshake: false }, transcription: { available: false, reason }, shorts: { available: false, reason }, figma: { available: false, reason }, assistant: { available: false, reason }, music: { available: false, reason }, interchange: { available: true }, color: { gpu: codec.gpu }, video: { videoDenoise: false, reason } }
   }
   publicJob(job) { const { writer, writes, acceptedProject, ...publicValue } = job; return copy(publicValue) }
   job(id) { const job = this.jobs.get(id); if (!job || job.projectID !== this.record?.id) throw new Error('This export belongs to another project.'); return job }
@@ -402,6 +405,32 @@ export class BrowserBackend {
     if (file.size !== record.size || !file.size) throw new Error('This saved export changed or is missing.')
     this.download(file, record.output.split('/').pop()); return { offered: true }
   }
+  /** Offers the open timeline or its captions as a download. Nothing is stored in the project. */
+  exportInterchange(body) {
+    if (!this.record) throw new Error('Create a project first.')
+    const { name, text, warnings } = exportInterchange(this.record.project, body)
+    this.download(new Blob([text]), name)
+    return { path: name, downloaded: true, warnings }
+  }
+  /** Previews a chosen timeline or caption file. With `apply`, a timeline replaces the project in one undoable step. */
+  async importInterchange({ name, text, apply, expectedVersion }, context) {
+    if (!this.record) throw new Error('Create a project first.')
+    if (expectedVersion !== undefined && expectedVersion !== this.record.version) throw new Error('The project changed. Preview the import again before applying it.')
+    const read = readInterchange(String(name ?? ''), text, this.record.project, this.uuid)
+    if (read.captions || !apply) return { ...read, version: this.record.version }
+    const { project } = this.core.applyOps(this.record.project, [{ op: 'replace', project: read.project }])
+    return { ...await this.commit(project, context), applied: true, missing: read.missing, warnings: read.warnings }
+  }
+  async syncAngles(body, context) {
+    const request = syncRequest(body), signals = []
+    for (const src of request.srcs) {
+      signals.push(await this.media.monoSignal(this.file(src), request.rate, request.maxSeconds)); this.assert(context)
+    }
+    // Warnings name files as Media shows them, not by their stored copy.
+    const srcs = request.srcs.map(src => this.record.project.assets[src]?.name ?? src)
+    const result = await this.media.alignSignals(signals, { ...request, srcs })
+    this.assert(context); return result
+  }
   download(file, name, release, identity) {
     // A blob with no type makes Chrome on Android save `Untitled.arya` as `Untitled.arya.txt`; a binary type keeps the name.
     const typed = file.type ? file : new Blob([file], { type: 'application/octet-stream' })
@@ -480,9 +509,12 @@ export class BrowserBackend {
       if (!this.resources.has(key)) this.resources.set(key, { value: copy(value) })
       return copy(this.resources.get(key).value)
     }
+    if (route === '/api/multicam/sync') return this.syncAngles(body, this.context())
     const context = this.context()
     return this.queue(async () => {
       this.assert(context)
+      if (route === '/api/interchange/export') return this.exportInterchange(body)
+      if (route === '/api/interchange/import') return this.importInterchange(body ?? {}, context)
       if (route === '/api/new') return this.newProject(body)
       if (route === '/api/browser/open') return this.openProject(body?.id)
       if (route === '/api/import') return this.importPaths(body?.paths, context)

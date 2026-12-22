@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { applyOps, newProject } from '../core/project.js'
+import { createTranscriptRoutes } from '../routes/transcript.mjs'
 import { hasFFmpeg, runningServer } from './fixtures/running-server.mjs'
 
 // A two-second picture whose one-second tone starts half a second in.
@@ -31,4 +34,23 @@ test('sound that starts after the picture keeps its time in audio ranges and the
     const first = samples.findIndex(value => Math.abs(value) > 500) / 48000
     assert.ok(Math.abs(first - expected) < 0.01, `from ${from}: sound starts at ${first}, not ${expected}`)
   }
+})
+
+test('the recognizer hears speech at its time in the file when sound starts after the picture', { skip: !hasFFmpeg && 'ffmpeg is not installed' }, async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'arya-late-speech-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const { assets } = delayed(root, { assets: {} }), model = path.join(root, 'ggml-base.en.bin'); fs.writeFileSync(model, 'fixture-model')
+  const project = applyOps(newProject('Late'), [{ op: 'import', assets }]).project
+  let first
+  const routes = createTranscriptRoutes({ root, resolveMedia: src => path.join(root, src), getProject: () => project, getVersion: () => 1, findWhisper: async () => 'fixture-whisper', modelPaths: [model],
+    newJob: (kind, spec) => ({ id: 'j1', kind, spec, state: 'queued', progress: 0 }), publish: () => {},
+    process: async (command, args) => {
+      if (command === 'ffmpeg') return void execFileSync(command, args)
+      const pcm = execFileSync('ffmpeg', ['-v', 'error', '-i', args[args.indexOf('-f') + 1], '-f', 's16le', 'pipe:1'])
+      const samples = new Int16Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.length))
+      first = samples.findIndex(value => Math.abs(value) > 500) / 16000
+      fs.writeFileSync(args[args.indexOf('-of') + 1] + '.json', JSON.stringify({ transcription: [{ offsets: { from: 500, to: 1400 }, text: ' tone' }] }))
+    } })
+  await routes.transcribe({ src: 'media/delayed.mov' })
+  assert.ok(Math.abs(first - 0.5) < 0.01, `sound reaches the recognizer at ${first}, not 0.5`)
 })

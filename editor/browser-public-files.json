@@ -742,5 +742,21 @@
   {
     "source": "web/ui/assistant.css",
     "target": "editor/ui/assistant.css"
+  },
+  {
+    "source": "core/edl.js",
+    "target": "core/edl.js"
+  },
+  {
+    "source": "core/multicam-sync.js",
+    "target": "core/multicam-sync.js"
+  },
+  {
+    "source": "web/browser-local/interchange.js",
+    "target": "editor/browser-local/interchange.js"
+  },
+  {
+    "source": "web/browser-local/sync-worker.js",
+    "target": "editor/browser-local/sync-worker.js"
   }
 ]
