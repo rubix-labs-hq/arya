@@ -254,7 +254,7 @@ test('the assistant leads the page and is never described as Mac only', () => {
   // Where it works, what it reads, how it edits and what it costs.
   assert.ok(section.includes('In the Mac, iPad and iPhone apps and the local browser editor Edit with your AI account.'));
   assert.ok(section.includes('The assistant looks at your selection, playhead, transcript and rendered frames, then makes the edit with the same timeline operations you use by hand.'));
-  assert.ok(section.includes('Each edit comes with a list of what changed and an Undo button.'));
+  assert.ok(section.includes('A card lists what changed, and one Undo takes it all back.'));
   assert.ok(section.includes('Connect ChatGPT where offered, or Claude Code, Codex or Google Antigravity on a Mac. Arya includes no AI credits.'));
   assert.ok(section.includes('On iPad and iPhone. Use ChatGPT where offered, an Anthropic API key, or a connection to Arya on your Mac.'));
   assert.ok(section.includes('You can edit and export without connecting an account.'));

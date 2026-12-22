@@ -108,7 +108,7 @@ ${note ? `<p class="landing-cta-note">${note}</p>` : ''}
 <p>Arya for Mac is built with SwiftUI and Metal, so scrubbing, skimming and playback stay responsive on Apple silicon and Intel Macs. Each project is an ordinary folder on your drive. You don't have to sign in, and there are no background analytics.</p>
 ${mobileReady && scope.macVersion ? '<p><strong>Direct Mac vs Mac App Store.</strong> The download on this page has every export format for free and can run command-line assistants on your Mac. The Mac App Store version is sandboxed and updates through Apple.</p>' : ''}
 <ul>
-<li><strong>Every export format is free.</strong> The direct Mac download exports ProRes 422, 422 HQ and 4444, PNG sequences, H.264, HEVC, WAV and AAC, all without a watermark.</li>
+<li><strong>Every export format is free.</strong> The direct Mac download exports H.264, HEVC, ProRes 422, 422 HQ and 4444, GIF, PNG sequences, WAV and AAC, all without a watermark.</li>
 <li><strong>A magnetic timeline you can turn off.</strong> Leave it on and gaps close as you cut. Turn it off and clips stay where you put them. Blade, ripple, roll, slip, slide, nested compositions and 9-angle multicam are built in.</li>
 <li><strong>Works with other editors.</strong> Import and export FCPXML and OpenTimelineIO, import and export SRT and WebVTT captions, and export CMX 3600 EDL from the Mac app or the local browser editor.</li>
 </ul>
@@ -124,7 +124,7 @@ ${nativeFigure('mac-edit')}
 ${nativeFigure('mac-color-inspector')}
 <p>Compare the Mac app, local browser editor and hosted browser editor on the <a href="/#editions">edition comparison table</a>.</p>
 <h2 id="assistant">Edit by hand or with your own AI account</h2>
-<p>Open <strong>Ask Arya</strong> from the top bar or right-click a clip, then say what you want changed. It makes the edit with the same timeline operations you use by hand, lists what changed and has an Undo button. Connect ChatGPT, Claude Code, Codex, Google Antigravity or an Anthropic API key. Arya adds no markup, and you can edit without ever connecting one.</p>
+<p>Open <strong>Ask Arya</strong> from the top bar or right-click a clip, then say what you want changed. It uses the same timeline operations you use by hand, so you can adjust or undo the result. Connect ChatGPT, Claude Code, Codex, Google Antigravity or an Anthropic API key. Arya adds no markup, and you never have to connect an assistant to edit.</p>
 <p>${link('/ai-editor/', 'See how the AI assistant works')}</p>
 <h2 id="specs">Requirements and verification</h2>
 <ul>
@@ -195,7 +195,7 @@ ${pro ? `<p>${proCopy.free} ${proCopy.adds}</p>
 <p>${proCopy.early} ${proCopy.direct}</p>` : `<p>Editing and export on iPhone and iPad stay free with no watermarks, ads or account required.</p>`}
 ${mobileReady ? nativeFigure('ipad-color-inspector') : ''}
 <h2 id="assistant">Ask Arya from your phone or iPad</h2>
-<p>Tap <strong>Ask Arya</strong> in the top bar or press and hold a clip for suggestions. Each edit lists what changed and has an Undo button. Sign in with ChatGPT, use your own Anthropic API key, or pair with Arya on your Mac over HTTPS to use the assistants installed there.</p>
+<p>Tap <strong>Ask Arya</strong> in the top bar or press and hold a clip for suggestions. You can undo anything it changes. Sign in with ChatGPT, use your own Anthropic API key, or pair with Arya on your Mac over HTTPS to use the assistants installed there.</p>
 ${mobileReady && shot('iphone-assistant') ? nativeFigure('iphone-assistant') : ''}
 <h2 id="files">Start on your phone, finish on your Mac</h2>
 <p>Import footage from Photos or Files. Projects are saved in Arya's Projects folder in Files, or any folder you pick, in the same open format the Mac app uses. Rough out a cut on iPhone, then open it on your Mac to grade it.</p>
@@ -213,8 +213,8 @@ ${ctaBand(
   // 3. /ai-editor/ - AI video editor using your own account
   const aiFaq = [
     ['Do I have to pay Arya for AI credits?', 'No. Arya includes no AI credits and adds no markup. Connect your existing ChatGPT account, Claude Code, Codex, Google Antigravity or an Anthropic API key. Your provider sets limits and billing.'],
-    ['Can I adjust or undo what the AI changes?', 'Yes. Ask Arya uses the same timeline, title, color and audio operations you use by hand. Each edit lists what changed and has an Undo button. With Preview on, you can check an edit before you choose Apply or Discard.'],
-    ['Does Arya upload my video files automatically?', 'No. Project footage stays on your device. Before you send a request, Arya shows you the provider, the model and what will be sent, such as clip properties, transcript lines or rendered frames.'],
+    ['Can I adjust or undo what the AI changes?', 'Yes. Ask Arya uses the same timeline, title, color and audio operations you use by hand, so you can adjust anything it did. Undo reverses its latest change as one edit. With Preview on, you can check an edit before you choose Apply or Discard.'],
+    ['Does Arya upload my video files automatically?', 'No. Project footage stays on your device. Before you allow sharing, Arya lists the providers and models that can receive project data, such as clip properties, transcript lines and rendered frames. You can withdraw permission in Assistant settings.'],
     ['Where does Ask Arya work?', `Ask Arya runs in the native Mac${mobileReady ? ', iPhone and iPad apps' : ' app'} and the local browser editor run from source. The hosted browser editor at /editor/ has no AI assistant.`],
   ];
   const aiBody = hero(
@@ -245,8 +245,8 @@ ${mobileReady && shot('iphone-assistant') ? nativeFigure('iphone-assistant') : b
 <li><strong>Claude Code, Codex or Google Antigravity.</strong> Connect your installed desktop CLI on Mac (Antigravity CLI 1.4.6 or newer, Manual mode) or pair from iPhone and iPad over HTTPS to Arya on your Mac.</li>
 <li><strong>Anthropic API key.</strong> Enter your own API key under Advanced settings (stored in your device Keychain, billed directly by Anthropic).</li>
 </ul>
-<h2 id="privacy">You see what gets sent first</h2>
-<p>Your raw footage stays in your local project folder. Before you send a request, Arya shows you who it's going to and exactly what's in it. Command-line logins stay with their own tools, and API keys stay in your device Keychain. Read the <a href="/privacy/#agents">privacy policy</a> for full details.</p>
+<h2 id="privacy">Arya asks before it shares your project</h2>
+<p>Your raw footage stays in your local project folder. Before anything goes to an AI provider, Arya shows you who would receive your project data and what they could read, and asks for permission. That permission covers later requests to the same destination from that project, and you can withdraw it in Assistant settings. Command-line logins stay with their own tools, and API keys stay in your device Keychain. Read the <a href="/privacy/#agents">privacy policy</a> for full details.</p>
 <h2 id="platforms">Where the assistant runs</h2>
 <p>Ask Arya is built into the direct Mac download${mobileReady ? ', the iPhone, iPad and Mac App Store apps' : ''} and the local browser editor run from source. ${assistantCopy.hostedLimit}</p>
 <h2 id="faq">AI video editor FAQ</h2>
@@ -305,7 +305,7 @@ ${ctaBand(
 <h2 id="faq">Switching FAQ</h2>
 ${faq(compareFaq)}
 ${ctaBand(
-  'Try it on something small.',
+  'Try Arya on your next edit.',
   'Export an FCPXML or OTIO from the editor you use now, or drop a few clips into Arya. You don\'t need an account.',
   `${macButton('Download Arya for Mac', '', 'site-compare-closing')}${iosButton('site-compare-closing', 'Download on the App Store', 'secondary closing-ios')}${browserButton('Open browser editor', 'secondary', 'site-compare-closing')}`,
   browserEditor ? assistantCopy.hostedLimit : ''
@@ -334,7 +334,7 @@ ${ctaBand(
 <h2 id="workflow">Each short gets its own timeline</h2>
 <p>Arya turns each passage you pick into its own 9:16, 1:1 or 16:9 composition. The audio, grade, titles and captions all stay editable, down to the frame.</p>
 <ul>
-<li><strong>Cut from the transcript.</strong> Fix any word it got wrong, then search for passages by topic or length.</li>
+<li><strong>Cut from the transcript.</strong> Transcribe the recording, correct any wrong words, and search for passages by topic or length.</li>
 <li><strong>Suggestions with quotes.</strong> Passage suggestions quote the exact transcript lines they come from. Their scores rank structure only and do not predict views.</li>
 <li><strong>No watermark or pay-per-minute credits.</strong> Cut as many clips as your Mac${mobileReady ? ', iPhone or iPad' : ''} can render.</li>
 </ul>
@@ -371,7 +371,7 @@ ${ctaBand(
     'Bring Figma frames in as <em>editable video layers.</em>',
     'Import a Figma frame and its text, basic shapes and nested frames arrive as layers you can animate. Turn two frames into a Smart Animate transition, adjust the curves, and export up to ProRes 4444 or PNG sequences.',
     `${macButton('Download Arya for Mac', '', 'site-figma-hero')}${iosButton('site-figma', storeLabel, 'secondary hero-ios')}`,
-    `Mac${mobileReady ? ', iPhone, iPad' : ''} &amp; local browser editor · Personal access token or Figma MCP · Token stays on your device`
+    `Mac${mobileReady ? ', iPhone, iPad' : ''} &amp; local browser editor · Personal access token or Figma MCP · Token stored locally`
   ) + article([
     ['how-it-works', 'Import Figma frames'],
     ['smart-animate', 'Smart Animate &amp; motion curves'],

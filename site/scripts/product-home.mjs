@@ -19,20 +19,20 @@ export const assistantCopy = {
   heading: 'Edit with your AI account.',
   lead: 'Select some clips, a title or a stretch of the timeline and say what you want changed. The assistant looks at your selection, playhead, transcript and rendered frames, then makes the edit with the same timeline operations you use by hand.',
   points: [
-    ['See what it did.', 'Each edit comes with a list of what changed and an Undo button.'],
+    ['See what it did.', 'A card lists what changed, and one Undo takes it all back.'],
     ['Use your own account.', `Connect ChatGPT where offered, or ${assistantProviders} on a Mac. Arya includes no AI credits.`],
     ['Always optional.', 'You can edit and export without connecting an account.'],
   ],
   // Shown after the account point while the App Store release is live. It names no CLI provider,
   // because those run on a Mac.
   mobilePoint: ['On iPad and iPhone.', 'Use ChatGPT where offered, an Anthropic API key, or a connection to Arya on your Mac.'],
-  ask: 'Open Ask Arya from the top bar on any editor page, or right-click a clip, media item or grade to get suggestions for it. After an edit you get a reply, then a card listing what changed, with Undo on it. Turn on Preview if you want to see the edit before you choose Apply or Discard.',
+  ask: 'Open Ask Arya from the top bar on any editor page. For suggestions about a clip, right-click it on Mac, or press and hold it on a touch screen. When the edit is done, a card shows what changed, with Undo on it. Turn on Preview if you want to look before you choose Apply or Discard.',
   card: 'Assistant editing with your own AI account.',
   hostedLimit: 'The browser editor has no assistant, Figma import or transcription.',
   link: ['/install/#accounts', 'How assistant sign-in works'],
   // The "AI assistant" row of What works where: Mac app, local browser editor, hosted browser editor.
   editions: [
-    `Sign in with ChatGPT, or connect your own ${assistantProviders} account. It makes ordinary timeline edits, lists what changed and has Undo.`,
+    `Sign in with ChatGPT, or connect your own ${assistantProviders} account. It makes ordinary timeline edits you can undo.`,
     `Sign in with ChatGPT, or connect your own ${assistantProviders} account through the local server.`,
     'Not available in the hosted browser editor.',
   ],
@@ -298,7 +298,7 @@ ${track('Audio 1', '')}
   const craft = `<div class="pixel-band to-paper" aria-hidden="true"><canvas></canvas></div>
 <section class="craft" aria-labelledby="craft-heading">
 <div class="wrap">
-<h2 class="craft-title" id="craft-heading">A closer look <span>at the tools.</span></h2>
+<h2 class="craft-title" id="craft-heading">The tools, <span>at a glance.</span></h2>
 <p class="craft-lead">Shorts, transcription, captions and multicam audio sync need the native app${mobileURL ? 's' : ''} or the local browser editor. <a href="#editions">See what works where</a>.</p>
 <ul class="cards">${cards}</ul>
 </div>
@@ -311,19 +311,19 @@ ${track('Audio 1', '')}
   const chapters = [
     {
       id: 'media', statement: 'Import, skim and drop onto any track.',
-      text: `On Mac, drag files into Arya or use Import Media. Skim the thumbnails to find the part you want, then drag it onto a track. Your project file and media stay in the local folder you choose.${mobileURL ? ' On iPhone and iPad, add media from Files or Photos.' : ''}`,
+      text: `On Mac, drag files into Arya or use Import Media. Skim each clip in the media browser, then drag the one you want onto a track. Your project file and media stay in the local folder you choose.${mobileURL ? ' On iPhone and iPad, add media from Files or Photos.' : ''}`,
       highlights: ['Skim in the media browser', 'Drag onto any track', 'Local project folders'],
       layout: 'plate', plate: plate('mac-media-panel'),
     },
     {
       id: 'edit', statement: 'Cut on a magnetic multitrack timeline.',
-      text: 'The magnetic timeline closes gaps as you cut. Switch it off if you\'d rather place clips yourself. You can skim across every track, and there are blade, ripple, roll, slip and slide tools, snapping, markers, automatic proxies, nested compositions and multicam with up to nine angles synced by audio.',
+      text: 'The magnetic timeline closes gaps as you cut. Switch it off and clips stay where you put them. Skim across every track, and trim with blade, ripple, roll, slip and slide tools. Arya also has snapping, markers, automatic proxies, nested compositions and multicam, with up to nine angles synced by audio.',
       highlights: ['Magnetic timeline (toggleable)', 'Live timeline skimming', 'Drag-and-drop tracks', 'Right-click menus'],
       layout: 'wide', figure: `<figure class="chapter-figure figure-mac-edit"><a class="figure-link" href="${shot('mac-edit').src}">${picture(shot('mac-edit'))}</a><figcaption><span class="plate-label">${shot('mac-edit').label}</span> ${shot('mac-edit').caption}${pictured(shot('mac-edit'))}</figcaption></figure>`,
     },
     {
       id: 'motion', statement: 'Keyframes, expressions and vector layers.',
-      text: 'Animate position, scale, rotation and opacity with easing presets, or shape your own curves in the value and speed graphs. Write expressions such as <code>wiggle(2, 30)</code>, parent layers to nulls, draw masks and use alpha or luma track mattes. A point or box tracker can move a layer for you.',
+      text: 'Animate position, scale, rotation and opacity with easing presets, or shape your own curves in the value and speed graphs. Write expressions such as <code>wiggle(2, 30)</code>, parent layers to nulls, draw masks and use alpha or luma track mattes. Pin a title or shape to something that moves with the point or box tracker.',
       highlights: ['Value & speed graphs', 'Expressions', 'Masks & track mattes', 'Point & box tracker'],
       layout: 'duo', plateFirst: true, plate: plate('mac-motion-inspector'), figure: figure('motion'),
     },
@@ -363,7 +363,7 @@ ${chapter.plateFirst ? `${chapter.plate}${chapter.figure}` : `${chapter.figure |
     ['Motion', 'Keyframes, value and speed graphs, expressions, vector titles and shapes, masks, track mattes, parenting, point and box tracker.', 'Keyframes, value and speed graphs, expressions, vector titles and shapes, masks, track mattes and point or box tracker.', 'Included (point and box tracker; no planar tracker).', 'Included (point and box tracker; no planar tracker).'],
     ['Audio', 'Track mixer, EQ, dynamics, reverb, delay, denoise, voice cleanup, LUFS and true-peak metering, normalize to -14, -16 or -23 LUFS.', 'Track mixer, EQ, dynamics, reverb, delay, denoise, voice cleanup, LUFS metering and normalization.', 'Included, with offline LUFS measurement and normalization.', 'Track mixer, effects, loudness metering and normalization. No denoise or voice cleanup.'],
     ['Shorts and transcription', '9:16, 1:1 and 16:9 compositions, reframing, four caption styles, and transcription with Apple Speech, on device where the Mac supports it.', '9:16, 1:1 and 16:9 compositions, reframing, four caption styles and Apple Speech transcription.', 'Included, with local transcription when whisper.cpp is installed.', 'Manual 16:9, 9:16, 1:1 or custom aspect ratios. No transcription, captions or shorts tools.'],
-    ['AI assistant', assistantCopy.editions[0], 'Sign in with ChatGPT, Anthropic API key, or a paired Mac over HTTPS. It lists what changed and has Undo.', assistantCopy.editions[1], assistantCopy.editions[2]],
+    ['AI assistant', assistantCopy.editions[0], 'Sign in with ChatGPT, Anthropic API key, or a paired Mac over HTTPS.', assistantCopy.editions[1], assistantCopy.editions[2]],
     ['Figma import', 'Import frames as editable text, shape and nested layers with a personal access token, or paste Figma MCP node data.', 'Import frames with a personal access token or pasted Figma MCP node data.', 'Import frames with a personal access token, or ask Claude Code through the Figma MCP server.', 'Not available in the hosted browser editor.'],
   ].map(([feature, mac, ios, local, hosted]) => `<tr role="row"><th scope="row" role="rowheader">${feature}</th><td role="cell"><span class="comparison-label" aria-hidden="true">Mac app</span>${mac}</td>${mobileURL ? `<td role="cell"><span class="comparison-label" aria-hidden="true">iPhone and iPad</span>${ios}</td>` : ''}<td role="cell"><span class="comparison-label" aria-hidden="true">Local browser editor</span>${local}</td><td role="cell"><span class="comparison-label" aria-hidden="true">Hosted browser editor</span>${hosted}</td></tr>`).join('');
   const switching = [
