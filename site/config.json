@@ -18,9 +18,9 @@
   },
   "release": {
     "ready": true,
-    "version": "1.5.1",
-    "macURL": "https://github.com/rubix-labs-hq/arya/releases/download/v1.5.1/Arya-1.5.1.dmg",
-    "sha256": "c4bf0c3bd279011b56a35343200f83143936d95cf1f0e7d9f458cbd6978ff90a",
+    "version": "1.5.2",
+    "macURL": "https://github.com/rubix-labs-hq/arya/releases/download/v1.5.2/Arya-1.5.2.dmg",
+    "sha256": "0f4b87eb64762a2a24e632e0d56fd16bb9395d8f209da6b4e05fe35907c2d4a7",
     "size": "106 MB",
     "minimumOS": "macOS 14",
     "architectures": "Apple silicon and Intel",
