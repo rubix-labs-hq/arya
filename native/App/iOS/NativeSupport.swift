@@ -963,6 +963,7 @@ struct NativeProView: View {
         guard !recordedView, viewActive, store.entitlementsLoaded, store.access != .lifetime,
               case .ready(let products) = store.catalog, products.contains(where: { shouldOffer($0.plan) }) else { return }
         recordedView = true
+        EditingMilestones.shared.mark(.paywall)
         store.record(.paywallView)
     }
 

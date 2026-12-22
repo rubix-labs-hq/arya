@@ -14,6 +14,19 @@ try {
   const storage = await new BrowserStorage().open()
   const backend = await new BrowserBackend({ storage, media, core, validateExportSpec, android }).initialize()
   if (!backend.codecCaps.gpu) throw new Error('Arya needs WebGL 2 for GPU preview. Enable hardware acceleration or use another current browser.')
+  // Consume the one-shot link so refresh always reopens the user's edits.
+  const url = new URL(location.href)
+  if (url.searchParams.get('demo') === 'afterglow') {
+    url.searchParams.delete('demo')
+    history.replaceState(history.state, '', url)
+    try {
+      element.textContent = 'Opening Afterglow…'
+      const { openSample } = await import('./backup.js')
+      await openSample(backend, new AbortController().signal)
+    } catch (error) {
+      backend.startupError = 'Afterglow could not open. ' + error.message
+    } finally { element.replaceChildren() }
+  }
   window.__aryaBrowserHost = backend
   window.addEventListener('beforeunload', event => {
     if (backend.importController || [...backend.jobs.values()].some(job => ['running', 'queued', 'cancelling', 'committing'].includes(job.state))) { event.preventDefault(); event.returnValue = '' }

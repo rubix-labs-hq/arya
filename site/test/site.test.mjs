@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve, join } from 'node:path';
 import { safeDestination, contributionAmount, releaseDestination, checkoutDestination } from '../assets/config.mjs';
 const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
-const routes=['','download','install','help','support','privacy','terms','project','mac','ios','ai-editor','compare','shorts','figma'];
+const routes=['','download','install','help','support','privacy','terms','project','mac','ios','ai-editor','compare','shorts','figma','free-video-editor-no-watermark','capcut-alternative','automatic-captions','vertical-video-editor'];
 const config=JSON.parse(await readFile(join(root,'config.json'),'utf8'));
 test('contribution amounts reject ambiguous, invalid and excessive values',()=>{
   for(const value of ['','0','4.99','5.001','-5','1e2','Infinity','NaN','5,00','1000.01','9999999999999999999'])assert.ok(contributionAmount(value).error,value);
@@ -166,7 +166,7 @@ test('375px phone layout prevents horizontal overflow and keeps tap targets at l
   assert.match(support, /<input disabled id="custom-amount"[^>]*\brequired>/);
   const home = await readFile(join(root, 'index.html'), 'utf8');
   assert.match(home, /<section class="layer-study-section wrap" aria-label="Editable-layer illustration">/);
-  for (const route of ['download', 'install', 'help', 'support', 'privacy', 'terms', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma']) {
+  for (const route of ['download', 'install', 'help', 'support', 'privacy', 'terms', 'mac', 'ios', 'ai-editor', 'compare', 'shorts', 'figma', 'free-video-editor-no-watermark', 'capcut-alternative', 'automatic-captions', 'vertical-video-editor']) {
     const pageHtml = await readFile(join(root, route, 'index.html'), 'utf8');
     const footer = pageHtml.slice(pageHtml.indexOf('<footer'));
     assert.ok(footer.includes(`href="/${route}/" aria-current="page"`), `footer on /${route}/ must mark current page`);
@@ -262,7 +262,7 @@ test('the assistant leads navigation, the phone hero can lead with the App Store
     // The shared App Store listing names the Mac only while the Mac App Store edition has a recorded version.
     const macStore=config.mobileRelease.pro===true&&/^\d+\.\d+(?:\.\d+)?$/.test(config.macAppStoreRelease?.version||'');
     const storeLabel=macStore?'App Store for iPhone, iPad and Mac':'App Store for iPhone and iPad';
-    assert.match(home,new RegExp(`<div class="actions hero-actions"><a class="button[^>]*>[^<]+<\\/a><a class="button secondary hero-ios" href="https:\\/\\/apps\\.apple\\.com\\/[^"]+">${storeLabel}<\\/a><\\/div>`));
+    assert.match(home,new RegExp(`<div class="actions hero-actions"><a class="button afterglow-demo"[^>]*>Try a 6-second edit</a><a class="button[^>]*>[^<]+<\\/a><a class="button secondary hero-ios" href="https:\\/\\/apps\\.apple\\.com\\/[^"]+">${storeLabel}<\\/a><\\/div>`));
     assert.ok(css.includes('html:not([data-visitor-platform=other]) .hero-actions .hero-ios'));
   }
   assert.ok(install.includes('choose <strong>Continue with ChatGPT</strong> and sign in on OpenAI’s page. If Arya does not switch to ChatGPT by itself, choose <strong>Use ChatGPT</strong>.'));
@@ -376,5 +376,17 @@ test('the home device stage offers right-sized copies of its large captures',asy
     const srcset=img.match(/ srcset="([^"]+)"/)?.[1];
     assert.ok(srcset&&/ sizes="[^"]+"/.test(img),`${name} needs srcset and sizes`);
     assert.deepEqual(srcset.split(', ').map(candidate=>Number(candidate.split(' ')[1].slice(0,-1))),widths);
+  }
+});
+
+test('each editing guide pairs the real export with an editable project', async () => {
+  const home = await readFile(join(root, 'index.html'), 'utf8');
+  for (const slug of ['free-video-editor-no-watermark', 'capcut-alternative', 'automatic-captions', 'vertical-video-editor']) {
+    const page = await readFile(join(root, slug, 'index.html'), 'utf8');
+    assert.ok(home.includes(`href="/${slug}/"`));
+    assert.ok(page.includes('href="/editor/?demo=afterglow"'));
+    assert.ok(page.includes('src="/assets/product/afterglow.mp4"'));
+    assert.ok(page.includes('poster="/assets/product/afterglow.webp"'));
+    if (slug === 'automatic-captions') assert.match(page, /does not transcribe audio/);
   }
 });

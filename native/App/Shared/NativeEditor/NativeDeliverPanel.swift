@@ -322,9 +322,77 @@ struct NativeDeliverPanel: View {
     private var activeRange: ClosedRange<Double>? {
         NativeExportDimensions.markedRange(project: model.project?.fields ?? [:], composition: model.composition, duration: model.duration)
     }
+    @ViewBuilder private var exportActions: some View {
+        Button(starting ? "Starting export" : needsPro ? "Export with Arya Pro" : NativeEditGuidance.exportTitle(preset: preset)) { needsPro ? showPro() : export() }
+            .buttonStyle(NativePrimaryButtonStyle(fill: true))
+            .disabled(starting || model.duration <= 0 || presets.isEmpty || outputError != nil)
+            .accessibilityIdentifier("deliver.export")
+        if needsProOnlyForSize {
+            Button("Export 1080p free") {
+                if chooseSize(long: 1920, short: 1080) {
+                    export()
+                } else {
+                    model.status = "Could not fit this canvas to 1080p. Adjust the composition format or output size."
+                }
+            }
+            .buttonStyle(NativeSecondaryButtonStyle(fill: true))
+            .disabled(starting || model.duration <= 0 || presets.isEmpty)
+            .accessibilityIdentifier("deliver.export1080Free")
+        }
+        if let completed = latestCompletedExport {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Export saved", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NativeEditorStyle.success)
+                Text(completed.url.lastPathComponent)
+                    .font(.caption).foregroundStyle(NativeEditorStyle.muted)
+                    .lineLimit(2)
+                ShareLink(item: completed.url) {
+                    Label(completed.label, systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(NativePrimaryButtonStyle(fill: true))
+                .accessibilityIdentifier("deliver.shareCompleted")
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                if ["mp4", "mov"].contains(completed.url.pathExtension.lowercased()) {
+                    Button { saveToPhotos(completed.url, output: completed.output) } label: {
+                        Label(savingToPhotos ? "Saving to Photos…" : "Save to Photos", systemImage: "photo.on.rectangle.angled")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(NativeSecondaryButtonStyle(fill: true))
+                    .disabled(savingToPhotos)
+                    .accessibilityIdentifier("deliver.saveToPhotos")
+                    if photosSaveOutput == completed.output, let photosSaveMessage {
+                        Text(photosSaveMessage)
+                            .font(.caption)
+                            .foregroundStyle(photosSaveIsError ? NativeEditorStyle.warning : NativeEditorStyle.success)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("deliver.photosStatus")
+                    }
+                }
+                #endif
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(NativeEditorStyle.panelRaised, in: RoundedRectangle(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).stroke(NativeEditorStyle.success.opacity(0.4), lineWidth: 1) }
+            .accessibilityIdentifier("deliver.completedCard")
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if model.quickStartTools {
+                    if let size = outputSize {
+                        Text("\(Self.presetName(preset)) · \(size.width) × \(size.height)").font(.subheadline)
+                    }
+                    exportActions
+                    if let job = model.jobs.last(where: { $0.string("kind") == "export" && $0.string("state") == "running" }) {
+                        ProgressView("Rendering video…", value: min(1, max(0, job.number("progress"))))
+                    }
+                    Divider()
+                }
                 // The phone sheet already shows Deliver as its title.
                 if model.mobilePanel != .deliver { Text("Deliver").font(.headline) }
                 VStack(alignment: .leading, spacing: 4) {
@@ -421,63 +489,9 @@ struct NativeDeliverPanel: View {
                 if let blocked = NativeEditGuidance.exportBlocked(duration: model.duration, presetCount: presets.count) {
                     Text(blocked).font(.caption).foregroundStyle(NativeEditorStyle.muted).accessibilityIdentifier("deliver.blocked")
                 }
-                Button(starting ? "Starting export" : needsPro ? "Export with Arya Pro" : NativeEditGuidance.exportTitle(preset: preset)) { needsPro ? showPro() : export() }
-                    .buttonStyle(NativePrimaryButtonStyle(fill: true))
-                    .disabled(starting || model.duration <= 0 || presets.isEmpty || outputError != nil)
-                    .accessibilityIdentifier("deliver.export")
-                if needsProOnlyForSize {
-                    Button("Export 1080p free") {
-                        if chooseSize(long: 1920, short: 1080) {
-                            export()
-                        } else {
-                            model.status = "Could not fit this canvas to 1080p. Adjust the composition format or output size."
-                        }
-                    }
-                    .buttonStyle(NativeSecondaryButtonStyle(fill: true))
-                    .disabled(starting || model.duration <= 0 || presets.isEmpty)
-                    .accessibilityIdentifier("deliver.export1080Free")
-                }
+                if !model.quickStartTools { exportActions }
                 Button("Save current frame") { still() }.disabled(model.metalFrame == nil)
                     .buttonStyle(NativeSecondaryButtonStyle(fill: true))
-                if let completed = latestCompletedExport {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("Export saved", systemImage: "checkmark.circle.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(NativeEditorStyle.success)
-                        Text(completed.url.lastPathComponent)
-                            .font(.caption).foregroundStyle(NativeEditorStyle.muted)
-                            .lineLimit(2)
-                        ShareLink(item: completed.url) {
-                            Label(completed.label, systemImage: "square.and.arrow.up")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(NativePrimaryButtonStyle(fill: true))
-                        .accessibilityIdentifier("deliver.shareCompleted")
-                        #if os(iOS) && !targetEnvironment(macCatalyst)
-                        if ["mp4", "mov"].contains(completed.url.pathExtension.lowercased()) {
-                            Button { saveToPhotos(completed.url, output: completed.output) } label: {
-                                Label(savingToPhotos ? "Saving to Photos…" : "Save to Photos", systemImage: "photo.on.rectangle.angled")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(NativeSecondaryButtonStyle(fill: true))
-                            .disabled(savingToPhotos)
-                            .accessibilityIdentifier("deliver.saveToPhotos")
-                            if photosSaveOutput == completed.output, let photosSaveMessage {
-                                Text(photosSaveMessage)
-                                    .font(.caption)
-                                    .foregroundStyle(photosSaveIsError ? NativeEditorStyle.warning : NativeEditorStyle.success)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .accessibilityIdentifier("deliver.photosStatus")
-                            }
-                        }
-                        #endif
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(NativeEditorStyle.panelRaised, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay { RoundedRectangle(cornerRadius: 8).stroke(NativeEditorStyle.success.opacity(0.4), lineWidth: 1) }
-                    .accessibilityIdentifier("deliver.completedCard")
-                }
                 if let lastFile {
                     ShareLink(item: lastFile) {
                         Label("Share saved file", systemImage: "square.and.arrow.up")

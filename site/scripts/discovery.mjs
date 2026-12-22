@@ -4,12 +4,12 @@ import { safeDestination, releaseDestination, mobileReleaseDestination } from '.
 import { launchFilmCopy, proCopy, storeScope } from './product-home.mjs';
 
 export const pageLastModified = {
-  '': '2026-12-12',
+  '': '2026-12-21',
   download: '2026-12-12',
   install: '2026-12-12',
   help: '2026-12-12',
   support: '2026-12-12',
-  privacy: '2026-12-12',
+  privacy: '2026-12-21',
   terms: '2026-12-12',
   project: '2026-12-12',
   mac: '2026-12-12',
@@ -18,9 +18,19 @@ export const pageLastModified = {
   compare: '2026-12-12',
   shorts: '2026-12-12',
   figma: '2026-12-12',
+  'free-video-editor-no-watermark': '2026-12-21',
+  'capcut-alternative': '2026-12-21',
+  'automatic-captions': '2026-12-21',
+  'vertical-video-editor': '2026-12-21',
+
 };
 
-const breadcrumbNames = { download: 'Downloads', install: 'Install', help: 'Help', support: 'Support',
+const breadcrumbNames = {
+  'free-video-editor-no-watermark': 'Free video editor without a watermark',
+  'capcut-alternative': 'An open-source CapCut alternative',
+  'automatic-captions': 'Automatic captions you can edit',
+  'vertical-video-editor': 'A vertical video editor for 9:16 shorts',
+  download: 'Downloads', install: 'Install', help: 'Help', support: 'Support',
   privacy: 'Privacy policy', terms: 'Terms of use', project: 'Project status',
   mac: 'Arya for Mac', ios: 'iPhone and iPad', 'ai-editor': 'AI video editor',
   compare: 'Compare editors', shorts: 'Shorts and captions', figma: 'Figma to video' };
@@ -209,6 +219,11 @@ export async function writeDiscoveryFiles(root, config) {
     ['Terms of use', '/terms/', 'Software license, third-party AI provider responsibility and liability limits.'],
   ].map(([name, path, detail]) => `- [${name}](${url(path)}): ${detail}`).join('\n');
   const guideLinks = [
+    ['Free video editor without a watermark', '/free-video-editor-no-watermark/', 'Save a clean MP4.'],
+    ['An open-source CapCut alternative', '/capcut-alternative/', 'Rebuild a short from source clips.'],
+    ['Automatic captions you can edit', '/automatic-captions/', 'Check the timing of a caption.'],
+    ['A vertical video editor for 9:16 shorts', '/vertical-video-editor/', 'Cut three shots to the beat.'],
+
     ['Arya for Mac', '/mac/', 'Free open-source Mac video editor features, formats and requirements.'],
     ['Arya for iPhone and iPad', '/ios/', 'Native iPhone and iPad editor, local Files projects and export options.'],
     ['AI video editor (Ask Arya)', '/ai-editor/', 'Plain-language timeline editing with your own AI account, Preview and Undo.'],

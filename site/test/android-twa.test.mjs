@@ -290,7 +290,7 @@ test('/privacy/?app=android and /download/?app=android stay completely free of A
   }
 });
 
-test('normal web pages without ?app=android remain unchanged with Arya 1.4.11 Mac and 1.4.10 iOS copy intact', async () => {
+test('normal web pages without ?app=android retain independent Mac and iOS releases', async () => {
   const { docRoot, fetchCalls } = await runPageInVM('help', '');
   assert.equal(docRoot.dataset.app, undefined);
   assert.equal(fetchCalls.length, 0, '/help/ does not unnecessarily fetch /config.json');
@@ -307,8 +307,10 @@ test('normal web pages without ?app=android remain unchanged with Arya 1.4.11 Ma
   const downloadHtml = await readFile(join(root, 'download/index.html'), 'utf8');
   const iosHtml = await readFile(join(root, 'ios/index.html'), 'utf8');
   const macHtml = await readFile(join(root, 'mac/index.html'), 'utf8');
-  assert.match(downloadHtml, /Version 1\.4\.11/);
-  assert.match(downloadHtml, /Version 1\.4\.10/);
-  assert.match(iosHtml, /1\.4\.10/);
-  assert.match(macHtml, /1\.4\.11/);
+  const mac = config.release, mobile = config.mobileRelease;
+  assert.equal(downloadHtml.match(/id="release-state"[^>]*>Version ([^<]+)</)?.[1], mac.version);
+  assert.ok(downloadHtml.includes(`iPhone and iPad · Version ${mobile.version}`));
+  assert.ok(iosHtml.includes(mobile.version));
+  assert.ok(macHtml.includes(mac.version));
+  for (const page of [downloadHtml, macHtml]) assert.ok(page.includes(`href="${mac.macURL}"`));
 });

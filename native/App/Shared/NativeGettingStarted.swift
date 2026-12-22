@@ -35,6 +35,7 @@ struct NativeGettingStartedView: View {
                 #else
                 section("Start a project on iPhone or iPad", [
                     "Choose New Project on the start screen. Enter a name, choose the video format and create the project. Arya saves it in its Projects folder in Files. Open Project lets you select an existing project folder.",
+                    "For a quick edit, choose Start with Photos from the welcome screen and select items in order. Keep full clips uses the first item’s format. Make a vertical short cuts the center of each clip to music and can caption speech on device. Use Try a sample edit to practice without choosing media.",
                     "Open Media to import from Files or Photos. Review the copied source in Media and add it to the timeline. Select a clip to edit its properties. Undo and the Assistant are at the top of the editor, with Settings and more beside them. Use Deliver to export."
                 ])
                 #endif
@@ -278,6 +279,8 @@ struct NativeFeedbackView: View {
     @State private var message = ""
     @State private var email = ""
     @State private var includeDiagnostics = true
+    @State private var includeSteps = false
+    @State private var steps = EditingMilestones.shared.summary
     @State private var sending = false
     @State private var sentID: String?
     @State private var errorMessage: String?
@@ -289,7 +292,7 @@ struct NativeFeedbackView: View {
     private var submission: FeedbackSubmission {
         FeedbackSubmission(
             category: category,
-            message: message,
+            message: includeSteps ? message + "\n\nEditing milestones\n" + steps : message,
             email: email.isEmpty ? nil : email,
             diagnostics: includeDiagnostics ? diagnostics : nil
         )
@@ -404,6 +407,10 @@ struct NativeFeedbackView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
+                Toggle("Share editing milestones", isOn: $includeSteps)
+                    .font(.subheadline).disabled(sending)
+                Text(includeSteps ? steps : "Optional. Share which editing steps you’ve tried on this device.")
+                    .font(.caption).foregroundStyle(NativeEditorStyle.muted)
                 Toggle("Include app and device info", isOn: $includeDiagnostics)
                     .font(.subheadline)
                     .foregroundStyle(NativeEditorStyle.text)
@@ -411,7 +418,7 @@ struct NativeFeedbackView: View {
                     .accessibilityIdentifier("feedback.includeDiagnostics")
                 Text(includeDiagnostics
                      ? "Includes \(diagnostics.summaryLine). No project files, media, or account data are sent."
-                     : "Only your topic, message, and optional email will be sent.")
+                     : "App and device details will be omitted.")
                     .font(.caption)
                     .foregroundStyle(NativeEditorStyle.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -449,7 +456,7 @@ struct NativeFeedbackView: View {
             .buttonStyle(.borderedProminent)
             .tint(NativeEditorStyle.accent)
             .foregroundStyle(NativeEditorStyle.accentInk)
-            .disabled(sending || submission.trimmedMessage.count < FeedbackSubmission.minimumMessageLength)
+            .disabled(sending || message.trimmingCharacters(in: .whitespacesAndNewlines).count < FeedbackSubmission.minimumMessageLength || submission.trimmedMessage.count > FeedbackSubmission.maximumMessageLength)
             .accessibilityIdentifier("feedback.submit")
 
             HStack(spacing: 14) {

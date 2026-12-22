@@ -52,7 +52,8 @@ test('generated share metadata and structured data identify the canonical page',
     assert.deepEqual(org.sameAs, [config.publicSourceURL]);
     const website = data['@graph'].find(item => item['@type'] === 'WebSite');
     assert.equal(website.inLanguage, 'en');
-    if (route === 'privacy/' || route === 'terms/') assert.equal(page.dateModified, '2026-12-12');
+    if (route === 'privacy/') assert.equal(page.dateModified, '2026-12-21');
+    if (route === 'terms/') assert.equal(page.dateModified, '2026-12-12');
     if (route === '' || route === 'download/') {
       assert.equal(apps.length, 3);
       assert.deepEqual(page.mainEntity, apps.map(app => ({ '@id': app['@id'] })));

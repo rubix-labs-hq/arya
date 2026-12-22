@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { File } from 'node:buffer'
 import * as core from '../core/project.js'
 import { validateExportSpec } from '../core/processing-export.js'
+import { sampleProject, score } from '../web/browser-local/afterglow.js'
 import { admitBackupProject } from '../web/browser-local/project-admission.js'
 import { BrowserStorage } from '../web/browser-local/storage.js'
 import { newFx } from '../core/audio-fx.js'
@@ -902,4 +903,19 @@ test('browser-local media strip returns interval and verifyVideoElement sets pla
   assert.match(source, /element\.playsInline = true/)
   assert.match(source, /element\.onloadedmetadata = \(\) => finish\(\)/)
   assert.match(source, /interval: asset\.still \? 0 : asset\.duration \/ count/)
+})
+
+test('Afterglow has independently editable shots, captions and a complete local score', async () => {
+  const music = score()
+  const wav = new DataView(await music.arrayBuffer())
+  assert.equal(wav.getUint32(40, true) / wav.getUint32(28, true), 6)
+  const names = ['a.png', 'b.png', 'c.png', music.name]
+  const project = sampleProject(core, names)
+  const clips = id => project.tracks.find(track => track.id === id).clips
+  assert.deepEqual(clips('V1').map(c => [c.src, c.start, c.dur]), names.slice(0, 3).map((name, i) => ['media/' + name, i * 2, 2]))
+  assert.deepEqual(clips('C1').map(c => [c.text, c.start, c.dur]), [['THE COAST', 0, 2], ['AFTER HOURS', 2, 2], ['LAST LIGHT', 4, 2]])
+  assert.equal(clips('A3')[0].dur, 6)
+  const paths = names.map(name => 'media/' + name)
+  assert.doesNotThrow(() => admitBackupProject(project, paths))
+  assert.throws(() => admitBackupProject(project, paths.slice(0, 3)))
 })

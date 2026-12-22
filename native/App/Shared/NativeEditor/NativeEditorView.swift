@@ -1516,11 +1516,23 @@ struct NativeEditorView: View {
             .accessibilityIdentifier("editor.workspaceMenu")
     }
 
+    private static func quickLabel(_ panel: NativePanel) -> String {
+        switch panel {
+        case .edit: return "Trim"
+        case .transcript: return "Captions"
+        case .audio: return "Music"
+        case .deliver: return "Export"
+        default: return panel.name
+        }
+    }
+
     private func compactPanels(width: Double) -> some View {
-        let columns = NativeWorkspaceLayout.compactWorkflowColumns(width: width, itemWidth: compactWorkflowItemWidth)
-        let selected = model.mobilePanel.flatMap { NativePanel.workflow.contains($0) ? $0 : nil } ?? compactEditingPanel
+        let normalColumns = NativeWorkspaceLayout.compactWorkflowColumns(width: width, itemWidth: compactWorkflowItemWidth)
+        let columns = model.quickStartTools && width >= 24 + 7 * compactWorkflowItemWidth ? 7 : normalColumns
+        let panels: [NativePanel] = model.quickStartTools ? [.media, .edit, .transcript, .motion, .color, .audio, .deliver] : NativePanel.workflow
+        let selected = model.mobilePanel.flatMap { panels.contains($0) ? $0 : nil } ?? compactEditingPanel
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 2), count: columns), spacing: 2) {
-            ForEach(NativePanel.workflow) { panel in
+            ForEach(panels) { panel in
                 Button {
                     if NativeCompactWorkspaceRouting.inlineWorkspaces.contains(panel),
                        model.mobilePanel == nil,
@@ -1533,7 +1545,7 @@ struct NativeEditorView: View {
                 } label: {
                     VStack(spacing: 2) {
                         Image(systemName: panel.icon).font(.body).accessibilityHidden(true)
-                        Text(panel.name).font(.caption2.weight(.semibold)).lineLimit(1)
+                        Text(model.quickStartTools ? Self.quickLabel(panel) : panel.name).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .contentShape(Rectangle())
@@ -1541,8 +1553,8 @@ struct NativeEditorView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(selected == panel ? NativeEditorStyle.accent : NativeEditorStyle.muted)
                 .background(selected == panel ? NativeEditorStyle.selectionFill : .clear, in: RoundedRectangle(cornerRadius: 6))
-                .keyboardShortcut(KeyEquivalent(Character(String((NativePanel.workflow.firstIndex(of: panel) ?? 0) + 1))), modifiers: [.shift])
-                .accessibilityLabel("\(panel.name) workflow")
+                .keyboardShortcut(KeyEquivalent(Character(String((NativePanel.workflow.firstIndex(of: panel) ?? 6) + 1))), modifiers: [.shift])
+                .accessibilityLabel("\(model.quickStartTools ? Self.quickLabel(panel) : panel.name) workflow")
                 .accessibilityAddTraits(selected == panel ? [.isSelected] : [])
                 .accessibilityFocused($compactWorkspaceFocused, equals: panel)
                 .accessibilityIdentifier("editor.compact.workflow.\(panel.rawValue)")

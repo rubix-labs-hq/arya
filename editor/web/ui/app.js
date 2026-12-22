@@ -314,6 +314,9 @@ function Welcome() {
         ${host.kind === 'http' && !fresh ? html`<button class="ghost welcome-recovery" aria-haspopup="dialog" disabled=${s.assistantSharingReviewOpen === true} onClick=${showRecovery}>Choose a recovery copy</button>` : null}
         ${s.recovery?.warning ? html`<p role="status">${s.recovery.warning}</p>` : null}
         ${host.kind === 'browser-local' && browserExportNotice(s.caps, { android }) ? html`<p class="hint welcome-codec-notice" role="note">${browserExportNotice(s.caps, { android })}${android ? null : html` <a class="settings-link" href=${platform === 'ios' ? '/ios/' : '/download/'} target="_blank" rel="noopener noreferrer">${platform === 'ios' ? 'Get Arya for iPhone & iPad' : 'Download Arya'}</a>`}</p>` : null}
+        ${host.kind === 'browser-local' ? html`<a class="sample-start" href=${android ? '?app=android&demo=afterglow' : '?demo=afterglow'}>
+          <span class="sample-art" aria-hidden="true"></span><span><strong>Try Afterglow</strong><small>Edit a 6-second short with music and captions</small></span><span aria-hidden="true">→</span>
+        </a>` : null}
         <div class="welcome-formats" role="group" aria-label="Project format">
           <button class="primary" disabled=${busy || needsRecovery} onClick=${() => start({ name: 'Untitled' })}>New 1080p project</button>
           <button class="ghost" disabled=${busy || needsRecovery} onClick=${() => start({ name: 'Vertical', width: 1080, height: 1920 })}>New 9:16 project</button>
