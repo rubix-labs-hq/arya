@@ -136,7 +136,7 @@ public enum MediaDerivatives {
     /// 16 kHz: `{ perSec: 100, peaks: [...] }`.
     public static func peaks(file: URL, cacheDir: URL, projectFolder: ProjectFolder? = nil) async throws -> JSON {
         let (guardFolder, cache) = try cacheGuard(cacheDir, projectFolder: projectFolder)
-        let key = try ProjectFolder.cacheKey(file, "peaks2")
+        let key = try ProjectFolder.cacheKey(file, "peaks3")
         let out = try guardFolder.output(cache.appendingPathComponent(key, isDirectory: true).appendingPathComponent("peaks.json").path)
         if let data = try? Data(contentsOf: out), let text = String(data: data, encoding: .utf8) { return .raw(text) }
         let rate = 16000
@@ -174,9 +174,9 @@ public enum MediaDerivatives {
         if let cacheRevision {
             guard !cacheRevision.isEmpty, cacheRevision.utf8.count <= 128,
                   cacheRevision.range(of: "^[a-zA-Z0-9_.-]+$", options: .regularExpression) != nil else { throw Failed(message: "Invalid export audio cache revision") }
-            key = try ProjectFolder.cacheKey(file, "wav-stereo-energy-v2", String(format: "%.3f", from), String(format: "%.3f", dur), "export-cohort:" + cacheRevision)
+            key = try ProjectFolder.cacheKey(file, "wav-stereo-energy-v3", String(format: "%.3f", from), String(format: "%.3f", dur), "export-cohort:" + cacheRevision)
         } else {
-            key = try ProjectFolder.cacheKey(file, "wav-stereo-energy-v2", String(format: "%.3f", from), String(format: "%.3f", dur))
+            key = try ProjectFolder.cacheKey(file, "wav-stereo-energy-v3", String(format: "%.3f", from), String(format: "%.3f", dur))
         }
         let dir = try guardFolder.output(cache.appendingPathComponent("audio", isDirectory: true).path)
         let out = try guardFolder.output(dir.appendingPathComponent("\(key).wav").path)
@@ -196,7 +196,7 @@ public enum MediaDerivatives {
         let start = CMTime(seconds: Swift.max(0, from), preferredTimescale: 48000)
         let range = CMTimeRange(start: start, duration: CMTime(seconds: Swift.max(0, dur), preferredTimescale: 48000))
         let maxChunkBytes = 64 * 1024
-        try await readPCM(file: file, sampleRate: 48000, channels: 2, range: range) { samples in
+        try await readPCM(file: file, sampleRate: 48000, channels: 2, range: range, padEnd: true) { samples in
             let byteCount = samples.count * MemoryLayout<Int16>.stride
             guard byteCount >= 0, dataBytes <= maxDataBytes - Int64(byteCount) else {
                 throw Failed(message: "Audio range exceeds the WAV size limit.")
@@ -235,7 +235,10 @@ public enum MediaDerivatives {
     }
 
     /// Decodes the first audio track to interleaved signed 16-bit PCM and hands it over in chunks.
-    static func readPCM(file: URL, sampleRate: Double, channels: Int, range: CMTimeRange?, chunk: ([Int16]) throws -> Void) async throws {
+    /// Sample 0 is the start of `range` (or of the file). An audio track can start after the picture
+    /// or have gaps, and those come out as silence so later samples keep their time in the file.
+    /// `padEnd` also fills from the last sample to the end of the range, or of the file if that is sooner.
+    static func readPCM(file: URL, sampleRate: Double, channels: Int, range: CMTimeRange?, padEnd: Bool = false, chunk: ([Int16]) throws -> Void) async throws {
         let asset = AVURLAsset(url: file)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw Failed(message: "\(file.lastPathComponent) has no audio")
@@ -256,15 +259,39 @@ public enum MediaDerivatives {
         reader.add(output)
         guard reader.startReading() else { throw Failed(message: "cannot read \(file.lastPathComponent): \(reader.error?.localizedDescription ?? "unknown")") }
         defer { if reader.status == .reading { reader.cancelReading() } }
+        let origin = range?.start ?? .zero, timescale = Int32(sampleRate), bytesPerFrame = channels * MemoryLayout<Int16>.stride
+        func frame(at time: CMTime) throws -> Int {
+            let offset = CMTimeConvertScale(CMTimeSubtract(time, origin), timescale: timescale, method: .roundHalfAwayFromZero)
+            guard offset.isNumeric, offset.epoch == 0, abs(offset.value) < Int64(Int.max / 4) else {
+                throw Failed(message: "\(file.lastPathComponent) has an invalid audio timestamp")
+            }
+            return Int(offset.value)
+        }
+        var written = 0
+        func silence(until end: Int) throws {
+            while written < end {
+                try Task.checkCancellation()
+                let count = min(4096, end - written)
+                try chunk([Int16](repeating: 0, count: count * channels))
+                written += count
+            }
+        }
         while let buffer = output.copyNextSampleBuffer() {
             try Task.checkCancellation()
             guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
-            let length = CMBlockBufferGetDataLength(block)
-            let copyBytes = (length / 2) * 2
-            guard copyBytes > 0 else { continue }
-            var samples = [Int16](repeating: 0, count: copyBytes / 2)
+            let frames = CMBlockBufferGetDataLength(block) / bytesPerFrame
+            guard frames > 0 else { continue }
+            let head = try trimmedFrames(buffer, key: kCMSampleBufferAttachmentKey_TrimDurationAtStart, timescale: timescale, limit: frames)
+            let tail = try trimmedFrames(buffer, key: kCMSampleBufferAttachmentKey_TrimDurationAtEnd, timescale: timescale, limit: frames - head)
+            let begin = try frame(at: CMSampleBufferGetOutputPresentationTimeStamp(buffer)), end = begin + frames - head - tail
+            // Timestamps can round one frame either way between buffers that touch.
+            if begin > written + 1 { try silence(until: begin) }
+            let skip = begin < written - 1 ? written - begin : max(0, -begin)
+            let count = end - begin - skip
+            guard count > 0 else { continue }
+            var samples = [Int16](repeating: 0, count: count * channels)
             let copyStatus = samples.withUnsafeMutableBytes { raw in
-                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: copyBytes, destination: raw.baseAddress!)
+                CMBlockBufferCopyDataBytes(block, atOffset: (head + skip) * bytesPerFrame, dataLength: count * bytesPerFrame, destination: raw.baseAddress!)
             }
             guard copyStatus == kCMBlockBufferNoErr else {
                 throw Failed(message: "could not copy audio samples from \(file.lastPathComponent)")
@@ -276,7 +303,19 @@ public enum MediaDerivatives {
                 }
             }
             try chunk(samples)
+            written += count
         }
         if reader.status == .failed { throw Failed(message: "decoding \(file.lastPathComponent) failed: \(reader.error?.localizedDescription ?? "unknown")") }
+        guard padEnd else { return }
+        let fileEnd = try await asset.load(.duration)
+        try silence(until: frame(at: range.map { CMTimeMinimum($0.end, fileEnd) } ?? fileEnd))
+    }
+
+    private static func trimmedFrames(_ buffer: CMSampleBuffer, key: CFString, timescale: Int32, limit: Int) throws -> Int {
+        guard let value = CMGetAttachment(buffer, key: key, attachmentModeOut: nil) else { return 0 }
+        guard let dictionary = value as? [String: Any] else { throw Failed(message: "The audio trim attachment is invalid.") }
+        let frames = CMTimeConvertScale(CMTimeMakeFromDictionary(dictionary as CFDictionary), timescale: timescale, method: .roundHalfAwayFromZero)
+        guard frames.isNumeric, frames.value >= 0, frames.value <= Int64(limit) else { throw Failed(message: "The audio trim exceeds the decoded buffer.") }
+        return Int(frames.value)
     }
 }

@@ -97,7 +97,7 @@ final class MediaDerivativeTests: XCTestCase {
             let sentinel = outside.appendingPathComponent("sentinel")
             let original = Data("Keep this original".utf8)
             try original.write(to: sentinel)
-            let name = kind == "strip" ? try ProjectFolder.cacheKey(file, "strip4-high") : kind == "peaks" ? try ProjectFolder.cacheKey(file, "peaks2") : "audio"
+            let name = kind == "strip" ? try ProjectFolder.cacheKey(file, "strip4-high") : kind == "peaks" ? try ProjectFolder.cacheKey(file, "peaks3") : "audio"
             try FileManager.default.createSymbolicLink(at: folder.cacheDir.appendingPathComponent(name), withDestinationURL: outside)
             do {
                 if kind == "strip" { _ = try await MediaDerivatives.filmstrip(file: file, asset: asset, cacheDir: folder.cacheDir, highQuality: true, projectFolder: folder) }

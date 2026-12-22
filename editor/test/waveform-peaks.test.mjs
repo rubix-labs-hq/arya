@@ -87,7 +87,7 @@ test('a 40-minute recording gets a waveform', async t => {
     return work
   }
   const values = { fs, path, randomUUID, guardedOutput, createPeakReducer, run, ROOT, CACHE: path.join(ROOT, '.reel/cache'),
-    resolveMedia: rel => path.join(ROOT, rel), cacheKey: async () => 'interview', assertAssistantPublication() {} }
+    resolveMedia: rel => path.join(ROOT, rel), cacheKey: async () => 'interview', assertAssistantPublication() {}, KEEP_AUDIO_TIME: 'anull' }
   const peaks = new Function(...Object.keys(values), `
     ${pick('const inflight = new Map()', '\n// ---------------------------------------------------------------- media analysis')}
     ${pick('async function peaks(', '\nasync function audioRange(')}

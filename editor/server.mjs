@@ -632,17 +632,21 @@ async function filmstrip(rel, high = false) {
   })
 }
 
+// An audio track can start after the picture or have gaps. ffmpeg writes raw samples and WAV without
+// them, which moves every later sound earlier, so this filter puts the silence back.
+const KEEP_AUDIO_TIME = 'aresample=async=1:first_pts=0'
+
 // Waveform peaks that are already in the cache are answered without a processing slot.
 async function cachedPeaks(rel) {
   try {
-    const file = path.join(CACHE, await cacheKey(resolveMedia(rel), 'peaks2'), 'peaks.json')
+    const file = path.join(CACHE, await cacheKey(resolveMedia(rel), 'peaks3'), 'peaks.json')
     return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null
   } catch { return null }
 }
 
 async function peaks(rel) {
   const abs = resolveMedia(rel)
-  const key = await cacheKey(abs, 'peaks2')
+  const key = await cacheKey(abs, 'peaks3')
   const dir = guardedOutput(ROOT, path.join(CACHE, key))
   const file = guardedOutput(ROOT, path.join(dir, 'peaks.json'))
   if (fs.existsSync(file)) {
@@ -656,7 +660,7 @@ async function peaks(rel) {
     // The decoded sound is reduced to peaks as it arrives. Kept whole, a recording longer than about
     // 35 minutes passed the 64 MB output limit and its clips never showed a waveform.
     const reducer = createPeakReducer(rate / perSec)
-    await run('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', abs, '-vn', '-ac', '1', '-ar', String(rate), '-f', 's16le', 'pipe:1'], { encoding: 'buffer', keepStdout: false, onStdout: chunk => reducer.push(chunk) })
+    await run('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', abs, '-vn', '-af', KEEP_AUDIO_TIME, '-ac', '1', '-ar', String(rate), '-f', 's16le', 'pipe:1'], { encoding: 'buffer', keepStdout: false, onStdout: chunk => reducer.push(chunk) })
     const data = { perSec, peaks: reducer.finish() }
     assertAssistantPublication()
     const temporary = guardedOutput(ROOT, path.join(dir, `peaks-${randomUUID()}.part.json`))
@@ -676,7 +680,7 @@ async function audioRange(rel, from, dur) {
   // every export left new WAV files in the cache and none was ever reused. A copy is keyed by the
   // SHA-256 of its bytes instead, so the second export of the same media reuses the first one's audio.
   const digest = exportCopyDigests.get(abs)
-  const key = digest ? hashOf('export-copy', digest, 'wav-stereo-energy-v2', from.toFixed(3), dur.toFixed(3)) : await cacheKey(abs, 'wav-stereo-energy-v2', from.toFixed(3), dur.toFixed(3))
+  const key = digest ? hashOf('export-copy', digest, 'wav-stereo-energy-v3', from.toFixed(3), dur.toFixed(3)) : await cacheKey(abs, 'wav-stereo-energy-v3', from.toFixed(3), dur.toFixed(3))
   const audioDir = guardedOutput(ROOT, path.join(CACHE, 'audio'))
   const file = guardedOutput(ROOT, path.join(audioDir, `${key}.wav`))
   if (fs.existsSync(file)) return file
@@ -685,7 +689,7 @@ async function audioRange(rel, from, dur) {
   return once(`wav:${key}`, async () => {
     const part = guardedOutput(ROOT, path.join(audioDir, `${key}-${randomUUID()}.part.wav`))
     try {
-      await run('ffmpeg', ['-nostdin', '-y', '-loglevel', 'error', '-ss', String(Math.max(0, from)), '-t', String(dur), '-i', abs, '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', part])
+      await run('ffmpeg', ['-nostdin', '-y', '-loglevel', 'error', '-ss', String(Math.max(0, from)), '-t', String(dur), '-i', abs, '-vn', '-af', KEEP_AUDIO_TIME, '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', part])
       assertAssistantPublication()
       fs.renameSync(guardedOutput(ROOT, part), guardedOutput(ROOT, file))
     } finally { try { fs.unlinkSync(guardedOutput(ROOT, part)) } catch {} }
@@ -736,7 +740,7 @@ async function analyze(rel, kind, options = {}) {
   if (kind === 'beats') {
     // Onset detection on a low-passed energy envelope: peaks of rising energy.
     const rate = 11025
-    const { stdout } = await run('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', abs, '-vn', '-ac', '1', '-ar', String(rate), '-af', 'lowpass=f=180', '-f', 's16le', 'pipe:1'], { encoding: 'buffer' })
+    const { stdout } = await run('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', abs, '-vn', '-ac', '1', '-ar', String(rate), '-af', `${KEEP_AUDIO_TIME},lowpass=f=180`, '-f', 's16le', 'pipe:1'], { encoding: 'buffer' })
     const s = new Int16Array(stdout.buffer, stdout.byteOffset, Math.floor(stdout.length / 2))
     const hop = 256
     const env = []
