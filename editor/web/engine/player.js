@@ -3,6 +3,38 @@
 
 import { clipEnd, duration, sourceTime } from '/core/project.js'
 import { drawFrame, neededImages, neededVideos, resolveTracks } from './frame.js'
+
+/** Fast deterministic signature of audio-affecting project fields so visual-only edits do not restart Web Audio. */
+function audioSignature(p) {
+  if (!p) return ''
+  const audioAnim = obj => {
+    if (!obj) return null
+    const out = {}
+    let any = false
+    for (const key of Object.keys(obj).sort()) {
+      if (key === 'volume' || key === 'pan' || key.startsWith('fx.')) { out[key] = obj[key]; any = true }
+    }
+    return any ? out : null
+  }
+  const snapScope = (tracks, depth = 0) => {
+    if (!Array.isArray(tracks) || depth > 8) return null
+    return tracks.filter(t => t.kind !== 'caption').map(t => ({
+      id: t.id, kind: t.kind, muted: Boolean(t.muted), solo: Boolean(t.solo),
+      volume: t.volume ?? 0, pan: t.pan ?? 0, fx: t.fx ?? null,
+      clips: (t.clips ?? []).filter(c => c.enabled !== false && !c.mute && (t.kind === 'audio' || c.kind === 'audio' || c.kind === 'video' || c.kind === 'multicam' || c.kind === 'comp')).map(c => ({
+        id: c.id, kind: c.kind, src: c.src ?? null, comp: c.comp ?? null, audioDetached: Boolean(c.audioDetached),
+        compDuration: c.kind === 'comp' ? (p.comps?.[c.comp]?.duration ?? null) : null,
+        freeze: c.freeze ?? null, start: c.start, dur: c.dur, in: c.in ?? 0, speed: c.speed ?? 1, reverse: Boolean(c.reverse),
+        volume: c.volume ?? 0, pan: c.pan ?? 0, fadeIn: c.fadeIn ?? 0, fadeOut: c.fadeOut ?? 0,
+        eq: c.eq ?? null, fx: c.fx ?? null, audioAngle: c.audioAngle ?? null,
+        angles: c.kind === 'multicam' ? c.angles : null,
+        anim: audioAnim(c.anim), expr: audioAnim(c.expr),
+        nested: c.kind === 'comp' && p.comps?.[c.comp] ? snapScope(p.comps[c.comp].tracks, depth + 1) : null,
+      })),
+    }))
+  }
+  return JSON.stringify({ master: p.master ?? null, compId: p.compId ?? null, scopes: snapScope(p.tracks) })
+}
 import { mediaUrl } from './media.js'
 
 export class Player {
@@ -22,6 +54,7 @@ export class Player {
     this.displayedTime = null
     this.raf = 0
     this.wallClock = false
+    this.lastAudioSignature = null
   }
 
   get project() {
@@ -131,11 +164,20 @@ export class Player {
     this.onTime(this.t)
   }
 
-  /** Called after the project changed. */
+  /** Called after the project changed. Skips tearing down Web Audio when only visual properties changed. */
   refresh() {
     this.skimTime = null
-    if (this.playing && this.rate > 0) this.play(this.rate)
-    else this.requestExact()
+    if (this.playing && this.rate > 0) {
+      const nextSig = audioSignature(this.project)
+      if (this.lastAudioSignature !== null && nextSig === this.lastAudioSignature) {
+        // Keep Web Audio running, but still prepare newly referenced LUTs/resources for the updated visual project.
+        if (this.prepareFrame && this.project) {
+          Promise.resolve(this.prepareFrame(this.project, this.t, { playback: true, to: this.range()?.out ?? this.end() })).catch(() => {})
+        }
+        return
+      }
+      this.play(this.rate)
+    } else this.requestExact()
   }
 
   toggle() {
@@ -156,6 +198,7 @@ export class Player {
     if (rate > 0 && this.t >= end - 1 / p.fps) this.t = this.range()?.in ?? 0
     this.playing = true
     this.rate = rate
+    this.lastAudioSignature = rate > 0 ? audioSignature(p) : null
     this.onState({ playing: true, rate })
     const token = ++this.exactToken
     const identity = this.getProjectIdentity()

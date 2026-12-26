@@ -21,7 +21,7 @@ export const MASK_MODES = ['add', 'subtract', 'intersect']
 export const BLEND_MODES = ['normal', 'add', 'screen', 'multiply', 'overlay', 'softLight', 'lighten', 'darken', 'difference', 'colorDodge']
 
 export const TRANSITIONS = [
-  'crossDissolve', 'dipBlack', 'dipWhite', 'wipeLeft', 'wipeRight', 'wipeUp', 'wipeDown',
+  'crossDissolve', 'gammaCross', 'dipBlack', 'dipWhite', 'wipeLeft', 'wipeRight', 'wipeUp', 'wipeDown',
   'slideLeft', 'slideRight', 'pushLeft', 'pushRight', 'zoomIn', 'iris', 'blurDissolve',
 ]
 
@@ -552,14 +552,157 @@ function settingChanges(target, set, prefix = '') {
   return out
 }
 
-// A layer whose parent is deleted already renders without it. Its parent field must go too: the
-// deleted clip's id is free again, and the next clip made would take it and become the parent.
-// The parent op accepts a clip in any composition, so every scope is checked.
+// A layer whose parent or explicit track-matte source is deleted already renders without it.
+// Its reference must go too: the deleted clip's id is free again, and the next clip made would
+// take it and silently hijack the parent or track matte. Orphaned single-member link ids are
+// cleared as well so surviving clips are not left with dangling link tags.
 function unparentFrom(p, gone) {
   const ids = new Set([...gone].map(c => c.id))
   if (!ids.size) return
+  const scopes = [p.tracks, ...(p.__rootTracks ? [p.__rootTracks] : []), ...Object.values(p.comps ?? {}).map(k => k.tracks ?? [])]
+  const seen = new Set()
+  for (const trackList of scopes) {
+    const linkCounts = new Map()
+    for (const t of trackList) {
+      if (seen.has(t)) continue
+      seen.add(t)
+      for (const c of t.clips) {
+        if (ids.has(c.parent)) { delete c.parent; delete c.parentRef }
+        if (c.matte?.source && ids.has(c.matte.source)) delete c.matte
+        if (c.link && !ids.has(c.id)) linkCounts.set(c.link, (linkCounts.get(c.link) ?? 0) + 1)
+      }
+    }
+    for (const t of trackList) {
+      if (t.locked) continue
+      for (const c of t.clips) if (c.link && linkCounts.get(c.link) === 1) delete c.link
+    }
+  }
+}
+
+const UNSAFE_PROP_PARTS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function checkPropName(prop, where = 'prop') {
+  if (typeof prop !== 'string' || !prop.length) throw new Error(`${where} must be a non-empty property name`)
+  if (prop.split('.').some(part => !part || UNSAFE_PROP_PARTS.has(part))) throw new Error(`invalid ${where} "${prop}"`)
+}
+
+function checkMatteSource(p, clip, source) {
+  if (typeof source !== 'string' || !source) throw new Error('matte.source must be a clip id')
+  if (source === clip.id) throw new Error('a clip cannot use itself as a matte')
+  const byId = new Map(p.tracks.flatMap(t => t.clips).map(c => [c.id, c]))
+  if (!byId.has(source)) throw new Error(`no matte source clip ${source} in this timeline`)
+  for (let cur = byId.get(source), n = 0; cur; cur = cur.matte?.source ? byId.get(cur.matte.source) : null, n++) {
+    if (cur.id === clip.id || n > 64) throw new Error('matte source would make a loop')
+  }
+}
+
+function uniqueLinkId(p, preferred, ignoreClips = new Set()) {
+  const used = new Set()
   const tracks = new Set([...p.tracks, ...(p.__rootTracks ?? []), ...Object.values(p.comps ?? {}).flatMap(k => k.tracks ?? [])])
-  for (const t of tracks) for (const c of t.clips) if (ids.has(c.parent)) { delete c.parent; delete c.parentRef }
+  for (const t of tracks) for (const c of t.clips) if (c.link && !ignoreClips.has(c)) used.add(c.link)
+  if (!used.has(preferred)) return preferred
+  let n = 1
+  while (used.has(`L${n}`)) n++
+  return `L${n}`
+}
+
+/**
+ * Verifies structural invariants of a project (inspired by NLE document validators):
+ * unique track/clip/marker IDs, positive finite durations & speeds, finite non-negative times &
+ * fades, finite keyframes, and acyclic compositions, parent chains, matte chains and node graphs.
+ */
+export function validateProjectInvariants(project) {
+  if (!project || typeof project !== 'object' || Array.isArray(project)) throw new Error('Project must be a JSON object.')
+  for (const key of ['width', 'height', 'fps', 'sampleRate']) {
+    if (project[key] !== undefined && (!Number.isFinite(project[key]) || project[key] <= 0)) throw new Error(`Invalid project ${key}.`)
+  }
+  const VALID_TRACK_KINDS = new Set(['video', 'audio', 'caption'])
+  const clipIds = new Set()
+  const checkScope = (tracks, markers, scopeName) => {
+    if (!Array.isArray(tracks)) throw new Error(`Invalid tracks in ${scopeName}.`)
+    const trackIds = new Set()
+    const scopeClips = new Map()
+    for (const track of tracks) {
+      if (!track || typeof track !== 'object' || Array.isArray(track)) throw new Error(`Invalid track in ${scopeName}.`)
+      if (typeof track.id !== 'string' || !track.id) throw new Error(`Track missing id in ${scopeName}.`)
+      if (trackIds.has(track.id)) throw new Error(`Duplicate track id ${track.id} in ${scopeName}.`)
+      trackIds.add(track.id)
+      if (track.kind !== undefined && !VALID_TRACK_KINDS.has(track.kind)) throw new Error(`Invalid track kind "${track.kind}" on ${track.id}.`)
+      if (!Array.isArray(track.clips)) throw new Error(`Track ${track.id} clips must be an array.`)
+      for (const clip of track.clips) {
+        if (!clip || typeof clip !== 'object' || Array.isArray(clip)) throw new Error(`Invalid clip on ${track.id}.`)
+        if (typeof clip.id !== 'string' || !clip.id) throw new Error(`Clip missing id on ${track.id}.`)
+        if (scopeClips.has(clip.id)) throw new Error(`Duplicate clip id ${clip.id} in ${scopeName}.`)
+        clipIds.add(clip.id)
+        scopeClips.set(clip.id, clip)
+        if (!Number.isFinite(clip.start) || clip.start < 0) throw new Error(`Invalid clip start on ${clip.id}.`)
+        if (!Number.isFinite(clip.dur) || clip.dur <= 0) throw new Error(`Invalid clip dur on ${clip.id}.`)
+        if (clip.in !== undefined && (!Number.isFinite(clip.in) || clip.in < 0)) throw new Error(`Invalid clip in on ${clip.id}.`)
+        if (clip.speed !== undefined && (!Number.isFinite(clip.speed) || clip.speed <= 0)) throw new Error(`Invalid clip speed on ${clip.id}.`)
+        for (const f of ['fadeIn', 'fadeOut']) {
+          if (clip[f] !== undefined && (!Number.isFinite(clip[f]) || clip[f] < 0)) throw new Error(`Invalid clip ${f} on ${clip.id}.`)
+        }
+        if (clip.anim && typeof clip.anim === 'object') {
+          for (const [prop, keys] of Object.entries(clip.anim)) {
+            checkPropName(prop, `${clip.id}.anim`)
+            if (!Array.isArray(keys)) throw new Error(`Invalid keyframes on ${clip.id}.${prop}.`)
+            for (const k of keys) {
+              if (!Array.isArray(k) || !Number.isFinite(k[0]) || !Number.isFinite(k[1])) throw new Error(`Invalid keyframe on ${clip.id}.${prop}.`)
+            }
+          }
+        }
+        if (clip.nodes) {
+          if (typeof clip.nodes !== 'object' || Array.isArray(clip.nodes) || !Array.isArray(clip.nodes.list) || !Array.isArray(clip.nodes.links)) throw new Error(`Invalid nodes on ${clip.id}.`)
+          nodeOrder(clip.nodes)
+        }
+      }
+    }
+    for (const clip of scopeClips.values()) {
+      if (clip.matte?.source) {
+        if (clip.matte.source === clip.id) throw new Error(`Clip ${clip.id} cannot matte itself.`)
+        const visited = new Set([clip.id])
+        for (let cur = scopeClips.get(clip.matte.source); cur; cur = cur.matte?.source ? scopeClips.get(cur.matte.source) : null) {
+          if (visited.has(cur.id)) throw new Error(`Matte cycle detected at ${clip.id}.`)
+          visited.add(cur.id)
+        }
+      }
+    }
+    if (markers !== undefined) {
+      if (!Array.isArray(markers)) throw new Error(`Invalid markers in ${scopeName}.`)
+      const markerIds = new Set()
+      for (const m of markers) {
+        if (!m || typeof m !== 'object' || !Number.isFinite(m.t) || m.t < 0) throw new Error(`Invalid marker in ${scopeName}.`)
+        if (typeof m.id === 'string' && m.id) {
+          if (markerIds.has(m.id)) throw new Error(`Duplicate marker id ${m.id} in ${scopeName}.`)
+          markerIds.add(m.id)
+        }
+      }
+    }
+    return scopeClips
+  }
+  const allById = new Map()
+  for (const [id, c] of checkScope(project.tracks ?? [], project.markers, 'main')) allById.set(id, c)
+  for (const [compId, comp] of Object.entries(project.comps ?? {})) {
+    if (!comp || typeof comp !== 'object' || Array.isArray(comp)) throw new Error(`Invalid composition ${compId}.`)
+    for (const key of ['width', 'height', 'fps', 'duration']) {
+      if (comp[key] !== undefined && (!Number.isFinite(comp[key]) || comp[key] <= 0)) throw new Error(`Invalid composition ${compId}.${key}.`)
+    }
+    for (const [id, c] of checkScope(comp.tracks ?? [], comp.markers, `comp ${compId}`)) allById.set(id, c)
+    for (const t of comp.tracks ?? []) {
+      for (const c of t.clips ?? []) {
+        if (c.kind === 'comp' && c.comp && compContains(project, c.comp, compId)) throw new Error(`Circular composition reference involving ${compId}.`)
+      }
+    }
+  }
+  for (const clip of allById.values()) {
+    if (!clip.parent) continue
+    const visited = new Set([clip.id])
+    for (let cur = allById.get(clip.parent); cur; cur = cur.parent ? allById.get(cur.parent) : null) {
+      if (visited.has(cur.id)) throw new Error(`Parent cycle detected at ${clip.id}.`)
+      visited.add(cur.id)
+    }
+  }
+  return true
 }
 
 // A deleted mask or node gives up its keyframes and expressions. Its id is free again, and the
@@ -1106,22 +1249,60 @@ export function applyOps(source, ops) {
         break
       }
       case 'update': {
-        const dotted = Object.keys(op.set ?? {}).find(key => key.includes('.'))
+        const set = op.set ?? {}
+        const dotted = Object.keys(set).find(key => key.includes('.'))
         if (dotted) throw new Error(`update.set field "${dotted}" must use nested objects, such as set:{title:{text:"New title"}}`)
         const ids = Array.isArray(op.ids) ? op.ids : [op.id]
         for (const key of ['start', 'dur']) {
-          if (!Object.hasOwn(op.set ?? {}, key)) continue
-          if (!Number.isFinite(op.set[key])) throw new Error(`update.set.${key} must be a finite number`)
-          if (key === 'start' && op.set.start < 0) throw new Error('update.set.start cannot be before 0')
+          if (!Object.hasOwn(set, key)) continue
+          if (!Number.isFinite(set[key])) throw new Error(`update.set.${key} must be a finite number`)
+          if (key === 'start' && set.start < 0) throw new Error('update.set.start cannot be before 0')
+        }
+        if (Object.hasOwn(set, 'speed') && set.speed !== null && (!Number.isFinite(set.speed) || set.speed <= 0)) throw new Error('update.set.speed must be a positive finite number')
+        for (const key of ['in', 'fadeIn', 'fadeOut']) {
+          if (Object.hasOwn(set, key) && set[key] !== null && (!Number.isFinite(set[key]) || set[key] < 0)) throw new Error(`update.set.${key} must be a non-negative finite number`)
+        }
+        if (Object.hasOwn(set, 'expr') && set.expr !== null) {
+          if (typeof set.expr !== 'object' || Array.isArray(set.expr)) throw new Error('update.set.expr must be an object')
+          for (const [prop, exprText] of Object.entries(set.expr)) {
+            checkPropName(prop, 'update.set.expr')
+            if (exprText !== null && exprText !== '') {
+              const err = checkExpr(exprText)
+              if (err) throw new Error(`expression error on ${prop}: ${err}`)
+            }
+          }
+        }
+        if (Object.hasOwn(set, 'nodes') && set.nodes !== null && (typeof set.nodes !== 'object' || Array.isArray(set.nodes))) throw new Error('update.set.nodes must be an object or null')
+        if (Object.hasOwn(set, 'comp') && set.comp !== null) {
+          if (!p.comps?.[set.comp]) throw new Error(`no composition ${set.comp}`)
+          const here = p.compId ?? (p.__rootTracks ? Object.keys(p.comps).find(k => p.comps[k].tracks === p.tracks) : null)
+          if (here && compContains(p, set.comp, here)) throw new Error('a composition cannot contain itself')
         }
         for (const id of ids) {
           const { clip } = clipOf(id)
-          deepMerge(clip, op.set ?? {})
-          correctCaptionWords(clip, op.set ?? {})
+          if (Object.hasOwn(set, 'parent') && set.parent !== null) {
+            const target = findClip(p, set.parent)
+            if (!target) throw new Error(`no clip ${set.parent}`)
+            for (let cur = target.clip, n = 0; cur; cur = cur.parent ? findClip(p, cur.parent)?.clip : null, n++) {
+              if (cur.id === clip.id || n > 64) throw new Error('parenting would make a loop')
+            }
+          }
+          if (Object.hasOwn(set, 'matte') && set.matte !== null) {
+            if (typeof set.matte !== 'object' || Array.isArray(set.matte)) throw new Error('update.set.matte must be an object or null')
+            const nextMode = set.matte.mode ?? clip.matte?.mode ?? 'alpha'
+            if (!MATTE_MODES.includes(nextMode)) throw new Error(`matte mode must be one of ${MATTE_MODES.join(', ')}`)
+            if (set.matte.source !== undefined && set.matte.source !== null) checkMatteSource(p, clip, set.matte.source)
+          }
+          deepMerge(clip, set)
+          if (Object.hasOwn(set, 'nodes') && set.nodes !== null) {
+            if (!Array.isArray(clip.nodes?.list) || !Array.isArray(clip.nodes?.links)) throw new Error('nodes must have list and links arrays')
+            nodeOrder(clip.nodes)
+          }
+          correctCaptionWords(clip, set)
           clip.dur = Math.max(minDur, clip.dur)
-          if (Object.hasOwn(op.set ?? {}, 'dur')) boundCaptionWords(clip, p.fps)
+          if (Object.hasOwn(set, 'dur')) boundCaptionWords(clip, p.fps)
         }
-        log.push(`updated ${ids.join(', ')}: ${Object.keys(op.set ?? {}).join(', ')}`)
+        log.push(`updated ${ids.join(', ')}: ${Object.keys(set).join(', ')}`)
         break
       }
       case 'move': {
@@ -1207,8 +1388,28 @@ export function applyOps(source, ops) {
           boundCaptionWords(clip, p.fps)
         }
         for (const part of parts) apply(part, snapEdge(edgeOf(part.clip) + delta, p.fps))
+        if (op.ripple && op.rippleAll && plans.length) {
+          const primary = plans[0]
+          const covered = new Set(plans.map(pl => pl.track))
+          let sharedDelta = primary.delta
+          if (sharedDelta < 0) {
+            for (const tr of p.tracks) {
+              if (tr.locked || covered.has(tr) || tr.kind !== 'video') continue
+              const moving = tr.clips.filter(c => c.start >= primary.from - AFTER_EPS)
+              if (!moving.length) continue
+              const upstream = tr.clips.filter(c => c.start < primary.from - AFTER_EPS)
+              const prevEnd = upstream.length ? Math.max(...upstream.map(clipEnd)) : 0
+              sharedDelta = Math.max(sharedDelta, prevEnd - moving[0].start, -moving[0].start)
+            }
+          }
+          for (const tr of p.tracks) {
+            if (!tr.locked && !covered.has(tr)) plans.push({ track: tr, from: primary.from, delta: sharedDelta })
+          }
+          for (const m of p.markers) if (m.t >= primary.from - AFTER_EPS) m.t = snapStart(m.t + sharedDelta, p.fps)
+          p.markers.sort((a, b) => a.t - b.t)
+        }
         rippleTracks(p, plans, op.unlinked)
-        log.push(`trimmed ${op.id} ${op.edge} to ${round(op.to, 3)}s${op.ripple ? ' (ripple)' : ''}${op.unlinked ? ' (unlinked)' : ''}`)
+        log.push(`trimmed ${op.id} ${op.edge} to ${round(op.to, 3)}s${op.ripple ? ' (ripple)' : ''}${op.rippleAll ? ' (all tracks)' : ''}${op.unlinked ? ' (unlinked)' : ''}`)
         break
       }
       case 'roll': {
@@ -1342,9 +1543,34 @@ export function applyOps(source, ops) {
         unparentFrom(p, gone)
         if (ripple) {
           const plans = [...spans].flatMap(([track, list]) => mergeSpans(list).map(([s, e]) => ({ track, from: e, delta: -(e - s) })))
+          if (op.rippleAll) {
+            const allSpans = mergeSpans([...spans.values()].flat())
+            const covered = new Set(spans.keys())
+            for (const tr of p.tracks) {
+              if (tr.locked || covered.has(tr)) continue
+              for (const [s, e] of allSpans) {
+                let d = -(e - s)
+                if (tr.kind === 'video') {
+                  const moving = tr.clips.filter(c => c.start >= e - AFTER_EPS)
+                  if (moving.length) {
+                    const upstream = tr.clips.filter(c => c.start < e - AFTER_EPS)
+                    const prevEnd = upstream.length ? Math.max(...upstream.map(clipEnd)) : 0
+                    d = Math.max(d, prevEnd - moving[0].start, -moving[0].start)
+                  }
+                }
+                plans.push({ track: tr, from: e, delta: d })
+              }
+            }
+            for (const m of p.markers) {
+              let shift = 0
+              for (const [s, e] of allSpans) if (m.t >= e - AFTER_EPS) shift -= (e - s)
+              if (shift) m.t = snapStart(m.t + shift, p.fps)
+            }
+            p.markers.sort((a, b) => a.t - b.t)
+          }
           rippleTracks(p, plans, op.unlinked)
         }
-        log.push(`${ripple ? 'ripple deleted' : 'deleted'} ${ids.join(', ')}`)
+        log.push(`${ripple ? 'ripple deleted' : 'deleted'} ${ids.join(', ')}${op.rippleAll ? ' (all tracks)' : ''}`)
         break
       }
       case 'delete_range': {
@@ -1536,9 +1762,168 @@ export function applyOps(source, ops) {
       }
       case 'link': {
         if (!Array.isArray(op.ids) || op.ids.length < 2) throw new Error('link needs ids: the two or more clips to link')
-        const link = `L${op.ids[0]}`
-        for (const id of op.ids) clipOf(id).clip.link = link
+        const targets = op.ids.map(id => clipOf(id))
+        const targetClips = new Set(targets.map(x => x.clip))
+        const link = uniqueLinkId(p, `L${op.ids[0]}`, targetClips)
+        const oldLinks = new Set(targets.map(x => x.clip.link).filter(Boolean))
+        for (const { clip } of targets) clip.link = link
+        // Clean up any 1-member orphaned links left behind on other clips.
+        for (const old of oldLinks) {
+          if (old === link) continue
+          const remaining = p.tracks.flatMap(t => t.clips).filter(c => c.link === old)
+          if (remaining.length === 1) delete remaining[0].link
+        }
         log.push(`linked ${op.ids.join(', ')}`)
+        break
+      }
+      case 'join': {
+        const first = clipOf(op.id)
+        if (first.track.locked) throw new Error(`track ${first.track.id} is locked`)
+        const joinPair = (track, a, b) => {
+          if (!a || !b || a === b) throw new Error('join needs two distinct clips')
+          if (a.kind !== b.kind) throw new Error('join requires two clips of the same kind and source')
+          if (a.kind === 'comp') {
+            if (!a.comp || a.comp !== b.comp) throw new Error('join requires two clips referencing the same composition')
+          } else if (['video', 'audio', 'image'].includes(a.kind)) {
+            if (!a.src || a.src !== b.src) throw new Error('join requires two clips of the same kind and source')
+          } else {
+            throw new Error(`cannot join ${a.kind} clips`)
+          }
+          if (a.freeze !== undefined || b.freeze !== undefined) throw new Error('cannot join frozen clips')
+          const speed = a.speed ?? 1
+          if (Math.abs((b.speed ?? 1) - speed) > 1e-6 || Boolean(a.reverse) !== Boolean(b.reverse)) throw new Error('join requires matching speed and direction')
+          const tol = Math.max(1.5 / p.fps, 1e-3)
+          if (Math.abs(clipEnd(a) - b.start) > tol) throw new Error('clips must be adjacent on the track to join')
+          if (timed(a)) {
+            const expectedIn = backward(a)
+              ? (b.in ?? 0) + b.dur * speed
+              : (a.in ?? 0) + a.dur * speed
+            const actualIn = backward(a) ? (a.in ?? 0) : (b.in ?? 0)
+            if (Math.abs(expectedIn - actualIn) > tol * speed + 1e-3) throw new Error('clips are not contiguous in their source media')
+          }
+          const offset = b.start - a.start
+          const newEnd = snapEdge(clipEnd(b), p.fps)
+          if (timed(a) && backward(a)) a.in = b.in ?? 0
+          a.dur = round(Math.max(minDur, newEnd - a.start), 5)
+          if (b.fadeOut !== undefined) a.fadeOut = b.fadeOut
+          else delete a.fadeOut
+          if (b.anim) {
+            a.anim ??= {}
+            for (const [prop, keys] of Object.entries(b.anim)) {
+              const shifted = keys.map(([t, v, e]) => (e === undefined ? [round(t + offset), v] : [round(t + offset), v, e]))
+              const existing = a.anim[prop] ?? []
+              const merged = [...existing]
+              for (const k of shifted) if (!merged.some(ek => Math.abs(ek[0] - k[0]) <= 1e-3)) merged.push(k)
+              a.anim[prop] = sortedKeys(merged)
+            }
+          }
+          track.clips = track.clips.filter(c => c !== b)
+          sortTrack(track)
+          return b
+        }
+        const idx = first.track.clips.indexOf(first.clip)
+        const secondClip = op.nextId ? clipOf(op.nextId).clip : first.track.clips[idx + 1]
+        if (!secondClip || !first.track.clips.includes(secondClip)) throw new Error(`no following clip to join after ${op.id}`)
+        const removed = [joinPair(first.track, first.clip, secondClip)]
+        if (!op.unlinked && first.clip.link && secondClip.link) {
+          const partnersA = linkedOf(p, first.clip).filter(x => !x.track.locked)
+          const partnersB = linkedOf(p, secondClip).filter(x => !x.track.locked)
+          for (const pa of partnersA) {
+            const pb = partnersB.find(x => x.track === pa.track)
+            if (!pb) continue
+            try { removed.push(joinPair(pa.track, pa.clip, pb.clip)) } catch { /* leave mismatched linked partners untouched */ }
+          }
+        }
+        unparentFrom(p, removed)
+        log.push(`joined ${first.clip.id} and ${secondClip.id}`)
+        break
+      }
+      case 'shift_from': {
+        const at = snapToFrame(Math.max(0, needNumber(op.at, 'shift_from needs a finite time in at')), p.fps)
+        const rawDelta = needNumber(op.delta, 'shift_from needs a finite delta')
+        const targetTracks = op.tracks
+          ? op.tracks.map(id => trackOf(p, id)).filter(t => !t.locked)
+          : p.tracks.filter(t => !t.locked)
+        if (!targetTracks.length) throw new Error('shift_from requires at least one unlocked track')
+        const movers = new Set()
+        for (const t of targetTracks) for (const c of t.clips) if (c.start >= at - AFTER_EPS) movers.add(c)
+        if (!op.unlinked) {
+          for (const c of [...movers]) {
+            for (const l of linkedOf(p, c)) if (!l.track.locked) movers.add(l.clip)
+          }
+        }
+        if (!movers.size) { log.push(`nothing to shift at or after ${round(at, 3)}s`); break }
+        let minDelta = -Infinity
+        for (const t of p.tracks) {
+          for (const c of t.clips) {
+            if (!movers.has(c)) continue
+            minDelta = Math.max(minDelta, -c.start)
+            const upstream = t.clips.filter(o => !movers.has(o) && clipEnd(o) <= c.start + 1e-4)
+            if (upstream.length) minDelta = Math.max(minDelta, Math.max(...upstream.map(clipEnd)) - c.start)
+          }
+        }
+        const delta = snapEdge(Math.max(rawDelta, minDelta), p.fps)
+        if (Math.abs(delta) > 1e-6) {
+          for (const c of movers) setClipStart(c, c.start + delta, p.fps)
+          for (const t of p.tracks) sortTrack(t)
+          if (op.shiftMarkers !== false && !op.tracks) {
+            for (const m of p.markers) if (m.t >= at - AFTER_EPS) m.t = snapStart(m.t + delta, p.fps)
+            p.markers.sort((a, b) => a.t - b.t)
+          }
+        }
+        log.push(`shifted ${movers.size} clip${movers.size === 1 ? '' : 's'} from ${round(at, 3)}s by ${round(delta, 3)}s`)
+        break
+      }
+      case 'close_gap': {
+        const at = snapToFrame(Math.max(0, needNumber(op.at, 'close_gap needs a finite time in at')), p.fps)
+        if (op.allTracks) {
+          const tracks = p.tracks.filter(t => !t.locked)
+          if (!tracks.length) throw new Error('no unlocked tracks')
+          let prevEnd = 0
+          let nextStart = Infinity
+          for (const t of tracks) {
+            if (t.clips.some(c => c.start <= at - 1e-6 && clipEnd(c) >= at + 1e-6)) throw new Error(`no blank space across all tracks at ${round(at, 3)}s`)
+            const prevEnds = t.clips.filter(c => clipEnd(c) <= at + 1e-6).map(clipEnd)
+            const next = t.clips.find(c => c.start >= at - 1e-6)
+            if (prevEnds.length) prevEnd = Math.max(prevEnd, ...prevEnds)
+            if (next) nextStart = Math.min(nextStart, next.start)
+          }
+          if (!Number.isFinite(nextStart) || !(nextStart - prevEnd > 1e-5)) throw new Error(`no gap to close at ${round(at, 3)}s`)
+          const delta = -(nextStart - prevEnd)
+          const plans = tracks.map(track => ({ track, from: nextStart, delta }))
+          rippleTracks(p, plans, true)
+          for (const m of p.markers) if (m.t >= nextStart - AFTER_EPS) m.t = snapStart(m.t + delta, p.fps)
+          p.markers.sort((a, b) => a.t - b.t)
+          log.push(`closed ${round(-delta, 3)}s gap across all tracks at ${round(at, 3)}s`)
+        } else {
+          const track = trackOf(p, op.track)
+          if (track.locked) throw new Error(`track ${track.id} is locked`)
+          if (track.clips.some(c => c.start <= at - 1e-6 && clipEnd(c) >= at + 1e-6)) throw new Error(`no gap on ${track.id} at ${round(at, 3)}s`)
+          const prevEnds = track.clips.filter(c => clipEnd(c) <= at + 1e-6).map(clipEnd)
+          const next = track.clips.find(c => c.start >= at - 1e-6)
+          if (!next) throw new Error(`no gap to close on ${track.id} at ${round(at, 3)}s`)
+          const prevEnd = prevEnds.length ? Math.max(...prevEnds) : 0
+          const rawDelta = -(next.start - prevEnd)
+          if (!(rawDelta < -1e-5)) throw new Error(`no gap to close on ${track.id} at ${round(at, 3)}s`)
+          // Clamp so linked partners of moving clips never go past 0 or collide with upstream video clips.
+          const moving = new Set(track.clips.filter(c => c.start >= next.start - AFTER_EPS))
+          if (!op.unlinked) {
+            for (const c of [...moving]) for (const l of linkedOf(p, c)) if (!l.track.locked) moving.add(l.clip)
+          }
+          let minDelta = rawDelta
+          for (const t of p.tracks) {
+            for (const c of t.clips) {
+              if (!moving.has(c)) continue
+              minDelta = Math.max(minDelta, -c.start)
+              if (t.kind === 'video') {
+                const upEnds = t.clips.filter(o => !moving.has(o) && clipEnd(o) <= c.start + 1e-4).map(clipEnd)
+                if (upEnds.length) minDelta = Math.max(minDelta, Math.max(...upEnds) - c.start)
+              }
+            }
+          }
+          rippleTracks(p, [{ track, from: next.start, delta: minDelta }], op.unlinked)
+          log.push(`closed ${round(-minDelta, 3)}s gap on ${track.id} at ${round(at, 3)}s`)
+        }
         break
       }
       case 'transition': {
@@ -1573,8 +1958,10 @@ export function applyOps(source, ops) {
       }
       case 'keyframe': {
         const ids = Array.isArray(op.ids) ? op.ids : [op.id]
+        checkPropName(op.prop, 'keyframe.prop')
         // Without a time every key would compare as "at this time" and be replaced.
         if (!Number.isFinite(op.at)) throw new Error('keyframe needs a finite time in at')
+        if (!op.remove && !Number.isFinite(op.value)) throw new Error('keyframe needs a finite numeric value')
         for (const id of ids) {
           const { clip } = clipOf(id)
           const local = round(op.local ? op.at : op.at - clip.start)
@@ -1588,6 +1975,9 @@ export function applyOps(source, ops) {
         break
       }
       case 'keyframe_ease': {
+        checkPropName(op.prop, 'keyframe_ease.prop')
+        if (op.t !== undefined && !Number.isFinite(op.t)) throw new Error('keyframe_ease.t must be a finite number')
+        if (op.value !== undefined && !Number.isFinite(op.value)) throw new Error('keyframe_ease.value must be a finite number')
         const { clip } = clipOf(op.id)
         const keys = clip.anim?.[op.prop]
         const k = keys?.[op.index]
@@ -1730,8 +2120,10 @@ export function applyOps(source, ops) {
       }
       case 'replace': {
         if (!op.project || typeof op.project !== 'object' || Array.isArray(op.project)) throw new Error('replace needs a project: the whole project object')
+        const next = migrate(structuredClone(op.project))
+        validateProjectInvariants(next)
         Object.keys(p).forEach(k => delete p[k])
-        Object.assign(p, migrate(structuredClone(op.project)))
+        Object.assign(p, next)
         log.push('replaced the project')
         break
       }
@@ -1786,18 +2178,18 @@ export const OPS_DOC = [
   '  Nested fields require nested objects: set:{title:{text:"New title"}}. Dotted update.set keys are rejected. Use keyframe/expression prop for animated property paths.',
   '    grade {exposure, contrast, pivot, saturation, hue, temperature, tint, lift:[r,g,b], gamma:[r,g,b], gain:[r,g,b], offset:[r,g,b], curves:{master|r|g|b:[[x,y],...]}, lut (path to .cube), lutMix, look: none|mono|warm|cool|punch|film|fade|teal-orange|bleach|noir}, key {color, similarity, smoothness, spill}; null deletes a field',
   '    Grade ranges (neutral first): exposure 0 in stops; contrast 1 and saturation 1 multiply; pivot 0.435; hue 0 degrees; temperature 0 and tint 0, each -1..1. lift, gamma, gain, offset, shadowTint and highlightTint are additive per channel with neutral 0, usually within -0.5..0.5: gain multiplies by 1+gain, lift raises blacks, gamma bends mids, offset adds. These are not Resolve units: Resolve Gain 1.00 is 0 here and 1.10 is 0.1, Resolve Offset 25 is 0. Ops refuse a gain mean of 0.95 or more and any wheel value beyond 2.',
-  '- move {id, start, track?, overwrite?, unlinked?}  - trim {id, edge:left|right, to, ripple?, unlinked?}  - roll {a, b, to, unlinked?}  - slip {id, delta, unlinked?}  - slide {id, delta, unlinked?}',
+  '- move {id, start, track?, overwrite?, unlinked?}  - trim {id, edge:left|right, to, ripple?, rippleAll?, unlinked?}  - roll {a, b, to, unlinked?}  - slip {id, delta, unlinked?}  - slide {id, delta, unlinked?}  - shift_from {at, delta, tracks?, shiftMarkers?, unlinked?} (spacer: shifts clips at or after at)',
   '  Linked video and audio trim, roll and slide together; unlinked:true edits one side only (for a J or L cut, roll the audio edit with unlinked). Edit a linked clip once: a separate call for its partner moves the pair twice. A trim without ripple stops at the neighbouring clip.',
-  '- blade|split {at, id?, tracks?}  - delete|lift {id|ids} (leaves a gap)  - ripple_delete {id|ids}  - delete_range {from, to, tracks?, ripple?}  - duplicate {id, start?, track?, unlinked?} (copies linked audio too; without start it lands after the clip without covering another)  - paste {at, clips:[{track, clip, offset}]} places copies of clip objects at timeline seconds at',
+  '- blade|split {at, id?, tracks?}  - join {id, nextId?, unlinked?} (merges two contiguous same-source clips)  - delete|lift {id|ids} (leaves a gap)  - ripple_delete {id|ids, rippleAll?}  - delete_range {from, to, tracks?, ripple?}  - duplicate {id, start?, track?, unlinked?} (copies linked audio too; without start it lands after the clip without covering another)  - paste {at, clips:[{track, clip, offset}]} places copies of clip objects at timeline seconds at',
   '- speed {id, speed, reverse?, ripple?} (a slower clip pushes later clips; ripple:true also closes the gap a faster clip leaves; ripple:false stops at the next clip; speed plays picture and sound faster or slower; to hit a target length, trim or cut unless the user asked for a speed change)  - freeze {id, at, dur?}  - detach_audio {id}  - link {ids}',
-  '- transition {id, type: crossDissolve|dipBlack|dipWhite|wipeLeft|wipeRight|wipeUp|wipeDown|slideLeft|slideRight|pushLeft|pushRight|zoomIn|iris|blurDissolve|none, dur}  (into clip id, centered on its start)',
+  '- transition {id, type: crossDissolve|gammaCross|dipBlack|dipWhite|wipeLeft|wipeRight|wipeUp|wipeDown|slideLeft|slideRight|pushLeft|pushRight|zoomIn|iris|blurDissolve|none, dur}  (into clip id, centered on its start)',
   '- effect {id, type: blur|sharpen|vignette|grain|pixelate|glow|mirror|invert|posterize|chromaticAberration|letterbox, params?} | {id, index, params?, enabled?} | {id, remove: index}',
   '- keyframe {id|ids, prop: x|y|scale|scaleX|scaleY|rotation|opacity|anchorX|anchorY|volume|pan|blur or a dotted path such as fx.0.params.threshold, shape.trim.end, mask.mk1.feather, at, value, ease?: linear|in|out|inOut|smooth|backOut|expoOut|expoIn|hold|[x1,y1,x2,y2], local?, remove?}  - clear_keyframes {id, prop?}; each ease shapes the segment up to the next key, and smooth, in, out and inOut start or end each segment at rest, so a path with many keys stops at every key: for tracked motion omit ease (linear) or apply the tracker\'s ops unchanged',
   '- keyframe_ease {id, prop, index, ease?, t?, value?} changes one existing keyframe (index in time order; t is clip-local seconds)',
   '- add_track {kind, name?}  - update_track {id, set:{name,muted,hidden,locked,solo,volume,pan,fx}}  - delete_track {id}; caption tracks also take set:{burnIn, style:{preset (word: one word at a time; karaoke: the spoken word in highlightColor; both need word timings), font, size (1080-high units), weight, color, highlightColor (preset karaoke only), plate (colour or transparent), padding, radius, align, lineHeight, maxLines (lines of height reserved under a preset, not a limit), y (centre, 0 top to 1 bottom)}}. Captions wrap inside 90% of the frame width on their own. Other style keys draw nothing.',
   'Audio effects: clip, track and master chains are arrays of {type, enabled, params}. eq {bands:[{type: lowshelf|peaking|highshelf|lowpass|highpass|notch, freq, gain, q}]} (up to 6 bands), compressor {threshold, ratio, attack, release, knee, makeup}, gate {threshold, attack, hold, release, range}, deesser {threshold, ratio, range, lo, hi, attack, release}, limiter {ceiling, release, lookahead}, reverb {size, decay, predelay, mix}, delay {time, feedback, mix}, gain {gain}. Set a clip chain with update {id, set:{fx:[...]}}, a track chain with update_track {id, set:{fx:[...]}}, and the master with project {set:{master:{fx, volume, limiter:{enabled, ceiling, release}}}}.',
   '- marker {t, label, color?, note?, kind?: marker|chapter|todo, dur?}  - markers {markers:[{t,label,color?,note?,kind?,dur?}]}  - update_marker {id, set}  - delete_marker {id|ids}; markers belong to comp when specified, otherwise the main timeline',
-  '- close_gaps {track}  - range {in, out} | {in:null}  - project {set:{name,width,height,fps,background}}',
+  '- close_gaps {track}  - close_gap {track?, at, allTracks?}  - range {in, out} | {in:null}  - project {set:{name,width,height,fps,background}}',
   'Compositions (precomps / compound clips): any op takes comp:"k1" to act inside that composition; ops naming a clip act where the clip lives.',
   '- add_comp {name, width?, height?, fps?, duration?}  - update_comp {target, set}  - delete_comp {target}  - comp_clip {target, track, start, dur?}  - precompose {ids, name}',
   'Motion layers: transform adds anchorX/anchorY (offset from layer center, px) and parent (clip id).',
@@ -2105,6 +2497,7 @@ function applyMotionOp(p, op, ctx) {
       else {
         const mode = op.matte?.mode ?? 'alpha'
         if (!MATTE_MODES.includes(mode)) throw new Error(`matte mode must be one of ${MATTE_MODES.join(', ')}`)
+        if (op.matte?.source !== undefined && op.matte.source !== null) checkMatteSource(p, clip, op.matte.source)
         clip.matte = { mode, ...(op.matte?.source ? { source: op.matte.source } : {}) }
       }
       log.push(op.matte === null ? `removed matte on ${op.id}` : `matte ${clip.matte.mode} on ${op.id}`)

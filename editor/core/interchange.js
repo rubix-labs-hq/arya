@@ -414,6 +414,86 @@ export const parseSRT = text => parseCues(text, false)
 /** Parses WebVTT into [{ t, end, text }]; NOTE, STYLE and REGION blocks and cue settings are skipped. */
 export const parseVTT = text => parseCues(text, true)
 
+/**
+ * Parses a SMPTE timecode string ("HH:MM:SS:FF" or drop-frame "HH:MM:SS;FF") into seconds.
+ * Returns null if the string is not a valid timecode.
+ */
+export function parseTimecodeToSeconds(tc, fps = 30) {
+  const m = /^\s*(\d{1,2}):(\d{2}):(\d{2})([:;])(\d{2})\s*$/.exec(String(tc ?? ''))
+  if (!m) return null
+  const hh = Number(m[1]), mm = Number(m[2]), ss = Number(m[3]), sep = m[4], ff = Number(m[5])
+  const rate = exactRate(fps > 0 ? fps : 30)
+  const base = Math.max(1, Math.round(rate))
+  if (mm >= 60 || ss >= 60 || ff >= base) return null
+  let totalFrames = ((hh * 3600) + (mm * 60) + ss) * base + ff
+  // SMPTE 12M drop-frame skips 2 frames/min at 29.97 and 4 frames/min at 59.94 except every 10th minute.
+  if (sep === ';' && (base === 30 || base === 60)) {
+    const drop = base === 60 ? 4 : 2
+    const totalMinutes = hh * 60 + mm
+    totalFrames -= drop * (totalMinutes - Math.floor(totalMinutes / 10))
+  }
+  return round(Math.max(0, totalFrames / rate), 5)
+}
+
+const escapeFFMeta = value => String(value ?? '').replace(/([=;#\\\n\r])/g, m => (m === '\n' || m === '\r' ? ' ' : `\\${m}`)).trim()
+
+/**
+ * Builds an FFmpeg FFMETADATA1 chapter file string from chapter markers inside [range.in, range.out].
+ * Returns null when there are no chapter markers in range.
+ */
+export function toFFMetadataChapters(project, range = null) {
+  const from = range?.in ?? 0
+  const to = range?.out ?? (project?.tracks ?? []).reduce((m, t) => Math.max(m, ...(t.clips ?? []).map(c => c.start + c.dur)), 0)
+  if (!(to > from)) return null
+  const chapters = (project?.markers ?? [])
+    .filter(m => m?.kind === 'chapter' && Number.isFinite(m.t) && m.t >= from - 1e-4 && m.t < to - 1e-4)
+    .sort((a, b) => a.t - b.t)
+  if (!chapters.length) return null
+  const items = []
+  if (chapters[0].t > from + 0.05) items.push({ start: 0, title: 'Intro' })
+  for (const m of chapters) {
+    const start = Math.max(0, m.t - from)
+    if (items.length && Math.abs(start - items.at(-1).start) < 0.05) continue
+    items.push({ start, title: String(m.label ?? '').trim() || `Chapter ${items.length + 1}` })
+  }
+  const dur = to - from
+  const lines = [';FFMETADATA1']
+  for (let i = 0; i < items.length; i++) {
+    const startMs = Math.round(items[i].start * 1000)
+    const endMs = Math.max(startMs + 1, Math.round((i + 1 < items.length ? items[i + 1].start : dur) * 1000))
+    lines.push('[CHAPTER]', 'TIMEBASE=1/1000', `START=${startMs}`, `END=${endMs}`, `title=${escapeFFMeta(items[i].title)}`)
+  }
+  return `${lines.join('\n')}\n`
+}
+
+/**
+ * Formats chapter markers inside [range.in, range.out] into YouTube description timestamps
+ * ("0:00 Intro\n1:24 Next section"). Returns empty string when there are no chapter markers.
+ */
+export function toYouTubeChapters(project, range = null) {
+  const from = range?.in ?? 0
+  const to = range?.out ?? (project?.tracks ?? []).reduce((m, t) => Math.max(m, ...(t.clips ?? []).map(c => c.start + c.dur)), 0)
+  if (!(to > from)) return ''
+  const chapters = (project?.markers ?? [])
+    .filter(m => m?.kind === 'chapter' && Number.isFinite(m.t) && m.t >= from - 1e-4 && m.t < to - 1e-4)
+    .sort((a, b) => a.t - b.t)
+  if (!chapters.length) return ''
+  const items = []
+  if (chapters[0].t > from + 0.5) items.push({ t: 0, title: 'Intro' })
+  for (const m of chapters) {
+    const t = Math.max(0, Math.round(m.t - from))
+    if (items.length && t <= items.at(-1).t) continue
+    items.push({ t, title: String(m.label ?? '').trim() || `Chapter ${items.length + 1}` })
+  }
+  const hasHour = (to - from) >= 3600
+  const fmt = s => {
+    const hh = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60
+    const pad = n => String(n).padStart(2, '0')
+    return hasHour ? `${hh}:${pad(mm)}:${pad(ss)}` : `${mm}:${pad(ss)}`
+  }
+  return items.map(it => `${fmt(it.t)} ${it.title.replace(/[\r\n]+/g, ' ')}`).join('\n')
+}
+
 // ---------------------------------------------------------------- words → captions
 
 const ATTACHES_LEFT = /^(?:[^\p{L}\p{N}([{“‘¿¡"]+|['’](?:s|t|re|ve|ll|d|m)|n['’]t)$/iu

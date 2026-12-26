@@ -290,7 +290,7 @@ export function installKeys() {
           break
         case 'ArrowUp':
         case 'ArrowDown': {
-          const pts = [0, duration(p), ...p.markers.map(m => m.t), ...p.tracks.flatMap(t => t.clips.flatMap(c => [c.start, clipEnd(c)]))].sort((a, b) => a - b)
+          const pts = [0, duration(p), ...(p.range ? [p.range.in, p.range.out] : []), ...p.markers.map(m => m.t), ...p.tracks.flatMap(t => t.clips.flatMap(c => [c.start, clipEnd(c)]))].sort((a, b) => a - b)
           const target = k === 'ArrowUp' ? pts.filter(x => x < time.t - 1e-3).at(-1) : pts.find(x => x > time.t + 1e-3)
           if (target !== undefined) player.seek(target)
           break

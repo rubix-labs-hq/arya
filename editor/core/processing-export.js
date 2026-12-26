@@ -32,3 +32,62 @@ export async function buildDecoderPlans(spec,project,neededVideos,frameCenter,{c
   }
   check();return plans
 }
+
+/**
+ * Conservative byte estimate for an export spec (output media + temporary WAV mix + safety margin),
+ * used for pre-flight disk-space checks so long renders fail immediately instead of mid-encode.
+ */
+export function estimateExportBytes(spec) {
+  const width = spec?.width ?? 1920
+  const height = spec?.height ?? 1080
+  const fps = spec?.fps ?? 30
+  const dur = Math.max(0, (spec?.range?.out ?? 0) - (spec?.range?.in ?? 0))
+  const frames = spec?.frames ?? Math.max(1, Math.round(dur * fps))
+  const scale = (width * height * fps) / (1920 * 1080 * 30)
+  const audioBps = 256_000
+  const wavTempBytes = dur * 48000 * 2 * 4 // 32-bit/24-bit staging WAV in .reel/<job>.wav
+  const margin = 16 * 1024 * 1024
+  let outputBytes = 0
+  switch (spec?.preset ?? 'h264-high') {
+    case 'h264-high': outputBytes = (25_000_000 * scale + 320_000) * dur / 8; break
+    case 'h264-web': outputBytes = (12_000_000 * scale + 192_000) * dur / 8; break
+    case 'h264-fast': outputBytes = (20_000_000 * scale + audioBps) * dur / 8; break
+    case 'hevc': outputBytes = (16_000_000 * scale + audioBps) * dur / 8; break
+    case 'prores-422': outputBytes = (147_000_000 * scale + 2_304_000) * dur / 8; break
+    case 'prores-422hq': outputBytes = (220_000_000 * scale + 2_304_000) * dur / 8; break
+    case 'prores-4444': outputBytes = (330_000_000 * scale + 2_304_000) * dur / 8; break
+    case 'gif': outputBytes = width * height * 0.25 * frames; break
+    case 'png-seq': outputBytes = width * height * 2.5 * frames; break
+    case 'audio-wav': outputBytes = dur * 48000 * 2 * 3; break
+    case 'audio-m4a': outputBytes = dur * 256_000 / 8; break
+    default: outputBytes = (25_000_000 * scale + audioBps) * dur / 8; break
+  }
+  const needsWav = !['gif', 'png-seq'].includes(spec?.preset ?? 'h264-high')
+  return Math.ceil(outputBytes + (needsWav ? wavTempBytes : 0) + margin)
+}
+
+/**
+ * Splits a timeline range into named sections delimited by chapter markers (or all markers when
+ * `allMarkers` is true), suitable for multi-chapter batch exports.
+ */
+export function chapterSections(project, range = null, { allMarkers = false } = {}) {
+  const from = range?.in ?? 0
+  const out = range?.out ?? (project?.tracks ?? []).reduce((m, t) => Math.max(m, ...(t.clips ?? []).map(c => c.start + c.dur)), 0)
+  if (!(out > from)) return []
+  const markers = (project?.markers ?? [])
+    .filter(m => Number.isFinite(m?.t) && (allMarkers || m.kind === 'chapter') && m.t >= from - 1e-4 && m.t < out - 1e-4)
+    .sort((a, b) => a.t - b.t)
+  if (!markers.length) return []
+  const starts = []
+  if (markers[0].t > from + 0.05) starts.push({ t: from, label: 'Intro' })
+  for (const m of markers) {
+    const t = Math.max(from, m.t)
+    if (starts.length && Math.abs(t - starts.at(-1).t) < 0.05) continue
+    starts.push({ t, label: String(m.label ?? '').trim() || `Chapter ${starts.length + 1}` })
+  }
+  return starts.map((s, i) => ({
+    name: s.label,
+    from: s.t,
+    to: i + 1 < starts.length ? starts[i + 1].t : out,
+  })).filter(sec => sec.to > sec.from + 1e-4)
+}

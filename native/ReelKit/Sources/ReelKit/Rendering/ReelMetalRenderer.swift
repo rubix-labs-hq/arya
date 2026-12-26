@@ -30,6 +30,109 @@ public final class ReelRenderedFrame: @unchecked Sendable {
     }
 }
 
+struct DecoderPoolSlot<D> {
+    let key: String
+    let decoder: D
+    var lastTime: Double
+    var lastEpoch: UInt64
+}
+
+/// LIFO intermediate Metal texture pool keyed by (width, height, pixelFormat) with a strict byte budget.
+final class MetalTexturePool: @unchecked Sendable {
+    private struct Key: Hashable {
+        let width: Int
+        let height: Int
+        let format: UInt
+    }
+    private let lock = NSLock()
+    private var buckets: [Key: [MTLTexture]] = [:]
+    private var totalBytes: Int = 0
+    private var generation: UInt64 = 0
+    private let maxBytes: Int = 256 * 1024 * 1024
+
+    var currentGeneration: UInt64 { lock.withLock { generation } }
+    var hasIdleTextures: Bool { lock.withLock { totalBytes > 0 } }
+
+    static func bytesPerPixel(_ format: MTLPixelFormat) -> Int {
+        switch format {
+        case .r8Unorm: return 1
+        case .rg8Unorm: return 2
+        case .rgba32Float: return 16
+        case .rgba16Float: return 8
+        default: return 4
+        }
+    }
+
+    func checkout(width: Int, height: Int, format: MTLPixelFormat) -> MTLTexture? {
+        let key = Key(width: width, height: height, format: format.rawValue)
+        return lock.withLock {
+            guard var list = buckets[key], let tex = list.popLast() else { return nil }
+            if list.isEmpty { buckets.removeValue(forKey: key) } else { buckets[key] = list }
+            totalBytes = max(0, totalBytes - width * height * Self.bytesPerPixel(format))
+            return tex
+        }
+    }
+
+    func checkin(_ textures: [MTLTexture], generation expectedGeneration: UInt64) {
+        guard !textures.isEmpty else { return }
+        lock.withLock {
+            guard generation == expectedGeneration else { return }
+            for tex in textures {
+                let bytes = tex.width * tex.height * Self.bytesPerPixel(tex.pixelFormat)
+                guard bytes > 0, bytes <= maxBytes / 2 else { continue }
+                if totalBytes + bytes > maxBytes { continue }
+                let key = Key(width: tex.width, height: tex.height, format: tex.pixelFormat.rawValue)
+                buckets[key, default: []].append(tex)
+                totalBytes += bytes
+            }
+        }
+    }
+
+    func clear() {
+        lock.withLock {
+            generation &+= 1
+            buckets.removeAll()
+            totalBytes = 0
+        }
+    }
+}
+
+final class TextureLeaseBox: @unchecked Sendable {
+    @TaskLocal static var current: TextureLeaseBox?
+    @TaskLocal static var renderEpoch: UInt64 = 0
+    private let pool: MetalTexturePool
+    private let generation: UInt64
+    private let lock = NSLock()
+    private var leased: [MTLTexture] = []
+    private var released = false
+
+    init(pool: MetalTexturePool) {
+        self.pool = pool
+        self.generation = pool.currentGeneration
+    }
+
+    func acquire(width: Int, height: Int, format: MTLPixelFormat) -> MTLTexture? {
+        guard let tex = pool.checkout(width: width, height: height, format: format) else { return nil }
+        record(tex)
+        return tex
+    }
+
+    func record(_ texture: MTLTexture) {
+        lock.withLock { if !released { leased.append(texture) } }
+    }
+
+    func releaseAll() {
+        let toReturn: [MTLTexture] = lock.withLock {
+            guard !released else { return [] }
+            released = true
+            let items = leased
+            leased.removeAll()
+            return items
+        }
+        pool.checkin(toReturn, generation: generation)
+    }
+}
+
 public actor ReelMetalRenderer {
     let folder: ProjectFolder
     let core: ReelCore
@@ -39,7 +142,9 @@ public actor ReelMetalRenderer {
     let textureCache: CVMetalTextureCache
     let sdrContext: CIContext
     let hdrContext: CIContext
+    let texturePool = MetalTexturePool()
     var imageCache: [String: MTLTexture] = [:]
+    var imageCacheOrder: [String] = []
     var curveCache: [String: MTLTexture] = [:]
     var blankSDRTexture: MTLTexture?
     var blankHDRTexture: MTLTexture?
@@ -48,13 +153,14 @@ public actor ReelMetalRenderer {
     var lutCacheClock: UInt64 = 0
     var lutCacheGeneration: UInt64 = 0
     var lutCacheBytes: Int { lutCache.values.reduce(0) { $0 + $1.bytes } }
-    var decoders: [String: NativeVideoDecoder] = [:]
-    var hdrDecoders: [String: NativeHDRDecoder] = [:]
+    var sdrDecoderPool: [DecoderPoolSlot<NativeVideoDecoder>] = []
+    var hdrDecoderPool: [DecoderPoolSlot<NativeHDRDecoder>] = []
+    var decoderEpoch: UInt64 = 0
     var hdrPipelines: [String: MTLComputePipelineState] = [:]
     var raster = NativeRasterizer()
     private var outputBuffers: (width: Int, height: Int, format: OSType, pool: CVPixelBufferPool, cache: CVMetalTextureCache)?
 
-    public func releaseCaches() { outputBuffers = nil; imageCache.removeAll(); curveCache.removeAll(); blankSDRTexture = nil; blankHDRTexture = nil; decoders.removeAll(); hdrDecoders.removeAll(); lutCache.removeAll(); identityLUT = nil; lutCacheGeneration += 1; CVMetalTextureCacheFlush(textureCache, 0) }
+    public func releaseCaches() { outputBuffers = nil; imageCache.removeAll(); imageCacheOrder.removeAll(); curveCache.removeAll(); blankSDRTexture = nil; blankHDRTexture = nil; sdrDecoderPool.removeAll(); hdrDecoderPool.removeAll(); lutCache.removeAll(); identityLUT = nil; lutCacheGeneration += 1; texturePool.clear(); CVMetalTextureCacheFlush(textureCache, 0) }
 
     public init(folder: ProjectFolder, coreScriptURL: URL, fontURLs: [URL] = []) throws {
         self.folder = folder
@@ -106,20 +212,35 @@ public actor ReelMetalRenderer {
         let h = max(2, height ?? Int(scaledHeight.rounded()))
         guard w <= 16384 && h <= 16384 else { throw ReelRenderingError("render dimensions exceed 16384 pixels") }
         guard let command = queue.makeCommandBuffer() else { throw ReelRenderingError("could not create a Metal command buffer") }
+        decoderEpoch &+= 1
+        let epoch = decoderEpoch
+        let leaseBox = TextureLeaseBox(pool: texturePool)
+        var committed = false
+        defer { if !committed { leaseBox.releaseAll() } }
         let geometry = ReelDrawGeometryCollector()
-        let rendered = try await composition(plan, width: w, height: h, geometry: geometry, command: command, isRoot: true)
-        let (buffer, cvTexture, output) = try outputFrame(width: w, height: h)
-        let background = plan.string("background", "transparent")
-        if background == "transparent" {
-            try pass("blend", textures: [rendered, rendered], target: output, uniforms: ["uMode": [0], "uMix": [0]], command: command)
-        } else {
-            let bg = try clear(1, 1, color: renderColor(background))
-            try pass("blend", textures: [bg, rendered], target: output, uniforms: ["uMode": [0], "uMix": [1]], command: command)
+        let (buffer, cvTexture, output) = try await TextureLeaseBox.$current.withValue(leaseBox) {
+            try await TextureLeaseBox.$renderEpoch.withValue(epoch) {
+                let rendered = try await composition(plan, width: w, height: h, geometry: geometry, command: command, isRoot: true)
+                let out = try outputFrame(width: w, height: h)
+                let background = plan.string("background", "transparent")
+                if background == "transparent" {
+                    try pass("blend", textures: [rendered, rendered], target: out.2, uniforms: ["uMode": [0], "uMix": [0]], command: command)
+                } else {
+                    let bg = try clear(1, 1, color: renderColor(background))
+                    try pass("blend", textures: [bg, rendered], target: out.2, uniforms: ["uMode": [0], "uMix": [1]], command: command)
+                }
+                return out
+            }
         }
         try Task.checkCancellation()
         try validateLUTSnapshot(snapshot)
+        committed = true
         await withCheckedContinuation { continuation in
-            command.addCompletedHandler { _ in continuation.resume() }; command.commit()
+            command.addCompletedHandler { _ in
+                leaseBox.releaseAll()
+                continuation.resume()
+            }
+            command.commit()
         }
         if let error = command.error { throw error }
         try Task.checkCancellation()
@@ -176,7 +297,7 @@ public actor ReelMetalRenderer {
         return try await render(project: temporary, at: at, comp: comp, width: width)
     }
 
-    func texture(_ width: Int, _ height: Int, format: MTLPixelFormat? = nil) throws -> MTLTexture {
+    func texture(_ width: Int, _ height: Int, format: MTLPixelFormat? = nil, pooled: Bool = true) throws -> MTLTexture {
         let pixelFormat = format ?? (NativeHDR.rendering ? .rgba16Float : .rgba8Unorm)
         let bytesPerPixel: Int
         switch pixelFormat {
@@ -187,18 +308,29 @@ public actor ReelMetalRenderer {
         case .rgba8Unorm, .bgra8Unorm: bytesPerPixel = 4
         default: throw ReelRenderingError("Unsupported render target format")
         }
-        try NativeRenderResolution.admit(width: width, height: height, gpuBytesPerPixel: bytesPerPixel,
-            allocated: device.currentAllocatedSize, recommended: device.recommendedMaxWorkingSetSize)
+        if pooled, let box = TextureLeaseBox.current, let recycled = box.acquire(width: width, height: height, format: pixelFormat) {
+            return recycled
+        }
+        do {
+            try NativeRenderResolution.admit(width: width, height: height, gpuBytesPerPixel: bytesPerPixel,
+                allocated: device.currentAllocatedSize, recommended: device.recommendedMaxWorkingSetSize)
+        } catch {
+            guard texturePool.hasIdleTextures else { throw error }
+            texturePool.clear()
+            try NativeRenderResolution.admit(width: width, height: height, gpuBytesPerPixel: bytesPerPixel,
+                allocated: device.currentAllocatedSize, recommended: device.recommendedMaxWorkingSetSize)
+        }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
         d.usage = [.shaderRead, .shaderWrite]; d.storageMode = .shared
         guard let texture = device.makeTexture(descriptor: d) else { throw ReelRenderingError("could not allocate a Metal texture") }
+        if pooled, let box = TextureLeaseBox.current { box.record(texture) }
         return texture
     }
 
-    func upload(_ image: CGImage) throws -> MTLTexture {
+    func upload(_ image: CGImage, pooled: Bool = true) throws -> MTLTexture {
         let w = image.width, h = image.height
         if NativeHDR.rendering {
-            let result = try texture(w, h)
+            let result = try texture(w, h, pooled: pooled)
             try NativeHDR.upload(CIImage(cgImage: image), texture: result, context: hdrContext)
             return result
         }
@@ -207,14 +339,25 @@ public actor ReelMetalRenderer {
             guard let context = CGContext(data: ptr.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw ReelRenderingError("could not rasterize source image") }
             context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         }
-        let result = try texture(w, h)
+        let result = try texture(w, h, pooled: pooled)
         bytes.withUnsafeBytes { result.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4) }
         return result
     }
 
-    func clear(_ width: Int, _ height: Int, color: [Float] = [0, 0, 0, 0]) throws -> MTLTexture {
+    func clear(_ width: Int, _ height: Int, color: [Float] = [0, 0, 0, 0], command: MTLCommandBuffer? = nil, pooled: Bool = true) throws -> MTLTexture {
         let safeColor = color.count >= 4 ? color : [0, 0, 0, 0]
-        let result = try texture(width, height)
+        let result = try texture(width, height, pooled: pooled)
+        if let command {
+            let gpuColor: [Float]
+            if NativeHDR.rendering {
+                gpuColor = NativeHDR.linear(safeColor)
+            } else {
+                let alpha = safeColor[3].isFinite ? max(0, min(1, safeColor[3])) : 0
+                gpuColor = safeColor.prefix(3).map { ($0.isFinite ? $0 : 0) * alpha } + [alpha]
+            }
+            try pass("clear", textures: [], target: result, uniforms: ["uColor": gpuColor], command: command)
+            return result
+        }
         if NativeHDR.rendering {
             let rgba = NativeHDR.linear(safeColor).map(NativeHalfFloat.bits)
             let pixel = SIMD4<UInt16>(rgba[0], rgba[1], rgba[2], rgba[3])
@@ -233,13 +376,59 @@ public actor ReelMetalRenderer {
     func blankTexture() throws -> MTLTexture {
         if NativeHDR.rendering {
             if let existing = blankHDRTexture { return existing }
-            let created = try clear(1, 1, color: [1, 1, 1, 1])
+            let created = try clear(1, 1, color: [1, 1, 1, 1], pooled: false)
             blankHDRTexture = created
             return created
         }
         if let existing = blankSDRTexture { return existing }
-        let created = try clear(1, 1, color: [1, 1, 1, 1])
+        let created = try clear(1, 1, color: [1, 1, 1, 1], pooled: false)
         blankSDRTexture = created
+        return created
+    }
+
+    /// Position-aware multi-reader SDR decoder pool: prevents same-file transitions/PiP from
+    /// thrashing a single AVAssetReader on the same frame and prefers forward-seek proximity.
+    func acquireSDRDecoder(key: String, url: URL, time: Double) async throws -> NativeVideoDecoder {
+        let epoch = TextureLeaseBox.renderEpoch
+        var bestIdx: Int?
+        var bestScore = Double.infinity
+        for (i, slot) in sdrDecoderPool.enumerated() where slot.key == key && (epoch == 0 || slot.lastEpoch != epoch) {
+            let delta = time - slot.lastTime
+            let score = delta >= 0 ? delta : -delta * 32.0
+            if score < bestScore { bestScore = score; bestIdx = i }
+        }
+        if let idx = bestIdx {
+            sdrDecoderPool[idx].lastTime = time
+            sdrDecoderPool[idx].lastEpoch = epoch
+            return sdrDecoderPool[idx].decoder
+        }
+        let created = try await NativeVideoDecoder.make(url: url, context: sdrContext)
+        if sdrDecoderPool.count >= 16, let evictIdx = sdrDecoderPool.enumerated().min(by: { $0.element.lastEpoch < $1.element.lastEpoch })?.offset {
+            sdrDecoderPool.remove(at: evictIdx)
+        }
+        sdrDecoderPool.append(DecoderPoolSlot(key: key, decoder: created, lastTime: time, lastEpoch: epoch))
+        return created
+    }
+
+    func acquireHDRDecoder(key: String, url: URL, time: Double) async throws -> NativeHDRDecoder {
+        let epoch = TextureLeaseBox.renderEpoch
+        var bestIdx: Int?
+        var bestScore = Double.infinity
+        for (i, slot) in hdrDecoderPool.enumerated() where slot.key == key && (epoch == 0 || slot.lastEpoch != epoch) {
+            let delta = time - slot.lastTime
+            let score = delta >= 0 ? delta : -delta * 32.0
+            if score < bestScore { bestScore = score; bestIdx = i }
+        }
+        if let idx = bestIdx {
+            hdrDecoderPool[idx].lastTime = time
+            hdrDecoderPool[idx].lastEpoch = epoch
+            return hdrDecoderPool[idx].decoder
+        }
+        let created = try await NativeHDRDecoder.make(url: url)
+        if hdrDecoderPool.count >= 16, let evictIdx = hdrDecoderPool.enumerated().min(by: { $0.element.lastEpoch < $1.element.lastEpoch })?.offset {
+            hdrDecoderPool.remove(at: evictIdx)
+        }
+        hdrDecoderPool.append(DecoderPoolSlot(key: key, decoder: created, lastTime: time, lastEpoch: epoch))
         return created
     }
 
@@ -257,7 +446,7 @@ public actor ReelMetalRenderer {
 
     func composition(_ plan: [String: Any], width: Int, height: Int, geometry: ReelDrawGeometryCollector? = nil, command: MTLCommandBuffer, isRoot: Bool = false) async throws -> MTLTexture {
         let background = plan.string("background", "transparent")
-        var acc = try clear(width, height, color: isRoot || background == "transparent" ? [0, 0, 0, 0] : renderColor(background))
+        var acc = try clear(width, height, color: isRoot || background == "transparent" ? [0, 0, 0, 0] : renderColor(background), command: command)
         let layers = plan["layers"] as? [[String: Any]] ?? []
         var matteSources = Set<String>()
         var mattes: [String: [String: Any]] = [:]
@@ -285,10 +474,21 @@ public actor ReelMetalRenderer {
             let top: MTLTexture
             var blend = c.string("blend", "normal")
             if c.isEmpty {
-                let a = try await clip(layer.object("a"), view: plan, width: width, height: height, command: command)
-                let b = try await clip(layer.object("b"), view: plan, width: width, height: height, command: command)
+                var a = try await clip(layer.object("a"), view: plan, width: width, height: height, command: command)
+                var b = try await clip(layer.object("b"), view: plan, width: width, height: height, command: command)
+                let transName = layer.string("transition")
+                let progress = layer.number("progress")
+                if transName == "blurDissolve" {
+                    let blurR = sin(max(0, min(1, progress)) * .pi) * 28.0
+                    let planW = max(1, plan.number("width", Double(width)))
+                    let scale = Double(width) / planW
+                    if blurR > 0.25 {
+                        if !layer.object("a").isEmpty { a = try effects(a, fx: ["blur": blurR], scale: scale, command: command) }
+                        if !layer.object("b").isEmpty { b = try effects(b, fx: ["blur": blurR], scale: scale, command: command) }
+                    }
+                }
                 let target = try texture(width, height)
-                try pass("transition", textures: [a, b], target: target, uniforms: ["uP": [Float(layer.number("progress"))], "uType": [Float(renderTransitions[layer.string("transition")] ?? 0)], "uAspect": [Float(width) / Float(height)]], command: command)
+                try pass("transition", textures: [a, b], target: target, uniforms: ["uP": [Float(progress)], "uType": [Float(renderTransitions[transName] ?? 0)], "uAspect": [Float(width) / Float(height)]], command: command)
                 top = target; blend = layer.object("b").string("blend", "normal")
             } else {
                 let matte: MTLTexture?
@@ -297,7 +497,7 @@ public actor ReelMetalRenderer {
                 } else if !c.object("matte").isEmpty {
                     // A missing or inactive source still supplies a transparent matte.
                     // Passing nil would disable masking and reveal the entire layer.
-                    matte = try clear(width, height, color: [0, 0, 0, 0])
+                    matte = try clear(width, height, color: [0, 0, 0, 0], command: command)
                 } else { matte = nil }
                 top = try await clip(c, view: plan, width: width, height: height, matte: matte, geometry: geometry, command: command)
             }
@@ -318,7 +518,7 @@ public actor ReelMetalRenderer {
 }
 
 let renderBlends = ["normal": 0, "add": 1, "screen": 2, "multiply": 3, "overlay": 4, "softLight": 5, "lighten": 6, "darken": 7, "difference": 8, "colorDodge": 9]
-let renderTransitions = ["crossDissolve": 0, "dipBlack": 1, "dipWhite": 2, "wipeLeft": 3, "wipeRight": 4, "wipeUp": 5, "wipeDown": 6, "slideLeft": 7, "slideRight": 8, "pushLeft": 9, "pushRight": 10, "zoomIn": 11, "iris": 12, "blurDissolve": 0]
+let renderTransitions = ["crossDissolve": 0, "dipBlack": 1, "dipWhite": 2, "wipeLeft": 3, "wipeRight": 4, "wipeUp": 5, "wipeDown": 6, "slideLeft": 7, "slideRight": 8, "pushLeft": 9, "pushRight": 10, "zoomIn": 11, "iris": 12, "blurDissolve": 0, "gammaCross": 13]
 func renderColor(_ text: String) -> [Float] {
     var hex = text.replacingOccurrences(of: "#", with: "")
     if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }

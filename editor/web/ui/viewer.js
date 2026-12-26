@@ -22,24 +22,28 @@ import { h as hh } from 'preact'
 
 const html = htm.bind(h)
 
-function useFit(box, w, hgt, mode) {
+function useFit(box, w, hgt, mode, zoom = 'fit', pan = { x: 0, y: 0 }) {
   const [rect, setRect] = useState({ w: 0, h: 0, x: 0, y: 0 })
   useEffect(() => {
     if (!box.current) return
-    const ro = new ResizeObserver(() => {
+    const update = () => {
       const el = box.current
       if (!el) return
       const bw = el.clientWidth - 16
       const bh = el.clientHeight - 16
-      const s = Math.min(bw / w, bh / hgt)
+      const s = zoom === 'fit' ? Math.min(bw / w, bh / hgt) : Number(zoom) || Math.min(bw / w, bh / hgt)
       const rw = Math.max(1, Math.floor(w * s))
       const rh = Math.max(1, Math.floor(hgt * s))
-      setRect({ w: rw, h: rh, x: Math.floor((el.clientWidth - rw) / 2), y: Math.floor((el.clientHeight - rh) / 2) })
-    })
+      const px = zoom === 'fit' ? 0 : (pan?.x ?? 0)
+      const py = zoom === 'fit' ? 0 : (pan?.y ?? 0)
+      setRect({ w: rw, h: rh, x: Math.floor((el.clientWidth - rw) / 2 + px), y: Math.floor((el.clientHeight - rh) / 2 + py) })
+    }
+    update()
+    const ro = new ResizeObserver(update)
     ro.observe(box.current)
 
     return () => ro.disconnect()
-  }, [w, hgt, mode])
+  }, [w, hgt, mode, zoom, pan?.x, pan?.y])
 
   return rect
 }
@@ -53,7 +57,8 @@ function quadOf(p, c, t) {
   const extra = c.kind === 'title' ? titleAnim(c, local) : { dx: 0, dy: 0, scale: 1 }
   if (c.kind === 'video' || c.kind === 'image' || c.kind === 'comp') {
     const a = c.kind === 'comp' && p.comps?.[c.comp] ? compView(p, c.comp) : p.assets[c.src] ?? {}
-    const aw = a.width ?? p.width
+    const sar = Array.isArray(a.sar) && a.sar[0] > 0 && a.sar[1] > 0 ? a.sar[0] / a.sar[1] : 1
+    const aw = (a.width ?? p.width) * sar
     const ah = a.height ?? p.height
     const fit = (c.fit === 'cover' ? Math.max : Math.min)(p.width / aw, p.height / ah)
     w = aw * fit
@@ -173,7 +178,10 @@ export function Viewer({ compact }) {
   const shown = Boolean(s.previewShown)
   const stage = useRef(null)
   const host = useRef(null)
-  const rect = useFit(stage, p?.width ?? 1920, p?.height ?? 1080, s.viewerMode)
+  const [viewerZoom, setViewerZoom] = useState('fit')
+  const [viewerPan, setViewerPan] = useState({ x: 0, y: 0 })
+  const panDrag = useRef(null)
+  const rect = useFit(stage, p?.width ?? 1920, p?.height ?? 1080, s.viewerMode, viewerZoom, viewerPan)
 
   useEffect(() => {
     if (host.current && canvas.parentElement !== host.current) host.current.appendChild(canvas)
@@ -229,6 +237,9 @@ export function Viewer({ compact }) {
           <button class=${s.viewerMode === 'source' ? 'on' : ''} disabled=${!s.source} onClick=${() => set({ viewerMode: 'source' })}>Source</button>
         </div>
         <span class="grow"></span>
+        <select value=${String(viewerZoom)} onChange=${e => { const v = e.target.value === 'fit' ? 'fit' : Number(e.target.value); setViewerZoom(v); if (v === 'fit') setViewerPan({ x: 0, y: 0 }) }} title="Viewer zoom (Shift-drag or middle-drag to pan when zoomed)" aria-label="Viewer zoom">
+          <option value="fit">Fit</option><option value="0.5">50%</option><option value="1">100%</option><option value="2">200%</option><option value="4">400%</option>
+        </select>
         <select value=${s.previewQuality} onChange=${e => set({ previewQuality: e.target.value })} title="Playback resolution" aria-label="Playback resolution">
           <option value="full">Full</option><option value="half">Half</option><option value="quarter">Quarter</option>
         </select>
@@ -236,7 +247,15 @@ export function Viewer({ compact }) {
         <button class=${s.overlays.grid ? 'on' : ''} title="Rule of thirds" aria-label="Rule of thirds grid" aria-pressed=${!!s.overlays.grid} onClick=${() => set({ overlays: { ...s.overlays, grid: !s.overlays.grid } })}><${Icon} name="grid" /></button>
         ${backendHost.kind === 'browser-local' ? null : html`<button title="Reference this frame to your assistant (⌥-click a point in the frame for a pixel)" aria-label="Reference this frame to your assistant" onClick=${() => addRef({ kind: 'frame', id: time.t.toFixed(3), label: `frame ${timecode(time.t, p.fps)}` })}><${Icon} name="attach" /></button>`}
       </div>
-      <div class="viewer-stage" onContextMenu=${e => showContext(e, frameTarget())} ref=${stage} onPointerDown=${shown ? undefined : onStageDown} onDblClick=${() => player.toggle()}>
+      <div class="viewer-stage" onContextMenu=${e => showContext(e, frameTarget())} ref=${stage} onPointerDown=${shown ? undefined : e => {
+        if (viewerZoom !== 'fit' && (e.button === 1 || (e.button === 0 && e.shiftKey && !e.target.closest('.xform')))) {
+          e.preventDefault()
+          e.currentTarget.setPointerCapture?.(e.pointerId)
+          panDrag.current = { x0: e.clientX, y0: e.clientY, px: viewerPan.x, py: viewerPan.y }
+          return
+        }
+        onStageDown(e)
+      }} onPointerMove=${e => { if (panDrag.current) setViewerPan({ x: panDrag.current.px + (e.clientX - panDrag.current.x0), y: panDrag.current.py + (e.clientY - panDrag.current.y0) }) }} onPointerUp=${() => { panDrag.current = null }} onPointerCancel=${() => { panDrag.current = null }} onDblClick=${() => player.toggle()}>
         <div class="canvas-host" ref=${host} style=${{ left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.w}px`, height: `${rect.h}px` }}></div>
         ${s.overlays.safe ? html`<div class="safe" style=${{ left: `${rect.x + rect.w * 0.05}px`, top: `${rect.y + rect.h * 0.05}px`, width: `${rect.w * 0.9}px`, height: `${rect.h * 0.9}px` }}><div class="safe-inner"></div></div>` : null}
         ${s.overlays.grid ? html`<div class="thirds" style=${{ left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.w}px`, height: `${rect.h}px` }}></div>` : null}
