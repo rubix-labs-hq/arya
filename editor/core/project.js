@@ -557,25 +557,24 @@ function settingChanges(target, set, prefix = '') {
 // take it and silently hijack the parent or track matte. Orphaned single-member link ids are
 // cleared as well so surviving clips are not left with dangling link tags.
 function unparentFrom(p, gone) {
-  const ids = new Set([...gone].map(c => c.id))
+  const goneSet = new Set(gone)
+  const ids = new Set([...goneSet].map(c => c.id))
   if (!ids.size) return
-  const scopes = [p.tracks, ...(p.__rootTracks ? [p.__rootTracks] : []), ...Object.values(p.comps ?? {}).map(k => k.tracks ?? [])]
-  const seen = new Set()
-  for (const trackList of scopes) {
-    const linkCounts = new Map()
-    for (const t of trackList) {
-      if (seen.has(t)) continue
-      seen.add(t)
-      for (const c of t.clips) {
-        if (ids.has(c.parent)) { delete c.parent; delete c.parentRef }
-        if (c.matte?.source && ids.has(c.matte.source)) delete c.matte
-        if (c.link && !ids.has(c.id)) linkCounts.set(c.link, (linkCounts.get(c.link) ?? 0) + 1)
-      }
+  const tracks = new Set([...p.tracks, ...(p.__rootTracks ?? []), ...Object.values(p.comps ?? {}).flatMap(k => k.tracks ?? [])])
+  for (const t of tracks) for (const c of t.clips) if (ids.has(c.parent)) { delete c.parent; delete c.parentRef }
+  // Track mattes and A/V links are scoped to the active timeline/composition, so deleting a clip
+  // inside a composition never mutates main-timeline clips that happen to reuse the same id.
+  const linkCounts = new Map()
+  for (const t of p.tracks) {
+    for (const c of t.clips) {
+      if (goneSet.has(c)) continue
+      if (c.matte?.source && ids.has(c.matte.source)) delete c.matte
+      if (c.link) linkCounts.set(c.link, (linkCounts.get(c.link) ?? 0) + 1)
     }
-    for (const t of trackList) {
-      if (t.locked) continue
-      for (const c of t.clips) if (c.link && linkCounts.get(c.link) === 1) delete c.link
-    }
+  }
+  for (const t of p.tracks) {
+    if (t.locked) continue
+    for (const c of t.clips) if (!goneSet.has(c) && c.link && linkCounts.get(c.link) === 1) delete c.link
   }
 }
 
