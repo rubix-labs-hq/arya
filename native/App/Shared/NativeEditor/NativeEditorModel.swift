@@ -715,6 +715,13 @@ final class NativeEditorModel: ObservableObject {
     @Published var assistantToggleRequests = 0
     @Published var time: Double = 0 { didSet { if oldValue != time, skimTime != nil { dropSkim() } } }
     @Published var zoom: Double = 80
+    /// Live speaker monitoring controls. Independent of offline exports and meters.
+    @Published var monitorMuted: Bool = false { didSet { updateMonitorGain() } }
+    @Published var monitorDimmed: Bool = false { didSet { updateMonitorGain() } }
+    private func updateMonitorGain() {
+        let gain: Float = monitorMuted ? 0.0 : (monitorDimmed ? 0.1 : 1.0)
+        playbackAudio.setMonitorGain(gain)
+    }
     /// Magnetic timeline: edits on the primary storyline (the lowest video track) close their gaps.
     @Published var magneticTimeline: Bool = UserDefaults.standard.object(forKey: "editor.timeline.magnetic") as? Bool ?? true {
         didSet { if oldValue != magneticTimeline { UserDefaults.standard.set(magneticTimeline, forKey: Self.magneticTimelineKey) } }

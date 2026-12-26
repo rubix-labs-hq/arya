@@ -168,6 +168,8 @@ final class NativePlaybackAudio {
 
     private let engine: AVAudioEngine
     private let player = AVAudioPlayerNode()
+    private let meterMixer = AVAudioMixerNode()
+    private var monitorGain: Float = 1.0
     private let teardown = TeardownState()
     private struct Segment { let file: AVAudioFile; let url: URL; let folder: ProjectFolder? }
     private var segments: [UUID: Segment] = [:]
@@ -195,15 +197,26 @@ final class NativePlaybackAudio {
         return busMeterTimeline.sample(at: clock.sampleTime, rate: clock.sampleRate, contextID: contextID)
     }
 
-    init(engine: AVAudioEngine = AVAudioEngine()) { self.engine = engine; engine.attach(player) }
+    init(engine: AVAudioEngine = AVAudioEngine()) {
+        self.engine = engine
+        engine.attach(player)
+        engine.attach(meterMixer)
+    }
+
+    func setMonitorGain(_ gain: Float) {
+        let clamped = gain.isFinite ? min(1, max(0, gain)) : 1
+        monitorGain = clamped
+        engine.mainMixerNode.outputVolume = clamped
+    }
 
     deinit {
         let state = teardown.drain()
         meter.reset(UUID())
         player.stop()
         engine.stop()
-        if state.meterInstalled { engine.mainMixerNode.removeTap(onBus: 0) }
+        if state.meterInstalled { meterMixer.removeTap(onBus: 0) }
         if player.engine === engine { engine.detach(player) }
+        if meterMixer.engine === engine { engine.detach(meterMixer) }
         for item in state.ownedFiles { Self.removeOwned(item.url, folder: item.folder) }
     }
     func load(_ preview: ReelAudioPreview, start: Double, end: Double, ownedIn folder: ProjectFolder? = nil, contextID: UUID? = nil) throws {
@@ -218,7 +231,9 @@ final class NativePlaybackAudio {
             try AVAudioSession.sharedInstance().setActive(true)
             #endif
             let file = try AVAudioFile(forReading: url)
-            engine.connect(player, to: engine.mainMixerNode, format: file.processingFormat)
+            engine.connect(player, to: meterMixer, format: file.processingFormat)
+            engine.connect(meterMixer, to: engine.mainMixerNode, format: file.processingFormat)
+            engine.mainMixerNode.outputVolume = monitorGain
             self.start = start; self.end = start
             try schedule(file, url: url, start: start, end: end, offset: offset, folder: folder, preview: meterPreview)
             installMeter()
@@ -262,13 +277,13 @@ final class NativePlaybackAudio {
     }
     private func installMeter() {
         if meterInstalled {
-            engine.mainMixerNode.removeTap(onBus: 0)
+            meterMixer.removeTap(onBus: 0)
             meterInstalled = false
             teardown.setMeterInstalled(false)
         }
         let token = generation, origin = contextID, meter = self.meter
         meter.reset(token)
-        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+        meterMixer.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
             guard let snapshot = meter.ingest(buffer, token: token) else { return }
             Task { @MainActor [weak self] in
                 defer { meter.didPublish(token) }
@@ -286,7 +301,7 @@ final class NativePlaybackAudio {
     func stop() {
         let origin = contextID
         generation = UUID(); meter.reset(generation); player.stop(); engine.stop()
-        if meterInstalled { engine.mainMixerNode.removeTap(onBus: 0); meterInstalled = false; teardown.setMeterInstalled(false) }
+        if meterInstalled { meterMixer.removeTap(onBus: 0); meterInstalled = false; teardown.setMeterInstalled(false) }
         onMeter?(.silence, origin); contextID = nil
         teardown.clearOwned()
         for segment in segments.values { Self.removeOwned(segment.url, folder: segment.folder) }

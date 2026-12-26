@@ -27,7 +27,7 @@ struct NativeMobilePresentation {
         let sessionID: String
     }
     struct SheetRequest: Identifiable, Equatable {
-        enum Kind: Equatable { case newProject, assistantSettings, gettingStarted, support, feedback }
+        enum Kind: Equatable { case newProject, assistantSettings, gettingStarted, whatsNew, support, feedback }
         let id = UUID()
         let kind: Kind
     }
@@ -209,6 +209,9 @@ struct ReelIOSApp: App {
                 }
                 .onAppear {
                     NativeMobileExport.shared.attach(session)
+                    if NativeWhatsNewTracker.shouldPresentAfterUpgrade() {
+                        presentation.presentSheet(.whatsNew)
+                    }
                     #if DEBUG
                     Automation.start(session) {}
                     switch Automation.value("--present") {
@@ -227,6 +230,7 @@ struct ReelIOSApp: App {
                             Button("Recover saved project…") { session.offerProjectRecovery() }
                             Button("Assistant settings") { presentation.presentSheet(.assistantSettings) }
                             Button("Getting started") { presentation.presentSheet(.gettingStarted) }
+                            Button("What's New") { presentation.presentSheet(.whatsNew) }
                             Button("Arya Pro") { presentation.presentSheet(.support) }
                             Button("Send feedback") { presentation.presentSheet(.feedback) }
                             Button("Native editor") { session.useWebEditor = false }
@@ -256,6 +260,9 @@ struct ReelIOSApp: App {
                         NativeGettingStartedSheet(onDismiss: { presentation.dismissSheet(route) })
                             .preferredColorScheme(.dark).tint(NativeEditorStyle.accent)
                             .id(route.id)
+                    case .whatsNew:
+                        NativeWhatsNewSheet(onDismiss: { presentation.dismissSheet(route) })
+                            .id(route.id)
                     case .support:
                         NavigationStack {
                             NativeProView(store: .shared)
@@ -273,6 +280,7 @@ struct ReelIOSApp: App {
         .commands {
             CommandGroup(replacing: .help) {
                 Button("Arya Getting started") { presentation.presentSheet(.gettingStarted) }
+                Button("What's New in Arya…") { presentation.presentSheet(.whatsNew) }
                 Button("Arya Pro") { presentation.presentSheet(.support) }
                 Button("Send Feedback…") { presentation.presentSheet(.feedback) }
             }

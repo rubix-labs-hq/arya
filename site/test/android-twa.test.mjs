@@ -307,9 +307,12 @@ test('normal web pages without ?app=android retain independent Mac and iOS relea
   const downloadHtml = await readFile(join(root, 'download/index.html'), 'utf8');
   const iosHtml = await readFile(join(root, 'ios/index.html'), 'utf8');
   const macHtml = await readFile(join(root, 'mac/index.html'), 'utf8');
-  const mac = config.release, mobile = config.mobileRelease;
+  const mac = config.release, mobile = config.mobileRelease, macStore = config.macAppStoreRelease;
   assert.equal(downloadHtml.match(/id="release-state"[^>]*>Version ([^<]+)</)?.[1], mac.version);
-  assert.ok(downloadHtml.includes(`iPhone and iPad · Version ${mobile.version}`));
+  const expectedAppStoreLabel = macStore?.pro === true && macStore?.version === mobile.version
+    ? `iPhone, iPad and Mac · Version ${mobile.version}`
+    : `iPhone and iPad · Version ${mobile.version}`;
+  assert.ok(downloadHtml.includes(expectedAppStoreLabel));
   assert.ok(iosHtml.includes(mobile.version));
   assert.ok(macHtml.includes(mac.version));
   for (const page of [downloadHtml, macHtml]) assert.ok(page.includes(`href="${mac.macURL}"`));

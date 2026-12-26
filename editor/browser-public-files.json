@@ -712,6 +712,10 @@
     "target": "editor/ui/viewer.js"
   },
   {
+    "source": "web/ui/whats-new.js",
+    "target": "editor/ui/whats-new.js"
+  },
+  {
     "source": "node_modules/htm/LICENSE",
     "target": "vendor/htm/LICENSE"
   },
@@ -754,6 +758,10 @@
   {
     "source": "core/edl.js",
     "target": "core/edl.js"
+  },
+  {
+    "source": "core/whats-new.js",
+    "target": "core/whats-new.js"
   },
   {
     "source": "core/multicam-sync.js",
