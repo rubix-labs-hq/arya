@@ -129,24 +129,80 @@ export function rowsOf(p) {
 const tx = t => (t - store.scroll) * store.zoom
 const xt = x => x / store.zoom + store.scroll
 
-function snapPoints(p, exclude) {
-  const pts = [0, time.t, ...p.markers.map(m => m.t)]
-  if (p.range) pts.push(p.range.in, p.range.out)
-  for (const t of p.tracks) for (const c of t.clips) if (!exclude.has(c.id)) pts.push(c.start, clipEnd(c))
+let snapCache = { project: null, playhead: null, points: [] }
 
-  return pts
+function snapBuckets(p) {
+  if (snapCache.project === p && snapCache.playhead === time.t) return snapCache.points
+  const map = new Map()
+  const addAnchor = t => {
+    if (!Number.isFinite(t) || t < 0) return
+    const k = Math.round(t * 1e5)
+    let b = map.get(k)
+    if (!b) { b = { t: k / 1e5, anchors: 0, clips: new Set() }; map.set(k, b) }
+    b.anchors++
+  }
+  const addClip = (t, id) => {
+    if (!Number.isFinite(t) || t < 0) return
+    const k = Math.round(t * 1e5)
+    let b = map.get(k)
+    if (!b) { b = { t: k / 1e5, anchors: 0, clips: new Set() }; map.set(k, b) }
+    b.clips.add(id)
+  }
+  addAnchor(0)
+  addAnchor(time.t)
+  for (const m of p.markers ?? []) addAnchor(m.t)
+  if (p.range) { addAnchor(p.range.in); addAnchor(p.range.out) }
+  for (const tr of p.tracks ?? []) for (const c of tr.clips ?? []) {
+    addClip(c.start, c.id)
+    addClip(clipEnd(c), c.id)
+  }
+  const points = [...map.values()].sort((a, b) => a.t - b.t)
+  snapCache = { project: p, playhead: time.t, points }
+  return points
+}
+
+function expandLinkedExclude(p, exclude) {
+  const out = new Set(exclude)
+  if (!store.linked || !out.size) return out
+  const links = new Set()
+  for (const tr of p.tracks ?? []) for (const c of tr.clips ?? []) if (out.has(c.id) && c.link) links.add(c.link)
+  if (!links.size) return out
+  for (const tr of p.tracks ?? []) if (!tr.locked) for (const c of tr.clips ?? []) if (c.link && links.has(c.link)) out.add(c.id)
+  return out
+}
+
+function snapPoints(p, exclude) {
+  const ex = expandLinkedExclude(p, exclude)
+  const out = []
+  for (const pt of snapBuckets(p)) {
+    if (pt.anchors > 0) { out.push(pt.t); continue }
+    for (const id of pt.clips) if (!ex.has(id)) { out.push(pt.t); break }
+  }
+  return out
 }
 
 function snap(p, t, exclude, enabled = store.snapping) {
   if (!enabled) return { t: snapToFrame(t, p.fps), line: null }
-  let best = null
-  let bestPx = 9
-  for (const s of snapPoints(p, exclude)) {
-    const d = Math.abs(s - t) * store.zoom
-    if (d < bestPx) {
-      bestPx = d
-      best = s
-    }
+  const pts = snapBuckets(p)
+  const ex = expandLinkedExclude(p, exclude)
+  const threshold = 9 / Math.max(0.001, store.zoom)
+  const active = pt => {
+    if (pt.anchors > 0) return true
+    for (const id of pt.clips) if (!ex.has(id)) return true
+    return false
+  }
+  let lo = 0, hi = pts.length
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (pts[mid].t < t) lo = mid + 1; else hi = mid }
+  let best = null, bestDist = threshold
+  for (let i = lo; i < pts.length; i++) {
+    const d = pts[i].t - t
+    if (d > bestDist) break
+    if (active(pts[i])) { best = pts[i].t; bestDist = d; break }
+  }
+  for (let i = lo - 1; i >= 0; i--) {
+    const d = t - pts[i].t
+    if (d > bestDist) break
+    if (active(pts[i])) { best = pts[i].t; bestDist = d; break }
   }
 
   return best === null ? { t: snapToFrame(t, p.fps), line: null } : { t: best, line: best }
@@ -1085,7 +1141,19 @@ export function clipMenu(p, hit, t) {
     if (c.src && p.assets?.[c.src]) items.push({ label: 'Reveal in Media', run: () => set({ page: 'media', browserTab: 'media', source: { src: c.src }, viewerMode: 'source', mediaReveal: { requestID: c.src, seekToken: Date.now() } }) })
     if (c.kind === 'video') items.push({ label: 'Freeze frame at playhead', hint: '⌥F', run: () => edit({ op: 'freeze', id: c.id, at: time.t, dur: 2 }) })
     if (c.kind === 'comp') items.push({ label: 'Open composition', hint: 'double-click', run: () => openComposition(c.comp) })
+    const hostTrack = p.tracks.find(tt => tt.clips.some(x => x.id === c.id))
+    const nextClip = hostTrack ? hostTrack.clips[hostTrack.clips.findIndex(x => x.id === c.id) + 1] : null
+    const joinableKind = nextClip && nextClip.kind === c.kind && (
+      (c.kind === 'comp' && Boolean(c.comp) && c.comp === nextClip.comp) ||
+      (['video', 'audio', 'image'].includes(c.kind) && Boolean(c.src) && c.src === nextClip.src)
+    )
+    if (joinableKind && c.freeze === undefined && nextClip.freeze === undefined && Math.abs((c.speed ?? 1) - (nextClip.speed ?? 1)) < 1e-6 && Boolean(c.reverse) === Boolean(nextClip.reverse) && Math.abs(clipEnd(c) - nextClip.start) <= Math.max(1.5 / p.fps, 1e-3)) {
+      const sp = c.speed ?? 1
+      const contiguous = c.kind === 'image' || Math.abs((c.reverse ? (nextClip.in ?? 0) + nextClip.dur * sp - (c.in ?? 0) : (c.in ?? 0) + c.dur * sp - (nextClip.in ?? 0))) <= Math.max(1.5 / p.fps, 1e-3) * sp + 1e-3
+      if (contiguous) items.push({ label: 'Join with next clip', run: () => edit({ op: 'join', id: c.id, nextId: nextClip.id, ...(store.linked ? {} : { unlinked: true }) }) })
+    }
     if (unlockedIds.length) items.push({ label: unlockedIds.length > 1 ? `Precompose ${unlockedIds.length} clips…` : 'Precompose…', run: () => { const name = prompt('Composition name', 'Precomp'); if (name) edit({ op: 'precompose', ids: unlockedIds, name }) } })
+    if (unlockedIds.length >= 2) items.push({ label: 'Link selected clips', run: () => edit({ op: 'link', ids: unlockedIds }) })
     if (c.link) items.push({ label: 'Unlink audio/video', run: () => edit({ op: 'detach_audio', id: c.id }) })
     if (c.kind === 'video' && !c.link && !c.audioDetached && hasAudio(p, { ...c, audioDetached: false })) items.push({ label: 'Detach audio', run: () => detachAudio(p, c) })
     items.push(
@@ -1113,8 +1181,19 @@ export function clipMenu(p, hit, t) {
       { label: 'Delete marker', danger: true, run: () => editMarker({ op: 'delete_marker', id: hit.marker.id }) },
     )
   } else {
+    const laneTrack = hit.row?.track
+    const lanePrev = laneTrack ? Math.max(0, ...laneTrack.clips.filter(x => clipEnd(x) <= t + 1e-6).map(clipEnd)) : 0
+    const laneNext = laneTrack?.clips.find(x => x.start >= t - 1e-6)
+    const hasGapOnTrack = Boolean(laneTrack && !laneTrack.locked && !laneTrack.clips.some(x => x.start <= t - 1e-6 && clipEnd(x) >= t + 1e-6) && laneNext && laneNext.start - lanePrev > 1e-4)
+    const unlockedTracks = (p.tracks ?? []).filter(tt => !tt.locked)
+    const commonPrev = unlockedTracks.length ? Math.max(0, ...unlockedTracks.flatMap(tt => tt.clips.filter(x => clipEnd(x) <= t + 1e-6).map(clipEnd))) : 0
+    const commonNexts = unlockedTracks.map(tt => tt.clips.find(x => x.start >= t - 1e-6)?.start).filter(Number.isFinite)
+    const commonNext = commonNexts.length ? Math.min(...commonNexts) : Infinity
+    const hasCommonGap = unlockedTracks.length > 0 && unlockedTracks.every(tt => !tt.clips.some(x => x.start <= t - 1e-6 && clipEnd(x) >= t + 1e-6)) && Number.isFinite(commonNext) && commonNext - commonPrev > 1e-4
     items.push(
       ...(store.caps?.host === 'browser-local' ? [] : [{ label: 'Reference this moment to Assistant', run: () => addRef({ kind: 'time', id: String(t), label: `time ${timecode(t, p.fps)}` }) }]),
+      ...(hasGapOnTrack ? [{ label: 'Close this gap', run: () => edit({ op: 'close_gap', track: laneTrack.id, at: t, ...(store.linked ? {} : { unlinked: true }) }) }] : []),
+      ...(hasCommonGap ? [{ label: 'Close gap (all tracks)', run: () => edit({ op: 'close_gap', at: t, allTracks: true }) }] : []),
       { label: 'Add marker here', run: () => editMarker({ op: 'marker', t, label: '' }) },
       { label: 'Paste here', hint: '⌘V', disabled: !store.clipboard, run: () => edit({ op: 'paste', at: t, clips: store.clipboard }) },
       { label: 'Add title here', run: () => edit({ op: 'add_title', start: t, text: 'Title' }) },

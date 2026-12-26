@@ -197,6 +197,116 @@ export function worldMatrix(p, c, t, extra, depth = 0) {
   return mul(parentWorldMatrix(p, c, t, depth), M)
 }
 
+function colorIsOpaque(color) {
+  if (!color || color === 'transparent') return false
+  const hex = String(color).trim().replace(/^#/, '')
+  if (hex.length === 8) return parseInt(hex.slice(6, 8), 16) === 255
+  if (hex.length === 4) return parseInt(hex[3] + hex[3], 16) === 255
+  return hex.length === 3 || hex.length === 6
+}
+
+function quadContainsPoint(quad, px, py) {
+  let sign = 0
+  for (let i = 0; i < 4; i++) {
+    const a = quad[i], b = quad[(i + 1) & 3]
+    const cross = (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0])
+    if (Math.abs(cross) <= 1e-4) continue
+    const s = cross > 0 ? 1 : -1
+    if (sign === 0) sign = s
+    else if (sign !== s) return false
+  }
+  return sign !== 0
+}
+
+/**
+ * Whether clip `c` is guaranteed to paint opaque pixels over the entire viewport [0..W, 0..H] at time `t`.
+ * Conservative by design: any alpha source, mask, chroma key, matte, non-normal blend, blur/letterbox,
+ * or sub-1 opacity returns false so partially transparent layers are never mistakenly treated as occluders.
+ */
+export function isOpaqueFullFrame(view, c, t) {
+  if (!c || c.enabled === false) return false
+  if ((c.blend ?? 'normal') !== 'normal') return false
+  if (c.key || c.matte || (c.masks && c.masks.length > 0)) return false
+  if (c.nodes?.list?.some(n => n?.type === 'key' || n?.type === 'blur' || n?.type === 'glow')) return false
+  const local = Math.max(0, t - c.start)
+  if (opacityAt(view, c, local) < 1 - 1e-4) return false
+  const fx = effectsOf(view, c, local)
+  if (fx.blur > 0.01 || fx.letterbox > 0) return false
+  let w = 0, h = 0
+  if (c.kind === 'color') {
+    if (!colorIsOpaque(c.color)) return false
+    w = view.width
+    h = view.height
+  } else if (c.kind === 'video') {
+    const a = view.assets?.[c.src]
+    if (!a || a.hasAlpha || a.proxy?.endsWith('.webm') || !(a.width > 0 && a.height > 0)) return false
+    const sar = Array.isArray(a.sar) && a.sar[0] > 0 && a.sar[1] > 0 ? a.sar[0] / a.sar[1] : 1
+    const sw = a.width * sar, sh = a.height
+    const fit = (c.fit === 'cover' ? Math.max : Math.min)(view.width / sw, view.height / sh)
+    w = sw * fit
+    h = sh * fit
+  } else if (c.kind === 'image') {
+    const a = view.assets?.[c.src]
+    if (!a || a.hasAlpha || !/\.(?:jpe?g)$/i.test(c.src ?? '') || !(a.width > 0 && a.height > 0)) return false
+    const fit = (c.fit === 'cover' ? Math.max : Math.min)(view.width / a.width, view.height / a.height)
+    w = a.width * fit
+    h = a.height * fit
+  } else {
+    return false
+  }
+  const crop = c.crop ?? {}
+  const cl = Math.max(0, Math.min(1, crop.l ?? 0))
+  const cr = Math.max(0, Math.min(1, crop.r ?? 0))
+  const ct = Math.max(0, Math.min(1, crop.t ?? 0))
+  const cb = Math.max(0, Math.min(1, crop.b ?? 0))
+  if (cl + cr >= 1 || ct + cb >= 1) return false
+  const x0 = (-0.5 + cl) * w, x1 = (0.5 - cr) * w
+  const y0 = (-0.5 + ct) * h, y1 = (0.5 - cb) * h
+  const M = worldMatrix(view, c, Math.max(c.start, t))
+  const xf = (x, y) => [M[0] * x + M[2] * y + M[4], M[1] * x + M[3] * y + M[5]]
+  const quad = [xf(x0, y0), xf(x1, y0), xf(x1, y1), xf(x0, y1)]
+  return (
+    quadContainsPoint(quad, 0, 0) &&
+    quadContainsPoint(quad, view.width, 0) &&
+    quadContainsPoint(quad, view.width, view.height) &&
+    quadContainsPoint(quad, 0, view.height)
+  )
+}
+
+/**
+ * Top-down opaque-layer occlusion culling (inspired by Blender VSE's OpaqueQuadTracker):
+ * removes lower entries completely covered by a full-frame opaque layer above them, while always
+ * preserving matte sources referenced by surviving layers.
+ */
+export function cullOccludedLayers(view, entries, t) {
+  if (!entries || entries.length <= 1) return entries
+  // Find the highest full-frame opaque non-matte-source layer.
+  const usedAsMatte = new Map()
+  entries.forEach((entry, i) => {
+    const c = entry.c
+    if (!c?.matte) return
+    const srcIdx = c.matte.source ? entries.findIndex(e => e.c?.id === c.matte.source) : i + 1
+    if (srcIdx >= 0 && entries[srcIdx]?.c) usedAsMatte.set(entries[srcIdx].c.id, i)
+  })
+  let occluderIdx = -1
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const c = entries[i].c
+    if (!c || c.kind === 'adjustment') continue
+    if (usedAsMatte.has(c.id)) continue
+    if (isOpaqueFullFrame(view, c, t)) { occluderIdx = i; break }
+  }
+  if (occluderIdx <= 0) return entries
+  // Keep every entry at or above the occluder, plus any lower matte source needed by a surviving entry.
+  const keepMatteIds = new Set()
+  for (let i = occluderIdx; i < entries.length; i++) {
+    const c = entries[i].c
+    if (!c?.matte) continue
+    const src = c.matte.source ? entries.find(e => e.c?.id === c.matte.source) : entries[i + 1]
+    if (src?.c) keepMatteIds.add(src.c.id)
+  }
+  return entries.filter((entry, i) => i >= occluderIdx || (entry.c && keepMatteIds.has(entry.c.id)))
+}
+
 function resolved(p, c, value, prefix, local) {
   const out = structuredClone(value ?? {})
   for (const prop of new Set([...Object.keys(c.anim ?? {}), ...Object.keys(c.expr ?? {})])) {

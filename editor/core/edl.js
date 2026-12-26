@@ -71,7 +71,9 @@ export function toEDL(project, root = '', options = {}) {
     const inPoint = c.kind === 'image' ? 0 : Number(c.freeze ?? c.in ?? 0)
     if (![c.start, c.dur, inPoint, speed].every(Number.isFinite) || c.dur <= 0 || speed <= 0) { warnings.push(`${edlText(c.id, 32)} has invalid timing and is left out of the EDL.`); continue }
     n++
-    const sourceIn = frames(inPoint)
+    const tcOffset = c.kind === 'image' ? 0 : Number(project.assets?.[c.src]?.timecodeStart ?? 0)
+    const baseOffset = Number.isFinite(tcOffset) && tcOffset > 0 ? tcOffset : 0
+    const sourceIn = frames(inPoint + baseOffset)
     const sourceOut = sourceIn + (frames(clipEnd(c)) - frames(c.start)) * (c.freeze !== undefined ? 0 : speed)
     const partner = c.link ? audio.find(a => a.link === c.link && Math.abs(a.start - c.start) < 1e-3 && Math.abs(a.dur - c.dur) < 1e-3) : null
     const channel = partner ? 'AA/V' : 'V'

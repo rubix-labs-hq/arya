@@ -76,6 +76,10 @@
     "target": "core/processing-export.js"
   },
   {
+    "source": "core/project-check.js",
+    "target": "core/project-check.js"
+  },
+  {
     "source": "core/project.js",
     "target": "core/project.js"
   },
@@ -98,6 +102,10 @@
   {
     "source": "core/render-queue.js",
     "target": "core/render-queue.js"
+  },
+  {
+    "source": "core/snap.js",
+    "target": "core/snap.js"
   },
   {
     "source": "core/selection-ai.js",

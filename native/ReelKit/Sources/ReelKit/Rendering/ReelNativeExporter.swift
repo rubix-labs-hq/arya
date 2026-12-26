@@ -92,9 +92,21 @@ extension ReelMetalRenderer {
         default: throw ReelRenderingError("unknown native export preset \(preset)")
         }
         let base = (ProjectFolder.cleanFileName(b.string("name", p.string("name", "reel"))) as NSString).deletingPathExtension
-        try FileManager.default.createDirectory(at: folder.output(folder.rendersDir.path), withIntermediateDirectories: true)
+        let rendersURL = try folder.output(folder.rendersDir.path)
+        try FileManager.default.createDirectory(at: rendersURL, withIntermediateDirectories: true)
         let output = try safeOutput(b.string("out", "renders/\(base).\(ext)"))
         guard output.path.hasPrefix(folder.rendersDir.path + "/") else { throw ReelRenderingError("export outputs must stay under renders/") }
+        // Pre-flight disk-space check so large exports fail immediately instead of exhausting disk mid-render.
+        let dur = max(0, to - from)
+        let estHeight = max(2, Int((Double(width) * p.number("height", 1080) / max(1, p.number("width", 1920))).rounded()))
+        let neededBytes = Self.estimatedExportBytes(preset: preset, width: width, height: estHeight, fps: fps, duration: dur)
+        if let values = try? rendersURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+           let available = values.volumeAvailableCapacityForImportantUsage,
+           available > 0 && Int64(neededBytes) > available {
+            let needMB = max(1, neededBytes / (1024 * 1024))
+            let freeMB = max(0, Int(available / (1024 * 1024)))
+            throw ReelRenderingError("Not enough free disk space for this export (estimated \(needMB) MB needed, \(freeMB) MB available).")
+        }
         let publication = try outputPublication ?? NativeExportOutput(folder: folder, destination: output)
         guard publication.destination == output else { throw ReelRenderingError("the accepted export output changed") }
         defer { publication.cleanup() }
@@ -246,6 +258,29 @@ extension ReelMetalRenderer {
 
     func safeOutput(_ path: String) throws -> URL {
         try folder.output(path)
+    }
+
+    static func estimatedExportBytes(preset: String, width: Int, height: Int, fps: Double, duration: Double) -> Int {
+        let dur = max(0, duration)
+        let frames = max(1, Int((dur * fps).rounded()))
+        let scale = Double(width * height) * fps / (1920.0 * 1080.0 * 30.0)
+        let margin = 16 * 1024 * 1024
+        let outBytes: Double
+        switch preset {
+        case "h264-high": outBytes = (25_000_000 * scale + 320_000) * dur / 8
+        case "h264-web": outBytes = (12_000_000 * scale + 192_000) * dur / 8
+        case "h264-fast": outBytes = (20_000_000 * scale + 256_000) * dur / 8
+        case "hevc": outBytes = (16_000_000 * scale + 256_000) * dur / 8
+        case "prores-422": outBytes = (147_000_000 * scale + 2_304_000) * dur / 8
+        case "prores-422hq": outBytes = (220_000_000 * scale + 2_304_000) * dur / 8
+        case "prores-4444": outBytes = (330_000_000 * scale + 2_304_000) * dur / 8
+        case "gif": outBytes = Double(width * height) * 0.25 * Double(frames)
+        case "png-seq": outBytes = Double(width * height) * 2.5 * Double(frames)
+        case "audio-wav": outBytes = dur * 48000 * 2 * 3
+        case "audio-m4a": outBytes = dur * 256_000 / 8
+        default: outBytes = (25_000_000 * scale + 256_000) * dur / 8
+        }
+        return Int(min(Double(Int.max / 2), outBytes.rounded(.up))) + margin
     }
 }
 

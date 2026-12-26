@@ -34,7 +34,7 @@ const LABELS = {
   'key.smoothness': 'Key softness', 'key.spill': 'Key spill', burnIn: 'Burn in',
   'Object order': 'Clips on this track', 'Track order': 'Tracks',
 }
-const TRANSITIONS = { crossDissolve: 'Cross dissolve', dipBlack: 'Dip to black', dipWhite: 'Dip to white', wipeLeft: 'Wipe left', wipeRight: 'Wipe right', wipeUp: 'Wipe up', wipeDown: 'Wipe down',
+const TRANSITIONS = { crossDissolve: 'Cross dissolve', gammaCross: 'Gamma cross', dipBlack: 'Dip to black', dipWhite: 'Dip to white', wipeLeft: 'Wipe left', wipeRight: 'Wipe right', wipeUp: 'Wipe up', wipeDown: 'Wipe down',
   slideLeft: 'Slide left', slideRight: 'Slide right', pushLeft: 'Push left', pushRight: 'Push right', zoomIn: 'Zoom in', iris: 'Iris', blurDissolve: 'Blur dissolve', none: 'None' }
 // A value the project leaves out reads as what the editor shows for it, not as "Not set".
 const DEFAULTS = { opacity: 1, scale: 1, scaleX: 1, scaleY: 1, rotation: 0, volume: 0, pan: 0, speed: 1, fadeIn: 0, fadeOut: 0, anchorX: 0, anchorY: 0, blur: 0 }

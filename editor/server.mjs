@@ -19,7 +19,9 @@ import { fileURLToPath } from 'node:url'
 
 import { KEEP_AUDIO_TIME } from './core/audio-time.mjs'
 import { prepareLibraryOps, verifyLibraryInputs } from './core/library-resources.js'
-import { applyOps, compView, duration, migrate, newProject, outline, OPS_DOC } from './core/project.js'
+import { FORMAT_VERSION, applyOps, compView, duration, migrate, newProject, outline, OPS_DOC, validateProjectInvariants } from './core/project.js'
+import { checkProjectDependencies } from './core/project-check.js'
+import { parseTimecodeToSeconds, toFFMetadataChapters } from './core/interchange.js'
 import { describeFocus } from './core/describe.js'
 import { editNotes } from './core/edit-notes.js'
 import { ANALYSIS_HELP, measuredNothing, parseLoudness, parseSilence } from './core/analysis-parse.js'
@@ -36,7 +38,7 @@ import { createProcessingAdmission, captureProcessingIdentity, processingCancell
 import { runProcessingProcess } from './core/processing-process.mjs'
 import { createPeakReducer } from './core/wav-signal.mjs'
 import { reserveProcessingWorker, armProcessingWorkerCancellation, acknowledgeProcessingWorkerExit, createProcessingWorkerHost, workerClosedMessage, createWorkerWatchdog, noteWorkerActivity, noteWorkerSetupStep, frameJobDeadline, ASSISTANT_FRAME_QUEUE_MS, queuedJobWait, workerClock, WORKER_CHECK_MS } from './core/processing-worker.mjs'
-import { exportFileName, validateExportSpec } from './core/processing-export.js'
+import { estimateExportBytes, exportFileName, validateExportSpec } from './core/processing-export.js'
 import { ProjectRecovery, recoveryProject } from './core/project-recovery.mjs'
 import { runRecoveryJournal } from './core/project-recovery-bridge.mjs'
 import { createTranscriptRoutes } from './routes/transcript.mjs'
@@ -120,12 +122,17 @@ function loadFromDisk() {
   const text = observed.text
   if (text === lastText) return
   try {
-    const next = migrate(recoveryProject(text))
+    const raw = recoveryProject(text)
+    const rawVersion = Number.isInteger(raw?.version) ? raw.version : null
+    const targetVersion = typeof FORMAT_VERSION === 'number' ? FORMAT_VERSION : 3
+    const next = migrate(raw)
+    if (typeof validateProjectInvariants === 'function') validateProjectInvariants(next)
     if (project) {
       rememberProject(project)
       future.length = 0
     }
     project = next
+    recovery.migratedFromVersion = rawVersion !== null && rawVersion < 2 ? rawVersion : null
     projectEpoch++
     lastText = text
     version++
@@ -152,8 +159,17 @@ function persist(next) {
   recovery.warning = null
   let prior = null
   if (observed.text !== null) {
-    try { prior = recovery.capture(observed.text, 'published', [], observed.sha256) }
+    // Preserve pre-migration legacy v1 project files permanently so rolling published-backup
+    // rotation never discards the original v1 file after an automatic upgrade.
+    const migratedFrom = recovery.migratedFromVersion ?? null
+    const priorPhase = migratedFrom !== null ? 'preserved-original' : 'published'
+    try { prior = recovery.capture(observed.text, priorPhase, [], observed.sha256) }
     catch (error) { recovery.warning = error.message; log('project recovery:', error.message) }
+    if (migratedFrom !== null) {
+      const targetVersion = typeof FORMAT_VERSION === 'number' ? FORMAT_VERSION : 3
+      if (typeof pushActivity === 'function') pushActivity('reel', `preserved v${migratedFrom} project copy before saving as v${targetVersion}`)
+      recovery.migratedFromVersion = null
+    }
   }
   const receipt = writeProjectAtomic(ROOT, text, observed.text, observed.fileIdentity)
   try { recovery.capture(text, 'published', prior ? [prior.id] : [], observed.sha256) }
@@ -495,22 +511,85 @@ function once(key, fn) {
 // ---------------------------------------------------------------- media analysis
 
 const PLAYABLE = new Set(['h264', 'hevc', 'vp8', 'vp9', 'av1'])
+const ALPHA_PIX_FMT = /^(?:yuva|rgba|bgra|argb|abgr|gbrap|ya8|ya16|pal8)/i
+const PARTIAL_HASH_WINDOW = 1024 * 1024
+const partialHashCache = new Map()
+
+/** Fast head+tail+size SHA-256 fingerprint (first 1 MiB + last 1 MiB + byte length). */
+async function partialFileHash(abs) {
+  const st = await fsp.stat(abs)
+  const cacheTag = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}`
+  const cached = partialHashCache.get(cacheTag)
+  if (cached) return cached
+  const hash = createHash('sha256')
+  hash.update(`size:${st.size}\n`)
+  const handle = await fsp.open(abs, 'r')
+  try {
+    const headLen = Math.min(st.size, PARTIAL_HASH_WINDOW)
+    if (headLen > 0) {
+      const buf = Buffer.allocUnsafe(headLen)
+      const { bytesRead } = await handle.read(buf, 0, headLen, 0)
+      hash.update(buf.subarray(0, bytesRead))
+    }
+    if (st.size > PARTIAL_HASH_WINDOW) {
+      const tailLen = Math.min(st.size - headLen, PARTIAL_HASH_WINDOW)
+      const buf = Buffer.allocUnsafe(tailLen)
+      const { bytesRead } = await handle.read(buf, 0, tailLen, st.size - tailLen)
+      hash.update(buf.subarray(0, bytesRead))
+    }
+  } finally { await handle.close() }
+  const digest = hash.digest('hex')
+  if (partialHashCache.size > 2048) partialHashCache.clear()
+  partialHashCache.set(cacheTag, digest)
+  return digest
+}
+
+function parseRatio(value) {
+  const [n, d] = String(value ?? '').split(/[/:]/).map(Number)
+  return Number.isFinite(n) && Number.isFinite(d) && n > 0 && d > 0 ? [n, d] : null
+}
 
 async function probe(rel) {
   const abs = resolveMedia(rel)
   const { stdout } = await run('ffprobe', ['-v', 'quiet', '-print_format', 'json', '-show_streams', '-show_format', abs])
   const info = JSON.parse(stdout)
+  const parseRatioLocal = value => {
+    const [n, d] = String(value ?? '').split(/[/:]/).map(Number)
+    return Number.isFinite(n) && Number.isFinite(d) && n > 0 && d > 0 ? [n, d] : null
+  }
   const v = info.streams?.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic)
-  const a = info.streams?.find(s => s.codec_type === 'audio')
+  const audioList = (info.streams ?? []).filter(s => s.codec_type === 'audio')
+  const a = audioList[0]
+  const tmcd = info.streams?.find(s => s.codec_tag_string === 'tmcd' || s.codec_name === 'timecode')
   const fmtDur = Number(info.format?.duration ?? 0)
   const still = Boolean(v) && (!fmtDur || /image2|png_pipe|jpeg_pipe|webp_pipe|gif|tiff_pipe|bmp_pipe/.test(info.format?.format_name ?? '') && Number(v.nb_frames ?? 1) <= 1)
-  const [fn, fd] = String(v?.avg_frame_rate ?? v?.r_frame_rate ?? '0/1').split('/').map(Number)
+  const avgRat = parseRatioLocal(v?.avg_frame_rate)
+  const realRat = parseRatioLocal(v?.r_frame_rate)
+  const rateRat = avgRat ?? realRat
+  const avgFps = avgRat ? avgRat[0] / avgRat[1] : 0
+  const realFps = realRat ? realRat[0] / realRat[1] : 0
+  const fps = rateRat ? Math.round((rateRat[0] / rateRat[1]) * 1000) / 1000 : undefined
+  // Variable frame rate detection: significant divergence between avg_frame_rate and r_frame_rate,
+  // or Android capture variable-rate tag present.
+  const vfr = Boolean(v && !still && (
+    (avgFps > 0 && realFps > 0 && realFps <= 240 && Math.abs(avgFps - realFps) / Math.max(avgFps, realFps) > 0.05) ||
+    Boolean(info.format?.tags?.['com.android.capture.fps'])
+  ))
   const rotation = Number(v?.tags?.rotate ?? v?.side_data_list?.find(s => s.rotation !== undefined)?.rotation ?? 0)
+  const sar = parseRatioLocal(v?.sample_aspect_ratio)
+  const nonSquareSar = sar && Math.abs(sar[0] / sar[1] - 1) > 0.01 ? sar : null
+  const hasAlpha = Boolean(v?.pix_fmt && /^(?:yuva|rgba|bgra|argb|abgr|gbrap|ya8|ya16|pal8)/i.test(v.pix_fmt))
+  const fieldOrder = String(v?.field_order ?? '').toLowerCase()
+  const interlaced = fieldOrder === 'tt' || fieldOrder === 'tb' ? 'tff' : fieldOrder === 'bb' || fieldOrder === 'bt' ? 'bff' : undefined
+  const cleanColor = val => (typeof val === 'string' && val && val !== 'unknown' ? val : undefined)
+  const rawTc = v?.tags?.timecode ?? tmcd?.tags?.timecode ?? info.format?.tags?.timecode
+  const timecodeStart = rawTc && typeof parseTimecodeToSeconds === 'function' ? parseTimecodeToSeconds(rawTc, fps ?? 30) : null
+  const partialSHA256 = typeof partialFileHash === 'function' ? await partialFileHash(abs).catch(() => undefined) : undefined
   const asset = {
     duration: still ? undefined : Math.round(fmtDur * 1000) / 1000,
     width: v?.width,
     height: v?.height,
-    fps: fd ? Math.round((fn / fd) * 1000) / 1000 : undefined,
+    fps,
     codec: v?.codec_name ?? a?.codec_name,
     pixFmt: v?.pix_fmt,
     hasVideo: Boolean(v),
@@ -519,10 +598,26 @@ async function probe(rel) {
     still: still || undefined,
     rotation: rotation || undefined,
     size: Number(info.format?.size ?? 0),
+    ...(vfr ? { vfr: true } : {}),
+    ...(hasAlpha ? { hasAlpha: true } : {}),
+    ...(interlaced ? { interlaced } : {}),
+    ...(cleanColor(v?.color_space) ? { colorSpace: cleanColor(v.color_space) } : {}),
+    ...(cleanColor(v?.color_primaries) ? { colorPrimaries: cleanColor(v.color_primaries) } : {}),
+    ...(cleanColor(v?.color_transfer) ? { colorTransfer: cleanColor(v.color_transfer) } : {}),
+    ...(cleanColor(v?.color_range) ? { colorRange: cleanColor(v.color_range) } : {}),
+    ...(rawTc && timecodeStart !== null ? { timecode: String(rawTc).trim(), timecodeStart } : {}),
+    ...(audioList.length > 1 ? { audioStreams: audioList.map((s, index) => ({ index, channels: s.channels, sampleRate: Number(s.sample_rate) || undefined, codec: s.codec_name, ...(s.tags?.title ? { title: s.tags.title } : {}), ...(s.tags?.language ? { language: s.tags.language } : {}) })) } : {}),
+    ...(partialSHA256 ? { partialSHA256 } : {}),
   }
   if (Math.abs(rotation) === 90 || Math.abs(rotation) === 270) [asset.width, asset.height] = [asset.height, asset.width]
+  if (nonSquareSar && asset.width > 0 && asset.height > 0) {
+    const orientedSar = Math.abs(rotation) === 90 || Math.abs(rotation) === 270 ? [nonSquareSar[1], nonSquareSar[0]] : nonSquareSar
+    asset.sar = orientedSar
+    asset.displayWidth = Math.round(asset.width * orientedSar[0] / orientedSar[1])
+    asset.displayHeight = asset.height
+  }
   const needsProxy = v && !still && (!PLAYABLE.has(v.codec_name) || /422|444|12le/.test(v.pix_fmt ?? '') && v.codec_name === 'h264')
-  if (needsProxy) asset.proxy = `.reel/proxies/${await cacheKey(abs)}.mp4`
+  if (needsProxy) asset.proxy = `.reel/proxies/${await cacheKey(abs)}.${hasAlpha ? 'webm' : 'mp4'}`
   if (v && still && !/png|mjpeg|jpeg|webp|gif|bmp/.test(v.codec_name ?? '')) asset.proxy = `.reel/proxies/${await cacheKey(abs)}.png`
 
   return asset
@@ -555,9 +650,39 @@ async function makeProxy(rel, asset) {
     const tmp = guardedOutput(ROOT, `${out}.${randomUUID()}.part${path.extname(out)}`)
     try {
       if (out.endsWith('.png')) await run('ffmpeg', ['-nostdin', '-y', '-loglevel', 'error', '-i', abs, '-frames:v', '1', tmp])
-      else {
-        await run('ffmpeg', ['-nostdin', '-y', '-loglevel', 'error', '-i', abs, '-map', '0:v:0', '-map', '0:a?', '-vf', "scale='min(1920,iw)':-2", '-c:v', 'h264_videotoolbox', '-b:v', '12M', '-g', '15', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmp])
+      else if (out.endsWith('.webm')) {
+        // Alpha-preserving proxy for ProRes 4444 and other alpha sources so transparency survives preview.
+        const vf = [asset.interlaced ? 'yadif=deint=interlaced' : null, "scale='min(1920,iw)':-2"].filter(Boolean).join(',')
+        await run('ffmpeg', ['-nostdin', '-y', '-loglevel', 'error', '-ignore_unknown', '-i', abs, '-map', '0:v:0', '-map', '0:a:0?', '-vf', vf, '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-crf', '30', '-b:v', '0', '-g', '4', '-deadline', 'realtime', '-cpu-used', '4', '-c:a', 'libopus', '-b:a', '128k', '-max_muxing_queue_size', '9999', tmp])
+      } else {
+        const vf = [asset.interlaced ? 'yadif=deint=interlaced' : null, "scale='min(1920,iw)':-2"].filter(Boolean).join(',')
+        const VALID_COLOR_PRIMARIES = new Set(['bt709', 'bt470m', 'bt470bg', 'smpte170m', 'smpte240m', 'film', 'bt2020', 'smpte428', 'smpte431', 'smpte432'])
+        const VALID_COLOR_TRC = new Set(['bt709', 'gamma22', 'gamma28', 'smpte170m', 'smpte240m', 'linear', 'iec61966-2-4', 'bt1361e', 'iec61966-2-1', 'bt2020-10', 'bt2020-12', 'smpte2084', 'arib-std-b67'])
+        const VALID_YUV_COLORSPACE = new Set(['bt709', 'fcc', 'bt470bg', 'smpte170m', 'smpte240m', 'bt2020nc', 'bt2020c'])
+        const VALID_COLOR_RANGE = new Set(['tv', 'mpeg', 'pc', 'jpeg'])
+        const colorFlags = [
+          ...(VALID_COLOR_PRIMARIES.has(asset.colorPrimaries) ? ['-color_primaries', asset.colorPrimaries] : []),
+          ...(VALID_COLOR_TRC.has(asset.colorTransfer) ? ['-color_trc', asset.colorTransfer] : []),
+          ...(VALID_YUV_COLORSPACE.has(asset.colorSpace) ? ['-colorspace', asset.colorSpace] : []),
+          ...(VALID_COLOR_RANGE.has(asset.colorRange) ? ['-color_range', asset.colorRange] : []),
+        ]
+        const commonIn = ['-nostdin', '-y', '-loglevel', 'error', '-ignore_unknown', '-i', abs, '-map', '0:v:0', '-map', '0:a:0?', '-vf', vf]
+        const commonOut = ['-pix_fmt', 'yuv420p', ...colorFlags, '-c:a', 'aac', '-b:a', '192k', '-max_muxing_queue_size', '9999', '-movflags', '+faststart', tmp]
+        const useHw = process.platform === 'darwin' && (asset.width ?? 0) <= 4096 && (asset.height ?? 0) <= 4096
+        if (useHw) {
+          try {
+            await run('ffmpeg', [...commonIn, '-c:v', 'h264_videotoolbox', '-b:v', '12M', '-g', '4', '-bf', '0', ...commonOut])
+          } catch (hwError) {
+            if (processingCancelled(hwError)) throw hwError
+            try { fs.unlinkSync(guardedOutput(ROOT, tmp)) } catch {}
+            await run('ffmpeg', [...commonIn, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-g', '4', '-bf', '0', ...commonOut])
+          }
+        } else {
+          await run('ffmpeg', [...commonIn, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-g', '4', '-bf', '0', ...commonOut])
+        }
       }
+      const produced = fs.statSync(guardedOutput(ROOT, tmp))
+      if (!(produced.size > 0)) throw new Error(`Proxy encoder wrote an empty file for ${rel}.`)
       await unchanged()
       assertAssistantPublication()
       fs.renameSync(guardedOutput(ROOT, tmp), guardedOutput(ROOT, out))
@@ -851,7 +976,7 @@ function newJob(kind, spec) {
 }
 
 function jobPublic(job) {
-  const { ffmpeg: _f, resolve: _r, reject: _j, exportSources: _s, exportDestination: _d, exportCopies: _c, frameDeadline: _t, ...rest } = job
+  const { ffmpeg: _f, resolve: _r, reject: _j, exportSources: _s, exportDestination: _d, exportCopies: _c, frameDeadline: _t, chapterFile: _ch, ...rest } = job
 
   return rest
 }
@@ -965,16 +1090,40 @@ async function startExport(spec) {
   let free = base
   for (let i = 2; !spec.out && i <= 1000 && taken(free); i++) free = `${base}-${i}`
   const out = checkExportOutput(spec.out ? path.resolve(ROOT, spec.out) : named(free), preset.sequence)
+  // Pre-flight output disk-space check (output estimate + temp audio + safety margin) so long
+  // renders fail immediately instead of running out of disk space near completion.
+  try {
+    fs.mkdirSync(outDir, { recursive: true })
+    const fsStats = fs.statfsSync(outDir)
+    const availableBytes = Number(fsStats.bavail) * Number(fsStats.bsize)
+    const neededBytes = estimateExportBytes({ ...validated, preset: spec.preset ?? 'h264-high' })
+    if (Number.isFinite(availableBytes) && availableBytes < neededBytes) {
+      const needMB = Math.ceil(neededBytes / (1024 * 1024))
+      const freeMB = Math.floor(availableBytes / (1024 * 1024))
+      throw new Error(`Not enough free disk space for this export (estimated ${needMB} MB needed, ${freeMB} MB available).`)
+    }
+  } catch (error) {
+    if (error?.message?.startsWith('Not enough free disk space')) throw error
+  }
   guard.assertCurrent()
   const captured = captureExportSources(ROOT, project)
   const destination = createExportDestination(ROOT, out, { sequence: !!preset.sequence, references: Object.entries(project.assets ?? {}).flatMap(([src, asset]) => [src, asset?.proxy].filter(value => typeof value === 'string')) })
   const snapshot = structuredClone(project)
-  const job = newJob('export', { ...validated, preset: spec.preset ?? 'h264-high', out })
+  const job = newJob('export', { ...validated, preset: spec.preset ?? 'h264-high', out, colorSpace: selected.colorSpace ?? project.colorSpace ?? 'rec709' })
   job.projectVersion = version
   job.exportSources = captured
   job.exportDestination = destination
   job.audioFile = path.join(DOT, `${job.id}.wav`)
-  try { queueWorkerJob(job, snapshot, guard) } catch (error) { destination.cleanup(); jobs.delete(job.id); throw error }
+  if ((preset.ext === 'mp4' || preset.ext === 'mov') && spec.embedChapters !== false) {
+    const ffmeta = toFFMetadataChapters(selected, validated.range)
+    if (ffmeta) {
+      fs.mkdirSync(DOT, { recursive: true })
+      const metaPath = guardedOutput(ROOT, path.join(DOT, `${job.id}.ffmeta`))
+      fs.writeFileSync(metaPath, ffmeta, 'utf8')
+      job.chapterFile = metaPath
+    }
+  }
+  try { queueWorkerJob(job, snapshot, guard) } catch (error) { cleanupExportAudio(job); destination.cleanup(); jobs.delete(job.id); throw error }
   pushActivity('reel', `export queued: ${path.relative(ROOT, out)}`)
   return job
 }
@@ -1044,6 +1193,10 @@ async function finishMixMeasure(job) {
 }
 
 function cleanupExportAudio(job) {
+  if (job.chapterFile) {
+    try { fs.rmSync(guardedOutput(ROOT, job.chapterFile), { force: true }) } catch {}
+    delete job.chapterFile
+  }
   if (!job.audioFile || job.processing?.audioCleaned) return
   try {
     fs.rmSync(guardedOutput(ROOT, job.audioFile), { force: true })
@@ -1057,28 +1210,71 @@ function startEncoder(job) {
   checkExportOutput(out, preset.sequence)
   job.exportDestination.assertCurrent()
   const argv = ['-nostdin', '-n', '-loglevel', 'error']
-  if (preset.v) argv.push('-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-r', String(fps), '-i', 'pipe:0')
+  let nextInput = 0
+  let videoInput = -1
+  let audioInput = -1
+  let chapterInput = -1
+  if (preset.v) {
+    videoInput = nextInput++
+    argv.push('-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-r', String(fps), '-i', 'pipe:0')
+  }
   const hasAudio = preset.a && fs.existsSync(job.audioFile)
-  if (hasAudio) argv.push('-i', job.audioFile)
+  if (hasAudio) {
+    audioInput = nextInput++
+    argv.push('-i', job.audioFile)
+  }
+  const hasChapters = Boolean(job.chapterFile && fs.existsSync(job.chapterFile))
+  if (hasChapters) {
+    chapterInput = nextInput++
+    argv.push('-f', 'ffmetadata', '-i', job.chapterFile)
+  }
   if (preset.v) {
     const vf = ['vflip']
-    const custom = preset.v.indexOf('-vf')
     const vargs = [...preset.v]
+    // Hardware VideoToolbox H.264/HEVC fallback when dimensions exceed hardware limits or on non-macOS.
+    const cvIdx = vargs.indexOf('-c:v')
+    const codec = cvIdx >= 0 ? vargs[cvIdx + 1] : null
+    if (codec === 'h264_videotoolbox' && (process.platform !== 'darwin' || width > 4096 || height > 4096)) {
+      vargs.splice(cvIdx, 2, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19')
+      const bIdx = vargs.indexOf('-b:v')
+      if (bIdx >= 0) vargs.splice(bIdx, 2)
+    } else if (codec === 'hevc_videotoolbox' && (process.platform !== 'darwin' || width > 8192 || height > 8192)) {
+      vargs.splice(cvIdx, 2, '-c:v', 'libx265', '-preset', 'fast', '-crf', '22')
+      const bIdx = vargs.indexOf('-b:v')
+      if (bIdx >= 0) vargs.splice(bIdx, 2)
+    }
     const bitrate = vargs.indexOf('-b:v')
     if (bitrate >= 0) vargs[bitrate + 1] = String(Math.round(parseFloat(vargs[bitrate + 1]) * 1_000_000 * width * height * fps / (1920 * 1080 * 30)))
     // H.264 level 5.1 allows 983040 macroblocks per second (ITU-T H.264 A.1).
     const macroblocks = Math.ceil(width / 16) * Math.ceil(height / 16)
-    if (job.spec.preset === 'h264-fast' && width * height > 1920 * 1080 && macroblocks <= 36864 && macroblocks * fps <= 2073600) {
+    if (vargs.includes('h264_videotoolbox') && width * height > 1920 * 1080 && macroblocks <= 36864 && macroblocks * fps <= 2073600) {
       vargs.push('-level:v', macroblocks * fps > 983040 ? '5.2' : '5.1')
     }
+    // Explicit RGB->YUV color matrix & stream color signaling so QuickTime/Safari/YouTube match
+    // Arya's Rec.709 viewer instead of falling back to swscale's default BT.601 conversion.
+    const pixIdx = vargs.indexOf('-pix_fmt')
+    const targetPixFmt = pixIdx >= 0 ? vargs[pixIdx + 1] : null
+    const isYuv = typeof targetPixFmt === 'string' && /^yuva?/.test(targetPixFmt)
+    const custom = vargs.indexOf('-vf')
     if (custom >= 0) {
       vf.push(vargs[custom + 1])
       vargs.splice(custom, 2)
     }
+    if (isYuv) {
+      const rec2020 = job.spec.colorSpace === 'rec2020'
+      const matrix = rec2020 ? 'bt2020nc' : 'bt709'
+      const primaries = rec2020 ? 'bt2020' : 'bt709'
+      const trc = rec2020 ? 'bt2020-10' : 'bt709'
+      vf.push(`scale=out_color_matrix=${matrix}:out_range=tv`)
+      vargs.push('-colorspace', matrix, '-color_primaries', primaries, '-color_trc', trc, '-color_range', 'tv')
+    }
     argv.push('-vf', vf.join(','), ...vargs)
   }
   if (hasAudio) argv.push(...preset.a, '-shortest')
-  if (preset.v && hasAudio) argv.push('-map', '0:v', '-map', '1:a')
+  if (videoInput >= 0 && audioInput >= 0) argv.push('-map', `${videoInput}:v`, '-map', `${audioInput}:a`)
+  else if (videoInput >= 0 && chapterInput >= 0) argv.push('-map', `${videoInput}:v`)
+  else if (audioInput >= 0 && chapterInput >= 0) argv.push('-map', `${audioInput}:a`)
+  if (chapterInput >= 0) argv.push('-map_metadata', String(chapterInput))
   if (preset.ext === 'mp4' || preset.ext === 'mov' || preset.ext === 'm4a') argv.push('-movflags', '+faststart')
   argv.push(job.exportDestination.output)
   const ff = spawn('ffmpeg', argv, { stdio: ['pipe', 'ignore', 'pipe'] })
@@ -1267,6 +1463,15 @@ const assistantService = createBrowserAssistant({
 
 const routes = {
   'GET /api/project': () => ({ project, version, history: { undo: past.length, redo: future.length }, session, root: ROOT, recovery: { status: recoveryState?.status, warning: recovery.warning, history: fs.existsSync(path.join(ROOT, '.reel', 'recovery')) }, activity: activity.slice(-40), chat: chat.slice(-100), chatHistory: chatHistory.status(), claude, jobs: [...jobs.values()].map(jobPublic).slice(-20) }),
+  'GET /api/project/check': () => {
+    if (!project) return { ok: true, missingMedia: [], missingProxies: [], vfrMedia: [], missingLuts: [], unknownFonts: [], invariantErrors: [] }
+    return checkProjectDependencies(project, {
+      exists: rel => {
+        try { return fs.existsSync(resolveMedia(rel)) }
+        catch { return false }
+      },
+    })
+  },
   'GET /api/recovery': () => ({ ...recovery.list(), version }),
   'POST /api/recovery/restore': body => restoreRecovery(body),
 
