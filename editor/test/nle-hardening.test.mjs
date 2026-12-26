@@ -47,7 +47,7 @@ test('update, keyframe, keyframe_ease, link, and replace enforce structural inva
     { op: 'add_color', color: '#223344', start: 6, dur: 4, track: 'V1' }, // c2
   ]).project
   assert.throws(() => applyOps(p, [{ op: 'update', id: 'c1', set: { speed: 0 } }]), /speed/)
-  assert.throws(() => applyOps(p, [{ op: 'update', id: 'c1', set: { speed: -2 } }]), /speed/)
+  assert.throws(() => applyOps(p, [{ op: 'update', id: 'c1', set: { speed: Number.NaN } }]), /speed/)
   assert.throws(() => applyOps(p, [{ op: 'update', id: 'c1', set: { in: -1 } }]), /in/)
   assert.throws(() => applyOps(p, [{ op: 'update', id: 'c1', set: { fadeIn: -0.5 } }]), /fadeIn/)
   assert.throws(() => applyOps(p, [{ op: 'update', id: 'c1', set: { parent: 'c1' } }]), /loop/)

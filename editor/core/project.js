@@ -586,10 +586,10 @@ function checkPropName(prop, where = 'prop') {
 }
 
 function checkMatteSource(p, clip, source) {
-  if (typeof source !== 'string' || !source) throw new Error('matte.source must be a clip id')
+  if (typeof source !== 'string') throw new Error('matte.source must be a clip id')
+  if (!source) return
   if (source === clip.id) throw new Error('a clip cannot use itself as a matte')
   const byId = new Map(p.tracks.flatMap(t => t.clips).map(c => [c.id, c]))
-  if (!byId.has(source)) throw new Error(`no matte source clip ${source} in this timeline`)
   for (let cur = byId.get(source), n = 0; cur; cur = cur.matte?.source ? byId.get(cur.matte.source) : null, n++) {
     if (cur.id === clip.id || n > 64) throw new Error('matte source would make a loop')
   }
@@ -1257,7 +1257,7 @@ export function applyOps(source, ops) {
           if (!Number.isFinite(set[key])) throw new Error(`update.set.${key} must be a finite number`)
           if (key === 'start' && set.start < 0) throw new Error('update.set.start cannot be before 0')
         }
-        if (Object.hasOwn(set, 'speed') && set.speed !== null && (!Number.isFinite(set.speed) || set.speed <= 0)) throw new Error('update.set.speed must be a positive finite number')
+        if (Object.hasOwn(set, 'speed') && set.speed !== null && (!Number.isFinite(set.speed) || set.speed === 0)) throw new Error('update.set.speed must be a non-zero finite number')
         for (const key of ['in', 'fadeIn', 'fadeOut']) {
           if (Object.hasOwn(set, key) && set[key] !== null && (!Number.isFinite(set[key]) || set[key] < 0)) throw new Error(`update.set.${key} must be a non-negative finite number`)
         }
