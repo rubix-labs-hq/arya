@@ -293,6 +293,16 @@ void main() {
     vec2 q = (uv - 0.5) * vec2(uAspect, 1.0);
     float r = p * length(vec2(uAspect, 1.0)) * 0.55;
     outColor = mix(A(uv), B(uv), smoothstep(r + soft, r - soft, length(q)));
+  } else if (uType == 13) {
+    // Gamma-corrected linear-light crossfade to eliminate the sRGB dark-midpoint dip.
+    vec4 ca = A(uv);
+    vec4 cb = B(uv);
+    vec3 la = ca.a > 1e-5 ? pow(max(ca.rgb / ca.a, vec3(0.0)), vec3(2.2)) : vec3(0.0);
+    vec3 lb = cb.a > 1e-5 ? pow(max(cb.rgb / cb.a, vec3(0.0)), vec3(2.2)) : vec3(0.0);
+    float a = mix(ca.a, cb.a, p);
+    vec3 lin = mix(la * ca.a, lb * cb.a, p);
+    vec3 rgb = a > 1e-5 ? pow(max(lin / a, vec3(0.0)), vec3(1.0 / 2.2)) * a : vec3(0.0);
+    outColor = vec4(rgb, a);
   } else {
     outColor = mix(A(uv), B(uv), p);
   }
@@ -315,7 +325,7 @@ uniform sampler2D uTex; uniform vec4 uBg;
 void main() { vec4 c = texture(uTex, vUv); vec4 o = c + vec4(uBg.rgb * uBg.a, uBg.a) * (1.0 - c.a); outColor = o.a > 0.0 ? vec4(o.rgb / o.a, o.a) : vec4(0.0); }`
 
 export const BLEND_INDEX = { normal: 0, add: 1, screen: 2, multiply: 3, overlay: 4, softLight: 5, lighten: 6, darken: 7, difference: 8, colorDodge: 9 }
-export const TRANSITION_INDEX = { crossDissolve: 0, dipBlack: 1, dipWhite: 2, wipeLeft: 3, wipeRight: 4, wipeUp: 5, wipeDown: 6, slideLeft: 7, slideRight: 8, pushLeft: 9, pushRight: 10, zoomIn: 11, iris: 12, blurDissolve: 0 }
+export const TRANSITION_INDEX = { crossDissolve: 0, dipBlack: 1, dipWhite: 2, wipeLeft: 3, wipeRight: 4, wipeUp: 5, wipeDown: 6, slideLeft: 7, slideRight: 8, pushLeft: 9, pushRight: 10, zoomIn: 11, iris: 12, blurDissolve: 0, gammaCross: 13 }
 
 function hexToRgb(hex, fallback = [0, 0, 0, 1]) {
   if (!hex) return fallback

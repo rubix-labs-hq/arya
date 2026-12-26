@@ -58,6 +58,7 @@ for (const name of names) {
 fields.yuv = ['uCoefficients', 'uRange', 'uChromaNearest']
 fields.mask = ['uMode', 'uOpacity', 'uInvert']
 fields.box = ['uLow', 'uCount', 'uDir']
+fields.clear = ['uColor']
 metal += `
 kernel void reel_yuv(texture2d<float> yTex [[texture(0)]], texture2d<float> uvTex [[texture(1)]], texture2d<float, access::write> dst [[texture(2)]], constant float4 *u [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
   if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
@@ -85,6 +86,10 @@ kernel void reel_mask(texture2d<float> base [[texture(0)]], texture2d<float> top
   b *= u[1].x;
   float alpha = u[0].x == 1.0 ? a * (1.0 - b) : u[0].x == 2.0 ? a * b : b + a * (1.0 - b);
   dst.write(float4(alpha), gid);
+}
+kernel void reel_clear(texture2d<float, access::write> dst [[texture(0)]], constant float4 *u [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+  if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+  dst.write(u[0], gid);
 }
 `
 const swift = `// Generated from compositor.js by native/scripts/build-metal-shaders.mjs.

@@ -111,13 +111,99 @@ export function angleAt(c, mt) {
   return Math.max(0, Math.min((c.angles?.length ?? 1) - 1, angle))
 }
 
+/** Whether clip `c` is guaranteed to paint opaque pixels over the entire viewport at time `t`. */
+function isOpaqueColor(color) {
+  if (!color || color === 'transparent') return false
+  const hex = String(color).trim().replace(/^#/, '')
+  if (hex.length === 8) return parseInt(hex.slice(6, 8), 16) === 255
+  if (hex.length === 4) return parseInt(hex[3] + hex[3], 16) === 255
+  return hex.length === 3 || hex.length === 6
+}
+
+function quadContainsPoint(quad, px, py) {
+  let sign = 0
+  for (let i = 0; i < 4; i++) {
+    const a = quad[i], b = quad[(i + 1) & 3]
+    const cross = (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0])
+    if (Math.abs(cross) <= 1e-4) continue
+    const s = cross > 0 ? 1 : -1
+    if (sign === 0) sign = s
+    else if (sign !== s) return false
+  }
+  return sign !== 0
+}
+
+function isOpaqueFullFrame(view, c, t) {
+  if (!c || c.enabled === false) return false
+  if ((c.blend ?? 'normal') !== 'normal') return false
+  if (c.key || c.matte || (c.masks && c.masks.length > 0)) return false
+  if (c.nodes?.list?.some(n => n?.type === 'key' || n?.type === 'blur' || n?.type === 'glow')) return false
+  const local = Math.max(0, t - c.start)
+  if (opacityAt(view, c, local) < 1 - 1e-4) return false
+  const fx = effectsOf(view, c, local)
+  if (fx.blur > 0.01 || fx.letterbox > 0) return false
+  let w = 0, h = 0
+  if (c.kind === 'color') {
+    if (!isOpaqueColor(c.color)) return false
+    w = view.width; h = view.height
+  } else if (c.kind === 'video') {
+    const a = view.assets?.[c.src]
+    if (!a || a.hasAlpha || a.proxy?.endsWith('.webm') || !(a.width > 0 && a.height > 0)) return false
+    const sar = Array.isArray(a.sar) && a.sar[0] > 0 && a.sar[1] > 0 ? a.sar[0] / a.sar[1] : 1
+    const sw = a.width * sar, sh = a.height
+    const fit = (c.fit === 'cover' ? Math.max : Math.min)(view.width / sw, view.height / sh)
+    w = sw * fit; h = sh * fit
+  } else if (c.kind === 'image') {
+    const a = view.assets?.[c.src]
+    if (!a || a.hasAlpha || !/\.(?:jpe?g)$/i.test(c.src ?? '') || !(a.width > 0 && a.height > 0)) return false
+    const fit = (c.fit === 'cover' ? Math.max : Math.min)(view.width / a.width, view.height / a.height)
+    w = a.width * fit; h = a.height * fit
+  } else return false
+  const crop = c.crop ?? {}
+  const cl = Math.max(0, Math.min(1, crop.l ?? 0)), cr = Math.max(0, Math.min(1, crop.r ?? 0))
+  const ct = Math.max(0, Math.min(1, crop.t ?? 0)), cb = Math.max(0, Math.min(1, crop.b ?? 0))
+  if (cl + cr >= 1 || ct + cb >= 1) return false
+  const x0 = (-0.5 + cl) * w, x1 = (0.5 - cr) * w, y0 = (-0.5 + ct) * h, y1 = (0.5 - cb) * h
+  const M = worldMatrix(view, c, Math.max(c.start, t))
+  const xf = (x, y) => [M[0] * x + M[2] * y + M[4], M[1] * x + M[3] * y + M[5]]
+  const quad = [xf(x0, y0), xf(x1, y0), xf(x1, y1), xf(x0, y1)]
+  return quadContainsPoint(quad, 0, 0) && quadContainsPoint(quad, view.width, 0) && quadContainsPoint(quad, view.width, view.height) && quadContainsPoint(quad, 0, view.height)
+}
+
+/** Top-down opaque-layer occlusion culling; preserves matte sources needed by surviving layers. */
+function cullOccludedLayers(view, entries, t) {
+  if (!entries || entries.length <= 1) return entries
+  const usedAsMatte = new Map()
+  entries.forEach((entry, i) => {
+    const c = entry.c
+    if (!c?.matte) return
+    const srcIdx = c.matte.source ? entries.findIndex(e => e.c?.id === c.matte.source) : i + 1
+    if (srcIdx >= 0 && entries[srcIdx]?.c) usedAsMatte.set(entries[srcIdx].c.id, i)
+  })
+  let occluderIdx = -1
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const c = entries[i].c
+    if (!c || c.kind === 'adjustment' || usedAsMatte.has(c.id)) continue
+    if (isOpaqueFullFrame(view, c, t)) { occluderIdx = i; break }
+  }
+  if (occluderIdx <= 0) return entries
+  const keepMatteIds = new Set()
+  for (let i = occluderIdx; i < entries.length; i++) {
+    const c = entries[i].c
+    if (!c?.matte) continue
+    const src = c.matte.source ? entries.find(e => e.c?.id === c.matte.source) : entries[i + 1]
+    if (src?.c) keepMatteIds.add(src.c.id)
+  }
+  return entries.filter((entry, i) => i >= occluderIdx || (entry.c && keepMatteIds.has(entry.c.id)))
+}
+
 /**
  * Every video frame the picture at time t needs, across nested compositions:
  * [{ key, url, srcTime, fps, clip }]. The player seeks these before an exact draw.
  */
 export function neededVideos(root, t, view = root, path = '', depth = 0, out = []) {
   if (depth > MAX_DEPTH) return out
-  for (const e of resolveTracks(view, t)) {
+  for (const e of cullOccludedLayers(view, resolveTracks(view, t), t)) {
     for (const [c, at] of [[e.c, e.c ? Math.max(e.c.start, t) : t], [e.a, t], [e.b, t]]) {
       if (!c) continue
       if (c.kind === 'video') out.push({ key: mediaKey(c, path), url: mediaUrl(root, c.src), srcTime: sourceTime(view, c, at), fps: root.assets[c.src]?.fps || view.fps, clip: c })
@@ -139,7 +225,7 @@ export function neededVideos(root, t, view = root, path = '', depth = 0, out = [
 /** Visible still URLs, including nested compositions, transition ends and matte tracks. */
 export function neededImages(root, t, view = root, depth = 0, out = new Set()) {
   if (depth > MAX_DEPTH) return out
-  for (const e of resolveTracks(view, t)) {
+  for (const e of cullOccludedLayers(view, resolveTracks(view, t), t)) {
     for (const c of [e.c, e.a, e.b]) {
       if (!c) continue
       if (c.kind === 'image') out.add(mediaUrl(root, c.src))
@@ -321,9 +407,12 @@ function sourceFor(ctx, view, c, t, path, depth) {
     // VideoFrames are not; ffprobe reports counterclockwise display rotation.
     const rotation = decoded ? decoded.rotation ?? -(root.assets[src]?.rotation ?? 0) : 0
     const source = orientSource(comp, { tex: entry.tex, w: iw, h: ih }, rotation, `${depth}:${key}`)
-    const fit = (c.fit === 'cover' ? Math.max : Math.min)(view.width / source.w, view.height / source.h)
+    const sar = root.assets[src]?.sar
+    const sarFactor = Array.isArray(sar) && sar[0] > 0 && sar[1] > 0 ? sar[0] / sar[1] : 1
+    const displayW = source.w * sarFactor
+    const fit = (c.fit === 'cover' ? Math.max : Math.min)(view.width / displayW, view.height / source.h)
 
-    return { source, w: source.w * fit, h: source.h * fit }
+    return { source, w: displayW * fit, h: source.h * fit }
   }
   if (c.kind === 'comp') {
     const k = root.comps?.[c.comp]
@@ -500,7 +589,7 @@ export function drawComposition(ctx, view, t, depth = 0, path = '') {
   const bg = depth > 0 && view.background && view.background !== 'transparent' ? hexToRgb(view.background) : null
   comp.clear(acc, bg ? [bg[0], bg[1], bg[2], 1] : [0, 0, 0, 0])
   const swap = () => ([acc, other] = [other, acc])
-  const entries = resolveTracks(view, t)
+  const entries = cullOccludedLayers(view, resolveTracks(view, t), t)
   const usedAsMatte = new Set()
   entries.forEach((entry, i) => {
     const c = entry.c
@@ -543,6 +632,13 @@ export function drawComposition(ctx, view, t, depth = 0, path = '') {
     if (entry.a) drawClip(ctx, view, layerA, entry.a, t, path, depth, null)
     else comp.clear(layerA)
     const blend = drawClip(ctx, view, layerB, entry.b, t, path, depth, null)
+    if (entry.type === 'blurDissolve') {
+      const blurR = Math.sin(Math.max(0, Math.min(1, entry.p)) * Math.PI) * 28
+      if (blurR > 0.25) {
+        if (entry.a) comp.postEffects(layerA, { blur: blurR }, rs)
+        if (blend) comp.postEffects(layerB, { blur: blurR }, rs)
+      }
+    }
     comp.clear(trans)
     comp.transition(layerA, layerB, trans, entry.type, entry.p)
     comp.blendOnto(acc, other, trans, blend ?? 'normal')

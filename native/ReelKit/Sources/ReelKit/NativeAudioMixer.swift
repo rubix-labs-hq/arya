@@ -21,7 +21,7 @@ public enum NativeAudioMixer {
         let from=graph["from"] as? Double ?? 0,to=graph["to"] as? Double ?? 0,rate=graph["rate"] as? Int ?? 48000
         guard from.isFinite,to.isFinite,from>=0,from<=86_400,to>from,(8000...192000).contains(rate),to-from<=3600,ceil((to-from)*Double(rate))<=172_800_000 else { throw ReelBackend.APIError("The native offline audio range must be non-empty and under one hour.") }
         try validateAutomation(graph)
-        var ranges:[String:(Double,Double)]=[:],depth=0,effectBytes=0.0
+        var rawSpans:[String:[(Double,Double)]]=[:],depth=0,effectBytes=0.0
         let frames = ceil((to-from)*Double(rate))
         func effects(_ list:[[String:Any]]) {
             for effect in list { effectBytes = max(effectBytes, NativeAudioAutomation.workingBytes(effect: effect, frames: frames, rate: rate)) }
@@ -31,7 +31,7 @@ public enum NativeAudioMixer {
             depth=max(depth,level)
             for bus in buses { effects(bus["chain"] as? [[String:Any]] ?? []); for item in bus["items"] as? [[String:Any]] ?? [] {
                 effects(item["chain"] as? [[String:Any]] ?? [])
-                if let src=item["src"] as? String { let (a,b)=sourceSpan(item,from:from,to:to,rate:rate),old=ranges[src]; ranges[src]=(min(old?.0 ?? a,a),max(old?.1 ?? b,b)) }
+                if let src=item["src"] as? String { rawSpans[src, default: []].append(sourceSpan(item,from:from,to:to,rate:rate)) }
                 try walk(item["buses"] as? [[String:Any]] ?? [],level:level+1)
             } }
         }
@@ -39,10 +39,26 @@ public enum NativeAudioMixer {
         let master = graph["master"] as? [String:Any] ?? [:]
         effects(master["chain"] as? [[String:Any]] ?? [])
         if let limiter = master["limiter"] as? [String:Any] { effects([limiter]) }
-        let sourceFrames=ranges.values.reduce(0.0) { $0+($1.1-$1.0)*Double(rate) }
+        let sourceFrames = rawSpans.values.reduce(0.0) { total, spans in
+            total + Self.coalesceSpans(spans).reduce(0.0) { $0 + ($1.1 - $1.0) * Double(rate) }
+        }
         let estimate=(frames*Double(5+2*depth)*8+sourceFrames*8+effectBytes)*1.25 + Double(additionalBytes)
         guard estimate.isFinite, estimate >= 0, estimate < Double(UInt64.max) else { throw ReelBackend.APIError("The audio working set exceeds its supported size.") }
         return UInt64(ceil(estimate))
+    }
+
+    /// Coalesces nearby source spans separated by at most `gap` seconds while keeping far-apart cuts disjoint.
+    static func coalesceSpans(_ spans: [(Double, Double)], gap: Double = 2.0) -> [(Double, Double)] {
+        let sorted = spans.sorted { $0.0 < $1.0 }
+        var merged: [(Double, Double)] = []
+        for span in sorted {
+            if let last = merged.last, span.0 <= last.1 + gap {
+                merged[merged.count - 1] = (last.0, max(last.1, span.1))
+            } else {
+                merged.append(span)
+            }
+        }
+        return merged
     }
 
     /// The source seconds a leaf reads, padded for interpolation. A reversed leaf reads backwards from `sourceIn`.
@@ -97,29 +113,37 @@ public enum NativeAudioMixer {
         let rawCount = ceil((to - from) * Double(rate))
         guard rawCount.isFinite, rawCount >= 1, rawCount <= 172_800_000 else { throw ReelBackend.APIError("The offline audio mix range must be under one hour.") }
         let count = Int(rawCount)
-        var sources: [String: NativeAudioProcessing.PCM] = [:]
-        func collect(_ buses: [[String: Any]], into out: inout [String: (Double, Double)]) {
+        // Coalesce nearby cuts of the same source (gap < 2 s) while keeping far-apart cuts as
+        // disjoint decoded spans so two short cuts 15 minutes apart never decode 15 minutes of PCM.
+        let spanCoalesceGap = 2.0
+        func collect(_ buses: [[String: Any]], into out: inout [String: [(Double, Double)]]) {
             for bus in buses { for item in bus["items"] as? [[String: Any]] ?? [] {
                 if let src = item["src"] as? String {
-                    let (begin,end)=sourceSpan(item,from:from,to:to,rate:rate), old=out[src]
-                    out[src]=(min(old?.0 ?? begin,begin),max(old?.1 ?? end,end))
+                    let span = sourceSpan(item, from: from, to: to, rate: rate)
+                    out[src, default: []].append(span)
                 }
-                collect(item["buses"] as? [[String: Any]] ?? [],into:&out)
+                collect(item["buses"] as? [[String: Any]] ?? [], into: &out)
             } }
         }
         let buses = graph["buses"] as? [[String: Any]] ?? []
         let meterBudget = meterRange != nil && (try? validate(plan: plan, additionalBytes: UInt64(ReelAudioBusMeters.maximumBytes))) != nil
-        var ranges:[String:(Double,Double)]=[:]
-        collect(buses,into:&ranges)
-        for (src,range) in ranges {
-            let audio = try await NativeAudioProcessing.decode(folder.resolve(src), rate: rate, from: range.0, duration: range.1-range.0, emptyPastEnd: true)
-            sources[src] = audio
+        var rawSpans: [String: [(Double, Double)]] = [:]
+        collect(buses, into: &rawSpans)
+        var decodedSlices: [String: [DecodedSourceSlice]] = [:]
+        for (src, spans) in rawSpans {
+            let merged = Self.coalesceSpans(spans, gap: spanCoalesceGap)
+            var slices: [DecodedSourceSlice] = []
+            for range in merged {
+                let audio = try await NativeAudioProcessing.decode(folder.resolve(src), rate: rate, from: range.0, duration: range.1 - range.0, emptyPastEnd: true)
+                slices.append(DecodedSourceSlice(offset: range.0, end: range.1, pcm: audio))
+            }
+            decodedSlices[src] = slices
         }
-        let decoded = sources
+        let finalSlices = decodedSlices
         let processing = Task.detached {
             try Task.checkCancellation()
             let collector = AudioBusMeterCollector(tracks: buses.map { $0["id"] as? String ?? "" }, count: count, rate: rate, range: meterRange, budget: meterBudget)
-            let context = MixContext(from: from, count: count, rate: rate, sources: decoded, sourceOffsets: ranges.mapValues { $0.0 })
+            let context = MixContext(from: from, count: count, rate: rate, sourceSlices: finalSlices)
             var mixed = try context.buses(buses, meters: collector)
             let master = graph["master"] as? [String: Any] ?? [:]
             try context.effects(&mixed, master["chain"] as? [[String: Any]] ?? [])
@@ -193,11 +217,38 @@ private struct MixCurve {
     }
 }
 
+private struct DecodedSourceSlice: Sendable {
+    let offset: Double
+    let end: Double
+    let pcm: NativeAudioProcessing.PCM
+}
+
 private struct MixContext {
-    let from: Double, count: Int, rate: Int, sources: [String: NativeAudioProcessing.PCM]
-    let sourceOffsets: [String: Double]
+    let from: Double, count: Int, rate: Int, sourceSlices: [String: [DecodedSourceSlice]]
     func zero() -> [[Float]] { [[Float](repeating: 0, count: count), [Float](repeating: 0, count: count)] }
     func time(_ i: Int) -> Double { from + Double(i)/Double(rate) }
+
+    /// Windowed-sinc anti-aliased sample lookup for speed-up (> 1x) so high frequencies do not fold back into audible aliasing.
+    private static func sincSample(_ data: [Float], at p: Double, absSpeed: Double) -> Float {
+        let cutoff = min(1.0, 1.0 / absSpeed)
+        let radius = 4
+        let center = Int(floor(p))
+        var acc = 0.0
+        var weightSum = 0.0
+        for tap in (center - radius + 1)...(center + radius) {
+            guard tap >= 0, tap < data.count else { continue }
+            let dx = p - Double(tap)
+            let u = dx / Double(radius)
+            guard abs(u) < 1.0 else { continue }
+            let window = 0.5 * (1.0 + cos(Double.pi * u))
+            let x = Double.pi * cutoff * dx
+            let sinc = abs(x) < 1e-9 ? 1.0 : sin(x) / x
+            let w = sinc * window
+            acc += Double(data[tap]) * w
+            weightSum += w
+        }
+        return weightSum > 1e-9 ? Float(acc / weightSum) : data[max(0, min(data.count - 1, center))]
+    }
 
     func buses(_ input: [[String: Any]], meters: AudioBusMeterCollector? = nil) throws -> [[Float]] {
         var output = zero()
@@ -209,18 +260,26 @@ private struct MixContext {
                 if item["kind"] as? String == "comp" { signal = try buses(item["buses"] as? [[String: Any]] ?? []) }
                 else {
                     signal = zero()
-                    guard let src = item["src"] as? String, let source = sources[src] else { continue }
+                    guard let src = item["src"] as? String, let slices = sourceSlices[src] else { continue }
                     let start = item["from"] as? Double ?? from, end = item["to"] as? Double ?? from
                     // A reversed leaf starts at its latest source second and reads backwards.
                     let sourceIn = item["sourceIn"] as? Double ?? 0, speed = (item["speed"] as? Double ?? 1) * (item["reverse"] as? Bool == true ? -1 : 1)
-                    guard source.count > 0, start.isFinite, end.isFinite, sourceIn.isFinite, speed.isFinite else { continue }
+                    guard start.isFinite, end.isFinite, sourceIn.isFinite, speed.isFinite else { continue }
+                    let spanA = max(0.0, min(sourceIn, sourceIn + (end - start) * speed))
+                    let spanB = max(spanA, max(sourceIn, sourceIn + (end - start) * speed))
+                    guard let slice = slices.first(where: { $0.offset <= spanA + 1e-4 && $0.end >= spanB - 1e-4 }) ?? slices.first else { continue }
+                    let source = slice.pcm
+                    let sliceOffset = slice.offset
+                    guard source.count > 0 else { continue }
                     let rawA = ceil((start - from) * Double(rate))
                     let rawB = ceil((end - from) * Double(rate))
                     let a = Int(min(Double(count), max(0.0, rawA.isFinite ? rawA : 0.0)))
                     let b = Int(min(Double(count), max(0.0, rawB.isFinite ? rawB : 0.0)))
+                    let absSpeed = abs(speed)
+                    let antiAlias = absSpeed > 1.05
                     if b > a { for i in a..<b {
                         if i % 8192 == 0 { try Task.checkCancellation() }
-                        let p = (sourceIn - (sourceOffsets[src] ?? 0) + (time(i) - start) * speed) * Double(rate)
+                        let p = (sourceIn - sliceOffset + (time(i) - start) * speed) * Double(rate)
                         guard p.isFinite, p >= 0, p <= Double(source.count) else { continue }
                         if p == Double(source.count) {
                             guard speed < 0 else { continue }
@@ -228,8 +287,12 @@ private struct MixContext {
                             for ch in 0..<2 { let data = source.channels[min(ch, source.channels.count - 1)]; signal[ch][i] = data[last] }
                             continue
                         }
-                        let k = min(source.count - 1, Int(floor(p))), f = Float(p - Double(k))
-                        for ch in 0..<2 { let data = source.channels[min(ch, source.channels.count - 1)]; signal[ch][i] = data[k] + (data[min(k + 1, data.count - 1)] - data[k]) * f }
+                        if antiAlias {
+                            for ch in 0..<2 { let data = source.channels[min(ch, source.channels.count - 1)]; signal[ch][i] = Self.sincSample(data, at: p, absSpeed: absSpeed) }
+                        } else {
+                            let k = min(source.count - 1, Int(floor(p))), f = Float(p - Double(k))
+                            for ch in 0..<2 { let data = source.channels[min(ch, source.channels.count - 1)]; signal[ch][i] = data[k] + (data[min(k + 1, data.count - 1)] - data[k]) * f }
+                        }
                     } }
                 }
                 try effects(&signal, item["chain"] as? [[String: Any]] ?? [])

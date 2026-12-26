@@ -142,6 +142,11 @@ function MasterStrip({ p, editing, onEdit }) {
   const vol = Number(m.volume) || 0
   const lim = m.limiter ?? {}
   const limOn = Boolean(m.limiter) && lim.enabled !== false
+  const mon = typeof audio?.getMonitor === 'function' ? audio.getMonitor() : { volumeDb: 0, muted: false, dim: false }
+  const updateMon = patch => {
+    if (typeof audio?.setMonitor === 'function') audio.setMonitor(patch)
+    set({ monitorVersion: (store.monitorVersion ?? 0) + 1 })
+  }
   const preview = v => { if (store.previewShown) return; set({ project: applyOps(store.project, [{ op: 'project', set: { master: { volume: v } } }]).project }) }
 
   return html`
@@ -157,6 +162,10 @@ function MasterStrip({ p, editing, onEdit }) {
       </div>
       <${LoudnessMini} />
       <div class="strip-db">${vol > 0 ? '+' : ''}${vol.toFixed(1)} dB</div>
+      <div class="strip-btns">
+        <button aria-label="Monitor dim" aria-pressed=${!!mon.dim} class=${mon.dim ? 'on' : ''} title="Dim monitoring by 20 dB (does not change export loudness)" onClick=${() => updateMon({ dim: !mon.dim })}>Dim</button>
+        <button aria-label="Monitor mute" aria-pressed=${!!mon.muted} class=${mon.muted ? 'on mute' : ''} title="Mute monitoring output (does not change export loudness)" onClick=${() => updateMon({ muted: !mon.muted })}>M</button>
+      </div>
       <button aria-label="Master limiter" aria-pressed=${limOn} class=${limOn ? 'on' : ''} title="Brickwall true-peak limiter on the master" onClick=${() => edit({ op: 'project', set: { master: { limiter: { ...lim, enabled: !limOn, ceiling: lim.ceiling ?? -1 } } } })}>Limiter</button>
     </div>
   `

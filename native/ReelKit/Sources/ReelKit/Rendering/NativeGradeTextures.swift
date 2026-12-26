@@ -69,7 +69,7 @@ extension ReelMetalRenderer {
                 bytes[i * 4 + ch] = UInt8(Int(clamped))
             }
         }
-        let out = try texture(256, 1, format: .rgba8Unorm)
+        let out = try texture(256, 1, format: .rgba8Unorm, pooled: false)
         bytes.withUnsafeBytes { out.replace(region: MTLRegionMake2D(0, 0, 256, 1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 1024) }
         if curveCache.count >= 32 { curveCache.removeAll() }
         curveCache[key] = out

@@ -435,22 +435,70 @@ function automate(env, item, built, down) {
   for (const pr of moving) for (const [ap, f] of pr.param) ap.linearRampToValueAtTime(f(pr.value(endL)), endAt)
 }
 
+const MAX_BUFFER_BYTES = 256 * 1024 * 1024 // 256 MB decoded AudioBuffer LRU budget
+
 export class AudioEngine {
   constructor() {
     this.ctx = null
-    this.buffers = new Map() // key → Promise<AudioBuffer>
+    this.buffers = new Map() // key → Promise<AudioBuffer> (insertion order = LRU)
+    this.bufferBytes = new Map() // key → estimated PCM bytes
+    this.totalBufferBytes = 0
     this.previewRetryMs = 5000
     this.live = null
     this.meters = new Map() // track id → analyser (peak/RMS)
     this.trackPeaks = new Map() // track id → { truePeak [l, r], samplePeak [l, r], hold [l, r] } (dBTP via TruePeak)
     this.loudness = null // master { momentary, shortTerm, integrated, lra, truePeak, truePeakMax }
     this.master = null
+    this.monitorGain = null
+    this.monitorState = { volumeDb: 0, muted: false, dim: false }
+  }
+
+  _applyMonitorGain() {
+    if (!this.monitorGain || !this.ctx) return
+    const { volumeDb, muted, dim } = this.monitorState
+    const effectiveDb = muted ? -Infinity : (Number.isFinite(volumeDb) ? Math.max(-60, Math.min(12, volumeDb)) : 0) + (dim ? -20 : 0)
+    const gain = Number.isFinite(effectiveDb) ? Math.pow(10, effectiveDb / 20) : 0
+    this.monitorGain.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.008)
+  }
+
+  /** Adjusts monitoring-only output gain (after master metering; never affects exported loudness). */
+  setMonitor(next = {}) {
+    if (Object.hasOwn(next, 'volumeDb') && Number.isFinite(next.volumeDb)) this.monitorState.volumeDb = Math.max(-60, Math.min(12, next.volumeDb))
+    if (Object.hasOwn(next, 'muted')) this.monitorState.muted = Boolean(next.muted)
+    if (Object.hasOwn(next, 'dim')) this.monitorState.dim = Boolean(next.dim)
+    this._applyMonitorGain()
+    return this.getMonitor()
+  }
+
+  getMonitor() {
+    return { ...this.monitorState }
+  }
+
+  _recordBufferSize(key, buffer) {
+    if (!buffer || !this.buffers.has(key)) return
+    const bytes = (buffer.length || 0) * Math.max(1, buffer.numberOfChannels || 1) * 4
+    const prev = this.bufferBytes.get(key) ?? 0
+    this.totalBufferBytes += bytes - prev
+    this.bufferBytes.set(key, bytes)
+    while (this.totalBufferBytes > MAX_BUFFER_BYTES && this.buffers.size > 4) {
+      let evicted = false
+      for (const oldKey of this.buffers.keys()) {
+        if (oldKey === key || oldKey.includes('|export=')) continue
+        this.buffers.delete(oldKey)
+        this.totalBufferBytes -= this.bufferBytes.get(oldKey) ?? 0
+        this.bufferBytes.delete(oldKey)
+        evicted = true
+        break
+      }
+      if (!evicted) break
+    }
   }
 
   context() {
     if (!this.ctx) {
       this.ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' })
       this.master = this.ctx.createGain()
+      this.monitorGain = this.ctx.createGain()
       this.masterAnalyser = this.ctx.createAnalyser()
       this.masterAnalyser.fftSize = 2048
       this.splitter = this.ctx.createChannelSplitter(2)
@@ -461,21 +509,23 @@ export class AudioEngine {
       this.master.connect(this.splitter)
       this.splitter.connect(this.masterL, 0)
       this.splitter.connect(this.masterR, 1)
-      this.master.connect(this.ctx.destination)
+      this.master.connect(this.monitorGain)
+      this.monitorGain.connect(this.ctx.destination)
+      this._applyMonitorGain()
     }
 
     return this.ctx
   }
 
-  /** Loads the worklets into the live context and puts the loudness meter after the master. */
+  /** Loads the worklets into the live context and puts the loudness meter after the master (before monitor gain). */
   ready() {
     const ctx = this.context()
     this.readyPromise ??= loadWorklets(ctx).then(ok => {
       if (!ok) return false
       const meter = new AudioWorkletNode(ctx, 'reel-meter', { outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', processorOptions: { loudness: true } })
       meter.port.onmessage = e => (this.loudness = e.data)
-      this.master.disconnect(ctx.destination)
-      this.master.connect(meter).connect(ctx.destination)
+      this.master.disconnect(this.monitorGain)
+      this.master.connect(meter).connect(this.monitorGain)
       this.masterMeter = meter
 
       return true
@@ -508,18 +558,34 @@ export class AudioEngine {
     const revision = p.__aryaExportSourceRevision
     const localKey = host.kind === 'browser-local' ? `${host.browser.root()}|${host.browser.generation}|${sourceKey}` : sourceKey
     const key = revision ? `${localKey}|export=${revision}` : localKey
-    if (!this.buffers.has(key)) {
+    if (this.buffers.has(key)) {
+      // Touch LRU order on cache hit.
+      const hit = this.buffers.get(key)
+      this.buffers.delete(key)
+      this.buffers.set(key, hit)
+    } else {
       const ctx = this.context()
       const url = `/api/audio?src=${encodeURIComponent(c.src)}&in=${from}&dur=${dur}${processingJob ? `&processingJob=${encodeURIComponent(processingJob)}` : ''}${revision ? `&sourceRevision=${encodeURIComponent(revision)}` : ''}`
       const pending = (host.kind === 'browser-local' ? host.audioBuffer(c.src, from, dur, ctx, signal, revision) : fetch(url, { signal })
         .then(r => { signal?.throwIfAborted(); return r.ok ? r.arrayBuffer() : Promise.reject(new Error(`audio ${r.status}`)) })
         .then(b => { signal?.throwIfAborted(); return ctx.decodeAudioData(b) }))
-        .then(buffer => { signal?.throwIfAborted(); return buffer })
+        .then(buffer => { signal?.throwIfAborted(); this._recordBufferSize(key, buffer); return buffer })
         .catch(error => {
-          if (host.kind === 'browser-local' || signal?.aborted || processingJob) { this.buffers.delete(key); throw error }
+          if (host.kind === 'browser-local' || signal?.aborted || processingJob) {
+            this.buffers.delete(key)
+            this.totalBufferBytes -= this.bufferBytes.get(key) ?? 0
+            this.bufferBytes.delete(key)
+            throw error
+          }
           // Preview plays this attempt without the clip's sound. A later load retries, since
           // the server answers 429 while busy and the clip must not stay silent all session.
-          setTimeout(() => { if (this.buffers.get(key) === pending) this.buffers.delete(key) }, this.previewRetryMs)
+          setTimeout(() => {
+            if (this.buffers.get(key) === pending) {
+              this.buffers.delete(key)
+              this.totalBufferBytes -= this.bufferBytes.get(key) ?? 0
+              this.bufferBytes.delete(key)
+            }
+          }, this.previewRetryMs)
           return null
         })
       this.buffers.set(key, pending)

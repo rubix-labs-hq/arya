@@ -229,8 +229,7 @@ extension ReelMetalRenderer {
 
     func hdrVideo(_ src: String, url: URL, time: Double, maximum: Int, sampling: NativeSourceSampling? = nil) async throws -> MTLTexture {
         let key = mediaCacheKey(src, url: url)
-        let decoder: NativeHDRDecoder
-        if let cached = hdrDecoders[key] { decoder = cached } else { decoder = try await NativeHDRDecoder.make(url: url); if hdrDecoders.count >= 4 { hdrDecoders.removeAll() }; hdrDecoders[key] = decoder }
+        let decoder = try await acquireHDRDecoder(key: key, url: url, time: time)
         var image = try decoder.image(at: time)
         let requested = try sampling?.maximum(sourceWidth: image.extent.width, sourceHeight: image.extent.height, baseline: maximum) ?? maximum
         let scale = min(1, Double(requested) / max(image.extent.width, image.extent.height))

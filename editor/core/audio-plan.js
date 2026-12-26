@@ -97,3 +97,38 @@ export function audioPlan(p, from = 0, to = duration(p)) {
     master: { chain: effects(master.fx), gain: finiteDbGain(master.volume), limiter: master.limiter ? { type: 'limiter', params: fxParams(master.limiter), curves: {} } : null },
   }
 }
+
+/**
+ * Deterministic signature of all audio-affecting project fields so playback can skip tearing down
+ * and restarting Web Audio when a live edit only modifies video/color/title/non-audio properties.
+ */
+export function audioPlanSignature(p) {
+  if (!p) return ''
+  const audioAnim = obj => {
+    if (!obj) return null
+    const out = {}
+    let any = false
+    for (const key of Object.keys(obj).sort()) {
+      if (key === 'volume' || key === 'pan' || key.startsWith('fx.')) { out[key] = obj[key]; any = true }
+    }
+    return any ? out : null
+  }
+  const snapScope = (view, depth = 0) => {
+    if (!view || depth > 8) return null
+    return (view.tracks ?? []).filter(t => t.kind !== 'caption').map(t => ({
+      id: t.id, kind: t.kind, muted: Boolean(t.muted), solo: Boolean(t.solo),
+      volume: t.volume ?? 0, pan: t.pan ?? 0, fx: t.fx ?? null,
+      clips: (t.clips ?? []).filter(c => c.enabled !== false && !c.mute && (t.kind === 'audio' || c.kind === 'comp' || hasAudio(view, c))).map(c => ({
+        id: c.id, kind: c.kind, src: c.src ?? null, comp: c.comp ?? null,
+        compDuration: c.kind === 'comp' ? (p.comps?.[c.comp]?.duration ?? null) : null,
+        start: c.start, dur: c.dur, in: c.in ?? 0, speed: c.speed ?? 1, reverse: Boolean(c.reverse),
+        volume: c.volume ?? 0, pan: c.pan ?? 0, fadeIn: c.fadeIn ?? 0, fadeOut: c.fadeOut ?? 0,
+        eq: c.eq ?? null, fx: c.fx ?? null, audioAngle: c.audioAngle ?? null,
+        angles: c.kind === 'multicam' ? c.angles : null,
+        anim: audioAnim(c.anim), expr: audioAnim(c.expr),
+        nested: c.kind === 'comp' && p.comps?.[c.comp] ? snapScope(compView(p, c.comp), depth + 1) : null,
+      })),
+    }))
+  }
+  return JSON.stringify({ master: p.master ?? null, compId: p.compId ?? null, scopes: snapScope(p) })
+}
