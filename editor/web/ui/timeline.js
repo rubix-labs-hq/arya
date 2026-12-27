@@ -6,7 +6,7 @@ import { h } from 'preact'
 import { host } from '../host.js'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import htm from 'htm'
-import { applyOps, clipEnd, duration, hasAudio, snapToFrame, timecode, MARKER_COLORS } from '/core/project.js'
+import { applyOps, canJoin, clipEnd, duration, hasAudio, snapToFrame, timecode, MARKER_COLORS } from '/core/project.js'
 import { addRef, api, edit, onTime, set, store, subscribe, time, toast, useStore, useTime, viewProject } from './store.js'
 import { magneticOps, mediaDropAudioTrack, mediaDropPosition, primaryTrack } from './magnetic.js'
 import { player } from './engine-host.js'
@@ -1143,14 +1143,8 @@ export function clipMenu(p, hit, t) {
     if (c.kind === 'comp') items.push({ label: 'Open composition', hint: 'double-click', run: () => openComposition(c.comp) })
     const hostTrack = p.tracks.find(tt => tt.clips.some(x => x.id === c.id))
     const nextClip = hostTrack ? hostTrack.clips[hostTrack.clips.findIndex(x => x.id === c.id) + 1] : null
-    const joinableKind = nextClip && nextClip.kind === c.kind && (
-      (c.kind === 'comp' && Boolean(c.comp) && c.comp === nextClip.comp) ||
-      (['video', 'audio', 'image'].includes(c.kind) && Boolean(c.src) && c.src === nextClip.src)
-    )
-    if (joinableKind && c.freeze === undefined && nextClip.freeze === undefined && Math.abs((c.speed ?? 1) - (nextClip.speed ?? 1)) < 1e-6 && Boolean(c.reverse) === Boolean(nextClip.reverse) && Math.abs(clipEnd(c) - nextClip.start) <= Math.max(1.5 / p.fps, 1e-3)) {
-      const sp = c.speed ?? 1
-      const contiguous = c.kind === 'image' || Math.abs((c.reverse ? (nextClip.in ?? 0) + nextClip.dur * sp - (c.in ?? 0) : (c.in ?? 0) + c.dur * sp - (nextClip.in ?? 0))) <= Math.max(1.5 / p.fps, 1e-3) * sp + 1e-3
-      if (contiguous) items.push({ label: 'Join with next clip', run: () => edit({ op: 'join', id: c.id, nextId: nextClip.id, ...(store.linked ? {} : { unlinked: true }) }) })
+    if (nextClip && canJoin(p, hostTrack, c, nextClip, !store.linked)) {
+      items.push({ label: 'Join with next clip', run: () => edit({ op: 'join', id: c.id, nextId: nextClip.id, ...(store.linked ? {} : { unlinked: true }) }) })
     }
     if (unlockedIds.length) items.push({ label: unlockedIds.length > 1 ? `Precompose ${unlockedIds.length} clips…` : 'Precompose…', run: () => { const name = prompt('Composition name', 'Precomp'); if (name) edit({ op: 'precompose', ids: unlockedIds, name }) } })
     if (unlockedIds.length >= 2) items.push({ label: 'Link selected clips', run: () => edit({ op: 'link', ids: unlockedIds }) })

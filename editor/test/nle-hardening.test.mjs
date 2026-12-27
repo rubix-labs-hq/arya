@@ -263,3 +263,78 @@ test('audioPlanSignature is invariant to visual-only edits and changes on audio 
   const louder = applyOps(titled, [{ op: 'update', id: 'c1a', set: { volume: 3 } }]).project
   assert.notEqual(audioPlanSignature(louder), sig0, 'volume edit must change audio signature')
 })
+
+function splitMedia() {
+  return applyOps(mediaProject(), [
+    { op: 'add_clip', src: 'media/a.mp4', track: 'V1', start: 0, dur: 6 },
+    { op: 'blade', at: 3 },
+  ]).project
+}
+
+test('native selection joins in timeline order, preserving outer fades and animation', () => {
+  const p = splitMedia()
+  const [a, b] = p.tracks[0].clips
+  a.fadeIn = 0.3
+  b.fadeOut = 0.5
+  a.anim = { x: [[1, 10], [5, 30]] }
+  b.anim = { x: [[-2, 10], [2, 30]] }
+  const joined = applyOps(p, [{ op: 'join', ids: [b.id, a.id] }]).project
+  assert.deepEqual(joined.tracks[0].clips, [{ ...a, dur: 6, fadeOut: 0.5 }])
+  assert.equal(joined.tracks[3].clips.length, 1)
+  assert.throws(() => applyOps(p, [{ op: 'join', ids: [a.id, a.id] }]))
+  assert.throws(() => applyOps(p, [{ op: 'join', ids: [a.id, p.tracks[3].clips[1].id] }]))
+})
+
+test('join never swallows a frame, a source slip, or a separate edit', () => {
+  for (const patch of [{ start: 3 + 1 / 30 }, { start: 3 - 1 / 30 }, { in: 3 + 1 / 30 },
+    { opacity: 0.2 }, { transitionIn: { type: 'gammaCross', dur: 1 } }, { anim: { x: [[1, 50]] } }]) {
+    const p = splitMedia()
+    Object.assign(p.tracks[0].clips[1], patch)
+    assert.throws(() => applyOps(p, [{ op: 'join', id: 'c1' }]), undefined, JSON.stringify(patch))
+  }
+})
+
+test('linked join checks the entire edit before consuming audio or video', () => {
+  for (const change of [t => { t.locked = true }, t => { t.clips[1].volume = 0.1 }, t => { t.clips[1].in++ }]) {
+    const p = splitMedia()
+    change(p.tracks[3])
+    assert.throws(() => applyOps(p, [{ op: 'join', id: 'c1' }]))
+    const solo = applyOps(p, [{ op: 'join', id: 'c1', unlinked: true }]).project
+    assert.equal(solo.tracks[0].clips.length, 1)
+    assert.equal(solo.tracks[3].clips.length, 2)
+  }
+})
+
+test('a track spacer stops linked audio at the next stationary clip', () => {
+  const p = applyOps(mediaProject(), [
+    { op: 'add_clip', src: 'media/a.mp4', track: 'V1', start: 1, dur: 3 },
+    { op: 'add_clip', src: 'media/b.mp4', track: 'V2', start: 5, dur: 2 },
+  ]).project
+  const moved = applyOps(p, [{ op: 'shift_from', tracks: ['V1'], at: 1, delta: 10 }]).project
+  assert.equal(moved.tracks[0].clips[0].start, 2)
+  assert.deepEqual(moved.tracks[3].clips.map(c => c.start), [2, 5])
+})
+
+test('new split groups cannot attach themselves to an imported link with the same name', () => {
+  const p = splitMedia()
+  for (const t of [p.tracks[0], p.tracks[3]]) t.clips[0].link = 'Lc4'
+  const cut = applyOps(p, [{ op: 'blade', at: 4 }]).project
+  const [first, , tail] = cut.tracks[0].clips
+  assert.notEqual(first.link, tail.link)
+  assert.equal(tail.link, cut.tracks[3].clips[2].link)
+  assert.throws(() => applyOps(p, [{ op: 'link', ids: ['c1', 'c1'] }]))
+})
+
+test('insert and overwrite reserve separate groups for incoming media and split tails', () => {
+  const p = splitMedia()
+  for (const t of [p.tracks[0], p.tracks[3]]) {
+    t.clips[0].link = 'Lc4'
+    t.clips[1].link = 'Lc5'
+  }
+  for (const op of ['insert', 'overwrite']) {
+    const out = applyOps(p, [{ op, src: 'media/b.mp4', track: 'V1', start: 1, dur: 1 }]).project
+    const links = t => out.tracks[t].clips.map(c => c.link)
+    assert.equal(new Set(links(0)).size, 4, op)
+    assert.deepEqual(links(0), links(3), op)
+  }
+})
