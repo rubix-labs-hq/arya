@@ -15,53 +15,24 @@ struct NativeWhatsNewRelease {
     let highlights: [NativeWhatsNewHighlight]
 
     static var current: NativeWhatsNewRelease {
-        let bundleVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.6.0"
+        let bundleVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.6.1"
+        var highlights = [
+            NativeWhatsNewHighlight(id: "scissors", icon: "scissors", title: "Rejoin a cut", summary: "Select two adjacent pieces of the same shot to join them. Arya keeps the outer fades and checks that both pieces still match."),
+            NativeWhatsNewHighlight(id: "checkmark.shield", icon: "checkmark.shield", title: "Keep edits intact", summary: "If joining would erase a transition, change a grade or skip a frame, Arya leaves the cut in place."),
+            NativeWhatsNewHighlight(id: "waveform", icon: "waveform", title: "Keep audio in sync", summary: "When you shift a track, linked audio stops at the next clip so the picture and sound stay together."),
+            NativeWhatsNewHighlight(id: "link", icon: "link", title: "Keep clip groups separate", summary: "Splitting or inserting footage in imported projects no longer links it to unrelated clips."),
+        ]
         #if ARYA_DIRECT_DISTRIBUTION
-        let updatesHighlight = NativeWhatsNewHighlight(
-            id: "updates",
-            icon: "arrow.down.circle",
-            title: "Automatic verified updates",
-            summary: "Arya for Mac now checks for signed, notarized releases automatically, shows what changed, and verifies each download's SHA-256 checksum before opening the installer."
-        )
-        #else
-        let updatesHighlight = NativeWhatsNewHighlight(
-            id: "updates",
-            icon: "sparkles",
-            title: "Release notes at a glance",
-            summary: "After each App Store update, Arya shows a quick summary of new editing tools and improvements. Open What's New anytime from Help or the menu."
-        )
+        highlights.append(NativeWhatsNewHighlight(
+            id: "updates", icon: "arrow.down.circle", title: "Update when you quit",
+            summary: "From this version on, Arya can install verified updates when you quit. Manage automatic updates in Settings."
+        ))
         #endif
         return NativeWhatsNewRelease(
             version: bundleVersion,
-            headline: "Smoother playback, sharper editing tools, and reliable exports",
-            summary: "Arya \(bundleVersion) brings new transitions, faster timeline cleanup, independent speaker monitoring, and safer exports.",
-            highlights: [
-                NativeWhatsNewHighlight(
-                    id: "transitions-color",
-                    icon: "circle.lefthalf.filled",
-                    title: "Gamma Cross, Blur Dissolve, and color accuracy",
-                    summary: "Use Gamma Cross for natural brightness blends and Blur Dissolve for soft transitions. Anamorphic footage frames cleanly with proper pixel aspect ratios, and exports preserve Rec.709 and Rec.2020 color tags."
-                ),
-                NativeWhatsNewHighlight(
-                    id: "timeline",
-                    icon: "timeline.selection",
-                    title: "Faster timeline cleanup",
-                    summary: "Link selected clips, join adjacent cuts from the same source, and close gaps right from the clip menu, backed by tighter frame-accurate snapping and automatic project checks."
-                ),
-                NativeWhatsNewHighlight(
-                    id: "audio",
-                    icon: "speaker.wave.2",
-                    title: "Independent audio monitoring",
-                    summary: "Dim monitoring by 20 dB or mute speakers in the Audio mixer without changing your export mix or peak meters, alongside cleaner pitch-shifted and retimed sound."
-                ),
-                NativeWhatsNewHighlight(
-                    id: "deliver",
-                    icon: "square.and.arrow.up",
-                    title: "Export estimates and YouTube chapters",
-                    summary: "Preview estimated output file sizes before rendering, check available disk space ahead of long exports, and copy YouTube-ready chapter timestamps from your timeline markers."
-                ),
-                updatesHighlight,
-            ]
+            headline: "Safer cuts and better audio sync",
+            summary: "Clean up your timeline without losing the details of your edit.",
+            highlights: highlights
         )
     }
 }

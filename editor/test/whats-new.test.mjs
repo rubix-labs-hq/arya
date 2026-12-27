@@ -35,3 +35,14 @@ test('What’s New shows only after upgrading from an earlier recorded version',
     assert.ok(!item.title.includes('—') && !item.summary.includes('—'))
   }
 })
+
+test('the hosted update feed matches the editor build and upgrade notes', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const read = async path => JSON.parse(await readFile(new URL(path, import.meta.url), 'utf8'))
+  const feed = await read('../../site/config.json')
+  const pkg = await read('../package.json')
+  assert.equal(feed.editorVersion, pkg.version)
+  assert.equal(WHATS_NEW.version, pkg.version)
+  assert.equal(feed.editorWhatsNew.headline, WHATS_NEW.headline)
+  assert.equal(evaluateWhatsNewUpgrade(memoryStorage({ [WHATS_NEW_STORAGE_KEY]: '1.6.0' })), true)
+})

@@ -43,7 +43,7 @@ export function useHostedUpdateCheck({ intervalMs = 30 * 60 * 1000 } = {}) {
         const config = await res.json()
         const remote = typeof config?.editorVersion === 'string' ? config.editorVersion : config?.release?.version
         if (!cancelled && isNewerVersion(remote, EDITOR_VERSION)) {
-          setUpdate({ version: remote, headline: config?.release?.whatsNew?.headline ?? '' })
+          setUpdate({ version: remote, headline: config?.editorWhatsNew?.headline ?? (remote === config?.release?.version ? config.release.whatsNew?.headline : '') })
         }
       } catch {}
     }

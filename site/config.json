@@ -40,7 +40,15 @@
       ]
     }
   },
-  "editorVersion": "1.6.0",
+  "editorVersion": "1.6.1",
+  "editorWhatsNew": {
+    "headline": "Safer cuts and better audio sync",
+    "highlights": [
+      "Join two pieces of a shot while keeping the outer fades. Arya checks for edits you might lose before removing the cut.",
+      "Move linked audio and video together without pushing sound past the next clip.",
+      "Split and insert footage in imported projects without linking unrelated clips."
+    ]
+  },
   "mobileRelease": {
     "ready": true,
     "version": "1.4.11",
