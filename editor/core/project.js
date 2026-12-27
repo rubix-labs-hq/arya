@@ -601,8 +601,10 @@ function uniqueLinkId(p, preferred, ignoreClips = new Set()) {
   for (const t of tracks) for (const c of t.clips) if (c.link && !ignoreClips.has(c)) used.add(c.link)
   if (!used.has(preferred)) return preferred
   let n = 1
-  while (used.has(`L${n}`)) n++
-  return `L${n}`
+  // An insert can allocate both an incoming group and a split tail before
+  // either is on a track. Keep their distinct clip IDs in the fallback too.
+  while (used.has(`${preferred}_${n}`)) n++
+  return `${preferred}_${n}`
 }
 
 /**
@@ -790,7 +792,7 @@ function clearRange(p, track, from, to, created, split = { reserved: [], links: 
       tail.id = nextId(p, 'c', [...split.reserved, ...out.map(x => x.id)])
       split.reserved.push(tail.id)
       if (c.link) {
-        if (!split.links.has(c.link)) split.links.set(c.link, `L${tail.id}`)
+        if (!split.links.has(c.link)) split.links.set(c.link, uniqueLinkId(p, `L${tail.id}`))
         tail.link = split.links.get(c.link)
       }
       const cut = to - c.start
@@ -1012,6 +1014,77 @@ function linkedOf(p, c) {
   return allClips(p).filter(x => x.clip !== c && x.clip.link === c.link)
 }
 
+// Join only removes a cut. Recreate the expected tail with the same local-time
+// shift as blade, so a changed grade, gain or animation can never disappear.
+function checkJoin(track, a, b) {
+  if (track.locked) throw new Error(`track ${track.id} is locked`)
+  const index = track.clips.indexOf(a)
+  if (index < 0 || !b || track.clips[index + 1] !== b) throw new Error('join needs neighboring clips on the same track')
+  if (a === b) throw new Error('join needs two distinct clips')
+  if (a.kind !== b.kind) throw new Error('join requires two clips of the same kind and source')
+  if (a.kind === 'comp') {
+    if (!a.comp || a.comp !== b.comp) throw new Error('join requires two clips referencing the same composition')
+  } else if (['video', 'audio', 'image'].includes(a.kind)) {
+    if (!a.src || a.src !== b.src) throw new Error('join requires two clips of the same kind and source')
+  } else {
+    throw new Error(`cannot join ${a.kind} clips`)
+  }
+  if (a.freeze !== undefined || b.freeze !== undefined) throw new Error('cannot join frozen clips')
+  const speed = a.speed ?? 1
+  if (Math.abs((b.speed ?? 1) - speed) > 1e-6 || Boolean(a.reverse) !== Boolean(b.reverse)) throw new Error('join requires matching speed and direction')
+  const tol = 1e-4
+  if (Math.abs(clipEnd(a) - b.start) > tol) throw new Error('clips must be adjacent on the track to join')
+  if (a.kind !== 'image') {
+    const expectedIn = backward(a)
+      ? (b.in ?? 0) + b.dur * speed
+      : (a.in ?? 0) + a.dur * speed
+    const actualIn = backward(a) ? (a.in ?? 0) : (b.in ?? 0)
+    if (Math.abs(expectedIn - actualIn) > tol * speed + 1e-4) throw new Error('clips are not contiguous in their source media')
+  }
+  if (a.fadeOut || b.fadeIn || b.transitionIn || a.timeMap || b.timeMap || a.expr || b.expr) throw new Error('cannot join across fades, transitions, time maps or expressions')
+  const settings = clip => {
+    const copy = { ...clip }
+    for (const key of ['id', 'start', 'dur', 'in', 'link', 'speed', 'reverse', 'fadeIn', 'fadeOut', 'transitionIn']) delete copy[key]
+    return copy
+  }
+  const expected = settings(a)
+  if (expected.anim) expected.anim = { ...expected.anim }
+  shiftKeys(expected, a.start - b.start)
+  const actual = settings(b)
+  const keys = new Set([...Object.keys(expected), ...Object.keys(actual)])
+  for (const key of keys) {
+    if (JSON.stringify(expected[key]) !== JSON.stringify(actual[key])) throw new Error(`cannot join clips with different ${key} settings`)
+  }
+}
+
+// Validate every linked pair before changing any track. A missing or ambiguous
+// partner requires an explicit unlinked edit.
+function planJoin(p, track, a, b, unlinked) {
+  checkJoin(track, a, b)
+  const pairs = [{ track, a, b }]
+  if (!unlinked && (a.link || b.link)) {
+    const left = linkedOf(p, a), right = linkedOf(p, b)
+    if (!a.link || !b.link || a.link === b.link || left.length !== right.length) throw new Error('join needs matching linked groups')
+    const seen = new Set([track])
+    for (const partner of left) {
+      const matches = right.filter(other => other.track === partner.track)
+      if (seen.has(partner.track) || matches.length !== 1) throw new Error('join needs one matching partner per track')
+      seen.add(partner.track)
+      checkJoin(partner.track, partner.clip, matches[0].clip)
+      pairs.push({ track: partner.track, a: partner.clip, b: matches[0].clip })
+    }
+  }
+  const removed = new Set(pairs.map(pair => pair.b.id))
+  for (const t of p.tracks) for (const c of t.clips) {
+    if (removed.has(c.parent) || removed.has(c.matte?.source)) throw new Error('cannot join a clip used as a parent or matte')
+  }
+  return pairs
+}
+
+export function canJoin(p, track, a, b, unlinked = false) {
+  try { planJoin(p, track, a, b, unlinked); return true } catch { return false }
+}
+
 function assetKind(p, src) {
   const a = p.assets[src]
   if (!a) return 'video'
@@ -1046,7 +1119,7 @@ function makeClips(p, op, at, trackId) {
     const room = t => !t.clips.some(c => c.start < clip.start + clip.dur - 1e-6 && clipEnd(c) > clip.start + 1e-6)
     const audioTrack = op.audioTrack ?? ((op.op === 'insert' || op.op === 'overwrite' ? undefined : open.find(room)) ?? open[0])?.id
     if (audioTrack) {
-      const link = `L${id}`
+      const link = uniqueLinkId(p, `L${id}`)
       clip.link = link
       clip.audioDetached = true
       clips.push({ clip: { id: `${id}a`, kind: 'audio', src: op.src, start: clip.start, dur: clip.dur, in: inPoint, link, speed: clip.speed }, track: audioTrack })
@@ -1510,7 +1583,7 @@ export function applyOps(source, ops) {
           boundCaptionWords(tail, p.fps)
           delete clip.fadeOut
           if (clip.link) {
-            if (!newLinks.has(clip.link)) newLinks.set(clip.link, `L${id}`)
+            if (!newLinks.has(clip.link)) newLinks.set(clip.link, uniqueLinkId(p, `L${id}`))
             tail.link = newLinks.get(clip.link)
           }
           track.clips.push(tail)
@@ -1604,7 +1677,7 @@ export function applyOps(source, ops) {
           if (group.some(busy)) start = frameAtOrAfter(Math.max(...group.map(g => Math.max(0, ...g.track.clips.map(clipEnd)) - (g.clip.start - clip.start))), p.fps)
         }
         const delta = start - clip.start
-        const link = group.length > 1 ? `L${nextId(p, 'c')}` : null
+        const link = group.length > 1 ? uniqueLinkId(p, `L${nextId(p, 'c')}`) : null
         const ids = []
         for (const g of group) {
           const copy = structuredClone(g.clip)
@@ -1763,78 +1836,45 @@ export function applyOps(source, ops) {
         if (!Array.isArray(op.ids) || op.ids.length < 2) throw new Error('link needs ids: the two or more clips to link')
         const targets = op.ids.map(id => clipOf(id))
         const targetClips = new Set(targets.map(x => x.clip))
+        if (targetClips.size !== targets.length) throw new Error('link needs distinct clips')
         const link = uniqueLinkId(p, `L${op.ids[0]}`, targetClips)
         const oldLinks = new Set(targets.map(x => x.clip.link).filter(Boolean))
         for (const { clip } of targets) clip.link = link
         // Clean up any 1-member orphaned links left behind on other clips.
         for (const old of oldLinks) {
           if (old === link) continue
-          const remaining = p.tracks.flatMap(t => t.clips).filter(c => c.link === old)
-          if (remaining.length === 1) delete remaining[0].link
+          const remaining = allClips(p).filter(x => x.clip.link === old)
+          if (remaining.length === 1 && !remaining[0].track.locked) delete remaining[0].clip.link
         }
         log.push(`linked ${op.ids.join(', ')}`)
         break
       }
       case 'join': {
-        const first = clipOf(op.id)
-        if (first.track.locked) throw new Error(`track ${first.track.id} is locked`)
-        const joinPair = (track, a, b) => {
-          if (!a || !b || a === b) throw new Error('join needs two distinct clips')
-          if (a.kind !== b.kind) throw new Error('join requires two clips of the same kind and source')
-          if (a.kind === 'comp') {
-            if (!a.comp || a.comp !== b.comp) throw new Error('join requires two clips referencing the same composition')
-          } else if (['video', 'audio', 'image'].includes(a.kind)) {
-            if (!a.src || a.src !== b.src) throw new Error('join requires two clips of the same kind and source')
-          } else {
-            throw new Error(`cannot join ${a.kind} clips`)
-          }
-          if (a.freeze !== undefined || b.freeze !== undefined) throw new Error('cannot join frozen clips')
-          const speed = a.speed ?? 1
-          if (Math.abs((b.speed ?? 1) - speed) > 1e-6 || Boolean(a.reverse) !== Boolean(b.reverse)) throw new Error('join requires matching speed and direction')
-          const tol = Math.max(1.5 / p.fps, 1e-3)
-          if (Math.abs(clipEnd(a) - b.start) > tol) throw new Error('clips must be adjacent on the track to join')
-          if (timed(a)) {
-            const expectedIn = backward(a)
-              ? (b.in ?? 0) + b.dur * speed
-              : (a.in ?? 0) + a.dur * speed
-            const actualIn = backward(a) ? (a.in ?? 0) : (b.in ?? 0)
-            if (Math.abs(expectedIn - actualIn) > tol * speed + 1e-3) throw new Error('clips are not contiguous in their source media')
-          }
-          const offset = b.start - a.start
-          const newEnd = snapEdge(clipEnd(b), p.fps)
+        let first, second
+        if (op.ids !== undefined) {
+          if (!Array.isArray(op.ids) || op.ids.length !== 2 || op.id != null || op.nextId != null) throw new Error('join needs exactly two selected clips')
+          const selected = op.ids.map(clipOf).sort((a, b) => a.clip.start - b.clip.start)
+          first = selected[0]
+          second = selected[1].clip
+        } else {
+          first = clipOf(op.id)
+          second = op.nextId != null ? clipOf(op.nextId).clip : first.track.clips[first.track.clips.indexOf(first.clip) + 1]
+        }
+        const pairs = planJoin(p, first.track, first.clip, second, op.unlinked)
+        for (const { track, a, b } of pairs) {
           if (timed(a) && backward(a)) a.in = b.in ?? 0
-          a.dur = round(Math.max(minDur, newEnd - a.start), 5)
+          a.dur = round(snapEdge(clipEnd(b), p.fps) - a.start, 5)
           if (b.fadeOut !== undefined) a.fadeOut = b.fadeOut
           else delete a.fadeOut
-          if (b.anim) {
-            a.anim ??= {}
-            for (const [prop, keys] of Object.entries(b.anim)) {
-              const shifted = keys.map(([t, v, e]) => (e === undefined ? [round(t + offset), v] : [round(t + offset), v, e]))
-              const existing = a.anim[prop] ?? []
-              const merged = [...existing]
-              for (const k of shifted) if (!merged.some(ek => Math.abs(ek[0] - k[0]) <= 1e-3)) merged.push(k)
-              a.anim[prop] = sortedKeys(merged)
-            }
-          }
-          track.clips = track.clips.filter(c => c !== b)
-          sortTrack(track)
-          return b
+          track.clips.splice(track.clips.indexOf(b), 1)
         }
-        const idx = first.track.clips.indexOf(first.clip)
-        const secondClip = op.nextId ? clipOf(op.nextId).clip : first.track.clips[idx + 1]
-        if (!secondClip || !first.track.clips.includes(secondClip)) throw new Error(`no following clip to join after ${op.id}`)
-        const removed = [joinPair(first.track, first.clip, secondClip)]
-        if (!op.unlinked && first.clip.link && secondClip.link) {
-          const partnersA = linkedOf(p, first.clip).filter(x => !x.track.locked)
-          const partnersB = linkedOf(p, secondClip).filter(x => !x.track.locked)
-          for (const pa of partnersA) {
-            const pb = partnersB.find(x => x.track === pa.track)
-            if (!pb) continue
-            try { removed.push(joinPair(pa.track, pa.clip, pb.clip)) } catch { /* leave mismatched linked partners untouched */ }
-          }
+        // References were checked above. Only an unlinked join can leave
+        // a lone partner, and it must not touch another composition.
+        if (op.unlinked && second.link) {
+          const remaining = allClips(p).filter(x => x.clip.link === second.link)
+          if (remaining.length === 1 && !remaining[0].track.locked) delete remaining[0].clip.link
         }
-        unparentFrom(p, removed)
-        log.push(`joined ${first.clip.id} and ${secondClip.id}`)
+        log.push(`joined ${first.clip.id} and ${second.id}`)
         break
       }
       case 'shift_from': {
@@ -1847,21 +1887,26 @@ export function applyOps(source, ops) {
         const movers = new Set()
         for (const t of targetTracks) for (const c of t.clips) if (c.start >= at - AFTER_EPS) movers.add(c)
         if (!op.unlinked) {
-          for (const c of [...movers]) {
-            for (const l of linkedOf(p, c)) if (!l.track.locked) movers.add(l.clip)
-          }
+          const links = new Set([...movers].map(c => c.link).filter(Boolean))
+          for (const t of p.tracks) if (!t.locked) for (const c of t.clips) if (links.has(c.link)) movers.add(c)
         }
         if (!movers.size) { log.push(`nothing to shift at or after ${round(at, 3)}s`); break }
-        let minDelta = -Infinity
+        // A linked partner on an unselected track may have stationary clips
+        // on either side. Bound the whole group by its tightest available gap.
+        let delta = rawDelta
         for (const t of p.tracks) {
+          let prevEnd = 0, nextStart = Infinity
           for (const c of t.clips) {
-            if (!movers.has(c)) continue
-            minDelta = Math.max(minDelta, -c.start)
-            const upstream = t.clips.filter(o => !movers.has(o) && clipEnd(o) <= c.start + 1e-4)
-            if (upstream.length) minDelta = Math.max(minDelta, Math.max(...upstream.map(clipEnd)) - c.start)
+            if (!movers.has(c)) prevEnd = Math.max(prevEnd, clipEnd(c))
+            else if (delta < 0) delta = Math.max(delta, Math.min(0, prevEnd - c.start))
+          }
+          for (let i = t.clips.length - 1; i >= 0 && delta > 0; i--) {
+            const c = t.clips[i]
+            if (!movers.has(c)) nextStart = Math.min(nextStart, c.start)
+            else delta = Math.min(delta, Math.max(0, nextStart - clipEnd(c)))
           }
         }
-        const delta = snapEdge(Math.max(rawDelta, minDelta), p.fps)
+        delta = snapEdge(delta, p.fps)
         if (Math.abs(delta) > 1e-6) {
           for (const c of movers) setClipStart(c, c.start + delta, p.fps)
           for (const t of p.tracks) sortTrack(t)
@@ -2179,7 +2224,7 @@ export const OPS_DOC = [
   '    Grade ranges (neutral first): exposure 0 in stops; contrast 1 and saturation 1 multiply; pivot 0.435; hue 0 degrees; temperature 0 and tint 0, each -1..1. lift, gamma, gain, offset, shadowTint and highlightTint are additive per channel with neutral 0, usually within -0.5..0.5: gain multiplies by 1+gain, lift raises blacks, gamma bends mids, offset adds. These are not Resolve units: Resolve Gain 1.00 is 0 here and 1.10 is 0.1, Resolve Offset 25 is 0. Ops refuse a gain mean of 0.95 or more and any wheel value beyond 2.',
   '- move {id, start, track?, overwrite?, unlinked?}  - trim {id, edge:left|right, to, ripple?, rippleAll?, unlinked?}  - roll {a, b, to, unlinked?}  - slip {id, delta, unlinked?}  - slide {id, delta, unlinked?}  - shift_from {at, delta, tracks?, shiftMarkers?, unlinked?} (spacer: shifts clips at or after at)',
   '  Linked video and audio trim, roll and slide together; unlinked:true edits one side only (for a J or L cut, roll the audio edit with unlinked). Edit a linked clip once: a separate call for its partner moves the pair twice. A trim without ripple stops at the neighbouring clip.',
-  '- blade|split {at, id?, tracks?}  - join {id, nextId?, unlinked?} (merges two contiguous same-source clips)  - delete|lift {id|ids} (leaves a gap)  - ripple_delete {id|ids, rippleAll?}  - delete_range {from, to, tracks?, ripple?}  - duplicate {id, start?, track?, unlinked?} (copies linked audio too; without start it lands after the clip without covering another)  - paste {at, clips:[{track, clip, offset}]} places copies of clip objects at timeline seconds at',
+  '- blade|split {at, id?, tracks?}  - join {id, nextId?, unlinked?} or {ids:[a,b], unlinked?} (removes a contiguous cut with matching settings)  - delete|lift {id|ids} (leaves a gap)  - ripple_delete {id|ids, rippleAll?}  - delete_range {from, to, tracks?, ripple?}  - duplicate {id, start?, track?, unlinked?} (copies linked audio too; without start it lands after the clip without covering another)  - paste {at, clips:[{track, clip, offset}]} places copies of clip objects at timeline seconds at',
   '- speed {id, speed, reverse?, ripple?} (a slower clip pushes later clips; ripple:true also closes the gap a faster clip leaves; ripple:false stops at the next clip; speed plays picture and sound faster or slower; to hit a target length, trim or cut unless the user asked for a speed change)  - freeze {id, at, dur?}  - detach_audio {id}  - link {ids}',
   '- transition {id, type: crossDissolve|gammaCross|dipBlack|dipWhite|wipeLeft|wipeRight|wipeUp|wipeDown|slideLeft|slideRight|pushLeft|pushRight|zoomIn|iris|blurDissolve|none, dur}  (into clip id, centered on its start)',
   '- effect {id, type: blur|sharpen|vignette|grain|pixelate|glow|mirror|invert|posterize|chromaticAberration|letterbox, params?} | {id, index, params?, enabled?} | {id, remove: index}',

@@ -10,7 +10,7 @@ import { detachedAudioSettings } from '../core/audio-cleanup.js'
 
 const source = fs.readFileSync(new URL('../web/ui/timeline.js', import.meta.url), 'utf8')
 const body = source.replace(/^import .*$/gm, '').replace(/^export function /gm, 'function ').replace(/^export \{.*\}\s*$/gm, '')
-const factory = new Function('deps', 'matchMedia', `const {h,htm,useEffect,useLayoutEffect,useRef,useState,applyOps,clipEnd,duration,hasAudio,snapToFrame,timecode,MARKER_COLORS,addRef,api,edit,onTime,set,store,subscribe,time,toast,useStore,useTime,viewProject,openMenu,player,registry,devicePixelRatio,ResizeObserver,requestAnimationFrame,mediaDisplayName,detachedAudioSettings}=deps;${body};return {clipMenu,detachAudio}`)
+const factory = new Function('deps', 'matchMedia', `const {h,htm,useEffect,useLayoutEffect,useRef,useState,applyOps,canJoin,clipEnd,duration,hasAudio,snapToFrame,timecode,MARKER_COLORS,addRef,api,edit,onTime,set,store,subscribe,time,toast,useStore,useTime,viewProject,openMenu,player,registry,devicePixelRatio,ResizeObserver,requestAnimationFrame,mediaDisplayName,detachedAudioSettings}=deps;${body};return {clipMenu,detachAudio}`)
 
 function menu(p, selection) {
   const edits = [], notices = []
@@ -123,4 +123,22 @@ for (const label of ['Delete (leave gap)', 'Ripple delete']) test(`${label} from
   assert.equal(m.edits.length, 1)
   assert.equal(core.applyOps(p, [m.edits[0]].flat()).project.tracks[0].clips.length, 0)
   assert.deepEqual(m.store.selection, [], 'the selection no longer names the deleted clip')
+})
+
+test('Join is offered for a reverse cut only while the cut is safe to remove', () => {
+  const original = fixture()
+  const p = core.applyOps(original, [{ op: 'blade', id: 'c1', at: 4 }]).project
+  const m = menu(p, ['c1'])
+  const [head, tail] = p.tracks[0].clips
+  const join = () => m.clipMenu(p, { clip: head }, 3).find(it => it.label === 'Join with next clip')
+  join().run()
+  assert.deepEqual(core.applyOps(p, m.edits).project.tracks[0].clips, original.tracks[0].clips)
+  tail.start += 1 / p.fps
+  assert.equal(join(), undefined)
+  tail.start = 4
+  p.tracks[1].clips[0].parent = tail.id
+  assert.equal(join(), undefined)
+  delete p.tracks[1].clips[0].parent
+  p.tracks[1].clips[0].matte = { source: tail.id, mode: 'alpha' }
+  assert.equal(join(), undefined)
 })

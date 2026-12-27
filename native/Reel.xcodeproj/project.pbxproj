@@ -110,6 +110,7 @@
 		DF3770D40FDE50B5A8F76F02 /* NativeMatteControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B99006D32724E33DF69368 /* NativeMatteControls.swift */; };
 		E181C1CDB7E1F0C329C176F7 /* NativeBrand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68879EBBEFA6C8C6B54A45D4 /* NativeBrand.swift */; };
 		E3EE402155B3930C45E6B834 /* NativePhotosImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC22C4467E4375810672B67 /* NativePhotosImport.swift */; };
+		E6EE819500ED500EB6BC2C8F /* MacUpdateInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C330101E088EF43EE7164C2 /* MacUpdateInstaller.swift */; };
 		E7D36AD317A88E041B6D3606 /* NativeDeliverPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33BF848D0474382FCDFAD344 /* NativeDeliverPanel.swift */; };
 		E82ADC79BC0E36B1E2A25F59 /* NativeHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8722B19ADFD094DEB3766A45 /* NativeHandoff.swift */; };
 		E9654E80B4E40B72D5315016 /* NativeColorWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53CD53D55263E2FD5CF6BB8D /* NativeColorWindowController.swift */; };
@@ -135,6 +136,7 @@
 		0A61C9855282FCC9FE2FF2EA /* Reel.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Reel.entitlements; sourceTree = "<group>"; };
 		0B1B6AC972CC75F345D8959F /* NativeMacUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMacUpdater.swift; sourceTree = "<group>"; };
 		0B2434176115FE4A3BAFEF54 /* NativeMetalViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMetalViewer.swift; sourceTree = "<group>"; };
+		0C330101E088EF43EE7164C2 /* MacUpdateInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacUpdateInstaller.swift; sourceTree = "<group>"; };
 		0FC995B00801806B27A0029C /* ReelMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReelMacApp.swift; sourceTree = "<group>"; };
 		12064E37E22B66D80383083C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		124BD4DCF96CED2162AEB722 /* NativeMulticamPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMulticamPanel.swift; sourceTree = "<group>"; };
@@ -291,6 +293,7 @@
 			isa = PBXGroup;
 			children = (
 				12064E37E22B66D80383083C /* Info.plist */,
+				0C330101E088EF43EE7164C2 /* MacUpdateInstaller.swift */,
 				0B1B6AC972CC75F345D8959F /* NativeMacUpdater.swift */,
 				846424C6912020883CBC26E2 /* NativeSupportLink.swift */,
 				40259838AF965554720B17A2 /* NodeHelper.entitlements */,
@@ -574,6 +577,7 @@
 				EFD3580402017547946D3079 /* EditorSession.swift in Sources */,
 				44843478257502989FFAB4A3 /* EditorView.swift in Sources */,
 				01C4EBFFA4B6701060717863 /* HostScript.swift in Sources */,
+				E6EE819500ED500EB6BC2C8F /* MacUpdateInstaller.swift in Sources */,
 				69304A1104D1D5BE40696F6E /* MessageBridge.swift in Sources */,
 				3D069BF602A5EB4C58AC9DA7 /* NativeAssistant.swift in Sources */,
 				FCEDE293A8096FB661E8D8AD /* NativeAssistantPanel.swift in Sources */,
@@ -716,7 +720,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 34;
+				CURRENT_PROJECT_VERSION = 35;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_PREVIEWS = NO;
@@ -739,7 +743,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.6.0;
+				MARKETING_VERSION = 1.6.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -810,7 +814,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 34;
+				CURRENT_PROJECT_VERSION = 35;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -827,7 +831,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.6.0;
+				MARKETING_VERSION = 1.6.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

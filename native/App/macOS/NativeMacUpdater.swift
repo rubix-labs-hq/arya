@@ -4,7 +4,7 @@ import ReelKit
 import SwiftUI
 
 // Direct-download Mac builds check editwitharya.app/config.json for signed, notarized updates,
-// verify each DMG's SHA-256 checksum locally, and mount the verified disk image. App Store targets
+// verify each DMG's SHA-256 checksum locally, and stage the signed app for installation on normal quit. App Store targets
 // update through Apple and compile none of this file.
 #if ARYA_DIRECT_DISTRIBUTION
 @MainActor
@@ -14,7 +14,8 @@ final class NativeMacUpdater: ObservableObject {
         case checking
         case upToDate(version: String)
         case available(DirectMacReleaseInfo)
-        case downloading(DirectMacReleaseInfo, progress: Double)
+        case downloading(DirectMacReleaseInfo)
+        case staged(DirectMacReleaseInfo)
         case readyToInstall(DirectMacReleaseInfo, dmgURL: URL)
         case failed(String)
     }
@@ -28,11 +29,41 @@ final class NativeMacUpdater: ObservableObject {
 
     @Published private(set) var state: State = .idle
     @Published var automaticChecksEnabled: Bool {
-        didSet { UserDefaults.standard.set(automaticChecksEnabled, forKey: Self.autoCheckKey) }
+        didSet {
+            UserDefaults.standard.set(automaticChecksEnabled, forKey: Self.autoCheckKey)
+            if !automaticChecksEnabled { postpone() }
+        }
     }
     @Published private(set) var lastChecked: Date?
     private var downloadTask: Task<Void, Never>?
     private var checkTask: Task<Void, Never>?
+    private var pending: MacUpdateInstaller?
+    private static let installKey = "arya.updates.installOnQuit"
+    @Published var automaticInstall = UserDefaults.standard.object(forKey: installKey) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(automaticInstall, forKey: Self.installKey)
+            if !automaticInstall { postpone() }
+        }
+    }
+
+    func postpone() {
+        if case .downloading = state { cancelDownload() }
+        pending?.discard()
+        pending = nil
+        if case let .staged(info) = state { state = .available(info) }
+    }
+
+    func installOnQuit() {
+        guard let pending else { return }
+        do {
+            try pending.install()
+            pending.preservePreviousCopy()
+        } catch {
+            pending.discard()
+            UserDefaults.standard.removeObject(forKey: Self.lastCheckKey)
+        }
+    }
+
     private var startedLaunchCheck = false
 
     var currentVersion: String {
@@ -58,13 +89,16 @@ final class NativeMacUpdater: ObservableObject {
         startedLaunchCheck = true
         guard automaticChecksEnabled, !WhatsNewUpgradeGate.suppressed() else { return }
         if let lastChecked, Date().timeIntervalSince(lastChecked) < Self.minimumAutoCheckInterval { return }
-        Task { [weak self] in
+        checkTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, self?.automaticChecksEnabled == true else { return }
             await self?.performCheck(userInitiated: false, openWindow: openWindow)
         }
     }
 
     func checkNow(openWindow: (() -> Void)? = nil) {
+        if pending != nil { openWindow?(); return }
+        if case .downloading = state { openWindow?(); return }
         checkTask?.cancel()
         checkTask = Task { [weak self] in
             await self?.performCheck(userInitiated: true, openWindow: openWindow)
@@ -79,74 +113,57 @@ final class NativeMacUpdater: ObservableObject {
     func cancelDownload() {
         downloadTask?.cancel()
         downloadTask = nil
-        if case let .downloading(info, _) = state {
+        if case let .downloading(info) = state {
             state = .available(info)
         }
     }
 
     func downloadAndInstall(_ info: DirectMacReleaseInfo) {
-        downloadTask?.cancel()
-        state = .downloading(info, progress: 0)
+        guard state == .available(info) else { return }
+        state = .downloading(info)
         downloadTask = Task { [weak self] in
             guard let self else { return }
+            let fm = FileManager.default
+            let folder = fm.temporaryDirectory.appendingPathComponent("AryaUpdate-" + UUID().uuidString)
+            let destination = folder.appendingPathComponent("Arya.dmg")
+            var manual = false
+            defer {
+                if !manual {
+                    try? fm.removeItem(at: destination)
+                    if (try? fm.contentsOfDirectory(atPath: folder.path).isEmpty) == true { try? fm.removeItem(at: folder) }
+                }
+            }
             do {
                 var request = URLRequest(url: info.macURL)
                 request.cachePolicy = .reloadIgnoringLocalCacheData
                 request.timeoutInterval = 120
-                let (bytes, response) = try await URLSession.shared.bytes(for: request)
-                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                    throw NSError(domain: "AryaUpdater", code: 1, userInfo: [NSLocalizedDescriptionKey: "The update download did not succeed. Try downloading from the release page instead."])
-                }
-                let expectedLength = http.expectedContentLength > 0 ? Double(http.expectedContentLength) : nil
-                let stagingDir = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("AryaUpdate-\(info.version)-\(UUID().uuidString)", isDirectory: true)
-                try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
-                let filename = info.macURL.lastPathComponent.hasSuffix(".dmg") ? info.macURL.lastPathComponent : "Arya-\(info.version).dmg"
-                let destination = stagingDir.appendingPathComponent(filename)
-                FileManager.default.createFile(atPath: destination.path, contents: nil)
-                let handle = try FileHandle(forWritingTo: destination)
-                var hasher = SHA256()
-                var received: Int64 = 0
-                var chunk = Data()
-                chunk.reserveCapacity(65_536)
-                var lastProgressUpdate = ContinuousClock.now
-                do {
-                    for try await byte in bytes {
-                        try Task.checkCancellation()
-                        chunk.append(byte)
-                        if chunk.count >= 65_536 {
-                            try handle.write(contentsOf: chunk)
-                            hasher.update(data: chunk)
-                            received += Int64(chunk.count)
-                            chunk.removeAll(keepingCapacity: true)
-                            if let expectedLength, ContinuousClock.now - lastProgressUpdate >= .milliseconds(100) {
-                                lastProgressUpdate = .now
-                                state = .downloading(info, progress: min(0.99, Double(received) / expectedLength))
-                            }
-                        }
+                let (file, response) = try await URLSession.shared.download(for: request)
+                try Task.checkCancellation()
+                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
+                try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+                try fm.moveItem(at: file, to: destination)
+                let installed = Bundle.main.bundleURL
+                let current = currentVersion
+                let candidate = try await Task.detached(priority: .utility) { () -> MacUpdateInstaller? in
+                    let bytes = try Data(contentsOf: destination, options: .mappedIfSafe)
+                    let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                    guard digest == info.sha256 else {
+                        throw NSError(domain: "AryaUpdater", code: 2, userInfo: [NSLocalizedDescriptionKey: "The installer checksum did not match. Arya removed the download."])
                     }
-                    if !chunk.isEmpty {
-                        try handle.write(contentsOf: chunk)
-                        hasher.update(data: chunk)
-                        received += Int64(chunk.count)
-                    }
-                    try handle.close()
-                } catch {
-                    try? handle.close()
-                    try? FileManager.default.removeItem(at: stagingDir)
-                    throw error
+                    guard MacUpdateInstaller.eligible(installed) else { return nil }
+                    return try MacUpdateInstaller.stage(dmg: destination, installed: installed, current: current, version: info.version)
+                }.value
+                if Task.isCancelled { candidate?.discard(); return }
+                if let candidate {
+                    pending = candidate
+                    state = .staged(info)
+                } else {
+                    manual = true
+                    state = .readyToInstall(info, dmgURL: destination)
+                    NSWorkspace.shared.open(destination)
                 }
-                let actualDigest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
-                guard actualDigest == info.sha256 else {
-                    try? FileManager.default.removeItem(at: stagingDir)
-                    throw NSError(domain: "AryaUpdater", code: 2, userInfo: [NSLocalizedDescriptionKey: "The downloaded installer failed SHA-256 verification and was removed. Download Arya directly from the official release page."])
-                }
-                state = .readyToInstall(info, dmgURL: destination)
-                NSWorkspace.shared.open(destination)
-            } catch is CancellationError {
-                state = .available(info)
             } catch {
-                state = .failed(error.localizedDescription)
+                if !Task.isCancelled { state = .failed(error.localizedDescription) }
             }
         }
     }
@@ -161,6 +178,7 @@ final class NativeMacUpdater: ObservableObject {
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 throw NSError(domain: "AryaUpdater", code: 3, userInfo: [NSLocalizedDescriptionKey: "Could not reach the Arya update service right now."])
             }
+            guard !Task.isCancelled, userInitiated || automaticChecksEnabled else { return }
             let now = Date()
             UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.lastCheckKey)
             lastChecked = now
@@ -168,12 +186,14 @@ final class NativeMacUpdater: ObservableObject {
                 let skipped = UserDefaults.standard.string(forKey: Self.skippedVersionKey)
                 if !userInitiated && skipped == info.version { return }
                 state = .available(info)
-                openWindow?()
+                if !userInitiated && automaticInstall && MacUpdateInstaller.eligible(Bundle.main.bundleURL) {
+                    downloadAndInstall(info)
+                } else { openWindow?() }
             } else if userInitiated {
                 state = .upToDate(version: currentVersion)
             }
         } catch {
-            if userInitiated {
+            if userInitiated && !Task.isCancelled {
                 state = .failed(error.localizedDescription)
             }
         }
@@ -226,18 +246,22 @@ struct NativeMacUpdateWindowView: View {
                             .buttonStyle(.borderedProminent)
                             .keyboardShortcut(.defaultAction)
                     }
-                case .downloading(let info, let progress):
+                case .downloading(let info):
                     releaseDetails(info)
                     VStack(alignment: .leading, spacing: 8) {
-                        ProgressView(value: progress)
+                        ProgressView()
                         HStack {
-                            Text(progress > 0 ? "Downloading and verifying SHA-256… \(Int((progress * 100).rounded()))%" : "Starting download…")
+                            Text("Downloading and verifying the update…")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Spacer()
                             Button("Cancel") { updater.cancelDownload() }
                         }
                     }
+                case .staged(let info):
+                    releaseDetails(info)
+                    Text("Arya will install this update when you quit. Your projects stay open until you’re ready.")
+                    Button("Postpone Update") { updater.postpone() }
                 case .readyToInstall(let info, let dmgURL):
                     VStack(alignment: .leading, spacing: 10) {
                         Label("Arya \(info.version) verified and ready", systemImage: "checkmark.shield.fill")
@@ -330,7 +354,9 @@ struct NativeUpdatesSettingsView: View {
             }
             Section("Automatic updates") {
                 Toggle("Automatically check for updates", isOn: $updater.automaticChecksEnabled)
-                Text("Arya checks for signed, notarized Mac releases and verifies each installer's SHA-256 checksum before opening it.")
+                Toggle("Install updates when I quit Arya", isOn: $updater.automaticInstall)
+                    .disabled(!updater.automaticChecksEnabled)
+                Text("Arya verifies each update before installing it. Keep Arya in Applications to update automatically. Other locations may require a manual install.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

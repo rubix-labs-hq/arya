@@ -377,6 +377,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         if let textCommandMonitor { NSEvent.removeMonitor(textCommandMonitor) }
         textCommandMonitor = nil
+        #if ARYA_DIRECT_DISTRIBUTION
+        NativeMacUpdater.shared.installOnQuit()
+        #endif
     }
 }
 

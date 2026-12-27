@@ -187,7 +187,14 @@ ${browserEditor ? `<section class="edition" aria-labelledby="browser">
 <p class="edition-meta">Chrome and Edge · No install</p>
 <p>Free editing and export. Supports H.264, HEVC, WAV and AAC exports up to five minutes. No assistant, Figma import or transcription.</p>
 <a class="button secondary" data-placement="site-download" href="${browserEditor}">Open browser editor</a>
-<div class="edition-more"><details class="download-details"><summary>Browser storage and limits</summary>
+<div class="edition-more">
+${config.editorWhatsNew?.highlights?.length && config.editorVersion ? `<details class="download-details" id="editor-whats-new">
+<summary>What’s new in the browser editor · ${esc(config.editorVersion)}</summary>
+<p><strong>${esc(config.editorWhatsNew.headline)}</strong></p>
+<ul>${config.editorWhatsNew.highlights.map(item => `<li>${esc(item)}</li>`).join('')}</ul>
+<p>The browser editor and Android app load the latest editor when you open them online. If you’re already editing, finish your work before reloading.</p>
+</details>` : ''}
+<details class="download-details"><summary>Browser storage and limits</summary>
 <p>Projects stay in this browser profile. Export a <code>.arya</code> backup before clearing site data or switching browsers.</p>
 <p>The hosted editor does not include the AI assistant, Figma import, transcription, shorts tools or audio cleanup.</p>
 </details></div></section>` : ''}

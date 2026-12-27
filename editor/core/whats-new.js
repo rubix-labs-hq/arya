@@ -1,31 +1,15 @@
-export const EDITOR_VERSION = '1.6.0'
+export const EDITOR_VERSION = '1.6.1'
 export const WHATS_NEW_STORAGE_KEY = 'arya.whatsNew.seenVersion'
 
 export const WHATS_NEW = {
   version: EDITOR_VERSION,
-  headline: 'Smoother playback, sharper editing tools, and reliable exports',
-  summary: `Arya ${EDITOR_VERSION} brings new transitions, faster timeline cleanup, independent audio monitoring, and automatic updates.`,
+  headline: 'Safer cuts and better audio sync',
+  summary: 'Clean up your timeline without losing the details of your edit.',
   highlights: [
-    {
-      title: 'Gamma Cross, Blur Dissolve, and color accuracy',
-      summary: 'Use Gamma Cross for natural brightness fades and Blur Dissolve for soft blends. Anamorphic footage frames cleanly with proper pixel aspect ratios, and exports preserve Rec.709 and Rec.2020 color tags.',
-    },
-    {
-      title: 'Faster timeline cleanup',
-      summary: 'Link selected clips, join adjacent cuts from the same source, and close gaps right from the clip menu, with tighter frame-accurate snapping and automatic project checks.',
-    },
-    {
-      title: 'Independent audio monitoring',
-      summary: 'Dim monitoring by 20 dB or mute speakers in the Audio mixer without changing your export mix or peak meters.',
-    },
-    {
-      title: 'Export estimates and YouTube chapters',
-      summary: 'Preview estimated output file sizes before rendering and copy YouTube-ready chapter timestamps from your timeline markers in one click.',
-    },
-    {
-      title: 'Always up to date',
-      summary: 'The hosted browser editor automatically detects new releases and lets you reload cleanly when you are ready, without interrupting active edits.',
-    },
+    { title: 'Rejoin a cut', summary: 'Choose Join with next clip to put two pieces of a shot back together. Arya keeps the outer fades and checks that both pieces still match.' },
+    { title: 'Keep edits intact', summary: 'If joining would erase a transition, change a grade or skip a frame, Arya leaves the cut in place.' },
+    { title: 'Keep audio in sync', summary: 'When you shift a track, linked audio stops at the next clip so the picture and sound stay together.' },
+    { title: 'Keep clip groups separate', summary: 'Splitting or inserting footage in imported projects no longer links it to unrelated clips.' },
   ],
 }
 
