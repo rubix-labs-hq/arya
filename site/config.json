@@ -18,10 +18,10 @@
   },
   "release": {
     "ready": true,
-    "version": "1.5.2",
-    "macURL": "https://github.com/rubix-labs-hq/arya/releases/download/v1.5.2/Arya-1.5.2.dmg",
-    "sha256": "0f4b87eb64762a2a24e632e0d56fd16bb9395d8f209da6b4e05fe35907c2d4a7",
-    "size": "106 MB",
+    "version": "1.6.0",
+    "macURL": "https://github.com/rubix-labs-hq/arya/releases/download/v1.6.0/Arya-1.6.0.dmg",
+    "sha256": "3fccb662006e31b62e59da5a3cd3e8ee2a91a0ddd206415f84970ceca14cdeda",
+    "size": "107 MB",
     "minimumOS": "macOS 14",
     "architectures": "Apple silicon and Intel",
     "notarized": true,
@@ -29,11 +29,14 @@
       "github.com"
     ],
     "whatsNew": {
-      "releaseDate": "2026-12-21",
-      "headline": "Audio sync fix for clips whose sound starts after the picture",
+      "releaseDate": "2026-12-26",
+      "headline": "Smoother playback, sharper editing tools, and automatic verified updates",
       "highlights": [
-        "Keeps leading silence and audio gaps intact so reversed clips, waveforms and new captions stay in time with the picture.",
-        "Updated media engine dependencies for smoother playback and browser exports."
+        "Gamma Cross and Blur Dissolve transitions, accurate anamorphic pixel aspect ratios, and consistent Rec.709 and Rec.2020 color tags.",
+        "Link selected clips, join adjacent cuts from the same source, and close gaps right from the clip menu, with tighter snapping and project checks.",
+        "Independent speaker monitoring Dim (-20 dB) and Mute in the Audio mixer without changing your export mix or peak meters.",
+        "Estimated output file sizes before export, disk space preflight checks, and one-click YouTube chapter timestamps from timeline markers.",
+        "Automatic update checks for signed, notarized Mac releases with built-in SHA-256 verification and What's New highlights."
       ]
     }
   },
