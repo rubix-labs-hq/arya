@@ -383,6 +383,17 @@ struct NativeAudioPanel: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("MASTER OUTPUT").font(.system(size: 10, weight: .semibold)).foregroundStyle(NativeEditorStyle.muted)
                 busNumber("Level dB", kind: "master", id: "master", property: "volume", value: master.number("volume"), range: -60...12, step: 0.1)
+                HStack(spacing: 8) {
+                    Toggle("Dim -20 dB", isOn: $model.monitorDimmed)
+                        .toggleStyle(.button)
+                        .font(.system(size: 11, weight: .medium))
+                        .accessibilityHint("Lowers monitoring volume by 20 dB without changing the export mix.")
+                    Toggle("Mute monitor", isOn: $model.monitorMuted)
+                        .toggleStyle(.button)
+                        .font(.system(size: 11, weight: .medium))
+                        .accessibilityHint("Mutes speaker monitoring without changing the export mix.")
+                }
+                Text("Monitoring only. Exports and meters keep full level.").font(.caption2).foregroundStyle(NativeEditorStyle.muted)
                 Toggle("True-peak limiter", isOn: Binding(get: { limiter.flag("enabled") }, set: { updateMaster(["limiter": ["enabled": $0]]) })).font(.system(size: 12))
                 if limiter.flag("enabled") {
                     busNumber("Ceiling dBTP", kind: "master", id: "master", property: "limiter.ceiling", value: limiter.number("ceiling", -1), range: -24...0, showsSlider: true)

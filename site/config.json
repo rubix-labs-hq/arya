@@ -27,8 +27,17 @@
     "notarized": true,
     "allowedHosts": [
       "github.com"
-    ]
+    ],
+    "whatsNew": {
+      "releaseDate": "2026-12-21",
+      "headline": "Audio sync fix for clips whose sound starts after the picture",
+      "highlights": [
+        "Keeps leading silence and audio gaps intact so reversed clips, waveforms and new captions stay in time with the picture.",
+        "Updated media engine dependencies for smoother playback and browser exports."
+      ]
+    }
   },
+  "editorVersion": "1.6.0",
   "mobileRelease": {
     "ready": true,
     "version": "1.4.11",
@@ -42,8 +51,8 @@
     ]
   },
   "macAppStoreRelease": {
-    "version": "1.4.1",
-    "build": "17",
+    "version": "1.4.11",
+    "build": "30",
     "pro": true
   },
   "publicSourceURL": "https://github.com/rubix-labs-hq/arya",

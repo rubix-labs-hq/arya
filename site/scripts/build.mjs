@@ -168,6 +168,11 @@ const download = `<section class="page-hero download-hero"><div class="wrap">
 ${releaseReady && publicSource ? brewRowMarkup({ placement: 'site-download' }) : ''}
 ${releaseReady ? '<p><a href="/install/">Mac installation guide</a></p>' : ''}<p class="edition-meta" id="requirements">${esc(config.release.minimumOS)} or later · ${esc(config.release.architectures)}</p>
 ${releaseReady && mobileReady && scope.macVersion ? '<p class="edition-meta">Direct download: every format free and local CLI assistants. Mac App Store: sandboxed with automatic Apple updates.</p>' : ''}
+${releaseReady && config.release.whatsNew?.highlights?.length ? `<details class="download-details" id="release-whats-new">
+<summary>What’s new in ${esc(config.release.version)}</summary>
+${config.release.whatsNew.headline ? `<p><strong>${esc(config.release.whatsNew.headline)}</strong></p>` : ''}
+<ul>${config.release.whatsNew.highlights.map(item => `<li>${esc(item)}</li>`).join('')}</ul>
+</details>` : ''}
 <details class="download-details" id="release-details"${releaseReady ? '' : ' hidden'}>
 <summary>Download details and checksum</summary>
 <p>Signed and notarized DMG<span id="release-size">${config.release.size ? ` · ${esc(config.release.size)}` : ''}</span>.</p>
@@ -194,7 +199,7 @@ const installFaq = [
   ['macOS warns about the app', 'On first launch, macOS shows a standard Gatekeeper prompt for apps downloaded from the internet. Confirm that it names Arya and click Open. If macOS warns that the app is damaged or cannot be verified, stop and check the download URL and SHA-256 checksum on the download page. Do not disable Gatekeeper.'],
   ['My assistant says it is signed in but cannot edit', 'Refresh status in Assistant settings and check your remaining provider usage. For a CLI connection, check that the CLI is installed and the companion is connected.'],
   ['I moved footage and now it is missing', 'Restore the project folder and media layout from your backup. Keep original media available and do not delete it merely because a preview proxy exists.'],
-  ['How do I update?', `${releaseReady ? 'Download the new DMG from the download page or GitHub Releases' : 'When a public installer ships, download the new DMG from the download page'}, verify its SHA-256 checksum, quit Arya and drag the new app into Applications to replace the previous copy.`],
+  ['How do I update?', `${releaseReady ? 'Arya for Mac checks for signed, notarized updates automatically and verifies each download’s SHA-256 checksum before opening the installer. You can also check anytime from Arya > Check for Updates, update with Homebrew, or download the new DMG from the download page or GitHub Releases' : 'When a public installer ships, download the new DMG from the download page'}, verify its SHA-256 checksum, quit Arya and drag the new app into Applications to replace the previous copy.`],
 ];
 const installSteps = [
   ['step-1', 'Download the official release', releaseReady ? 'Download the DMG and verify its SHA-256 checksum before opening it.' : 'The download page will name its version, system requirements and checksum. This guide uses manual replacement in Applications.'],

@@ -8,6 +8,7 @@ import { applePlatform } from '../ui/assistant-activity.js'
 import { formatFileSize } from './delivery-preview.js'
 import { importedMediaNavigation } from './import-result.js'
 import { openSample, restoreBackup, writeBackup } from './backup.js'
+import { useHostedUpdateCheck } from '../ui/whats-new.js'
 
 const html = htm.bind(h)
 export function BrowserWorkspace() {
@@ -84,6 +85,7 @@ export function BrowserWorkspace() {
     setOpen(false)
   }))
   const [dismissed, dismiss] = useState(null)
+  const availableUpdate = useHostedUpdateCheck()
   const guiding = state.project && state.root === backend.sampleRoot && state.root !== dismissed
   const saveLabel = hasPendingEdits() ? 'Saving edit or waiting for recovery' : state.project ? `Saved on this browser · revision ${backend.record?.version ?? state.version}` : 'Projects stay on this browser'
   const lowStorage = Boolean(storage?.quota > 0 && (storage.usage ?? 0) / storage.quota >= 0.8)
@@ -99,6 +101,7 @@ export function BrowserWorkspace() {
     ${importedNavigation ? html`<button type="button" class="ghost" onClick=${revealImported}>View imported media</button>` : null}
     ${importState.error ? html`<span role="alert">${importState.error}</span>` : null}
     ${!open && error ? html`<span role="alert" class="settings-error">${error}</span>` : null}
+    ${availableUpdate ? html`<button type="button" class="ghost" disabled=${blocked} title=${availableUpdate.headline || `Arya ${availableUpdate.version} is available`} onClick=${() => globalThis.location?.reload?.()}>Update to ${availableUpdate.version} · Reload</button>` : null}
     ${android ? null : html`<a class="ghost browser-download-cta" href=${platform === 'ios' ? '/ios/' : '/download/'} target="_blank" rel="noopener noreferrer">${platform === 'ios' ? 'Get Arya for iPhone & iPad' : platform === 'mac' ? 'Get Arya for Mac' : 'Get Arya for Mac & iOS'}</a>`}
     ${open ? html`<div class="modal-back" onClick=${event => { if (event.target === event.currentTarget && !busy) setOpen(false) }}><section class="modal browser-project-dialog" ref=${dialog} role="dialog" aria-modal="true" aria-labelledby="browser-project-title" tabIndex="-1" onKeyDown=${trap}>
       <header class="row gap"><div><h2 id="browser-project-title">Your browser projects</h2><p class="dialog-subtitle">Saved on this device, not uploaded.</p></div><span class="grow"></span><button type="button" class="ghost" disabled=${!!busy} onClick=${() => setOpen(false)}>Close</button></header>
