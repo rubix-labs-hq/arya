@@ -253,8 +253,8 @@ test('the assistant leads the page and is never described as Mac only', () => {
 
   // Where it works, what it reads, how it edits and what it costs.
   assert.ok(section.includes('In the Mac, iPad and iPhone apps and the local browser editor Edit with your AI account.'));
-  assert.ok(section.includes('The assistant reads your selection, playhead, transcript and rendered frames, then edits through the same timeline operations you use by hand.'));
-  assert.ok(section.includes('Each change comes with a receipt of what changed and reverses with Undo.'));
+  assert.ok(section.includes('The assistant looks at your selection, playhead, transcript and rendered frames, then makes the edit with the same timeline operations you use by hand.'));
+  assert.ok(section.includes('A card lists what changed, and one Undo takes it all back.'));
   assert.ok(section.includes('Connect ChatGPT where offered, or Claude Code, Codex or Google Antigravity on a Mac. Arya includes no AI credits.'));
   assert.ok(section.includes('On iPad and iPhone. Use ChatGPT where offered, an Anthropic API key, or a connection to Arya on your Mac.'));
   assert.ok(section.includes('You can edit and export without connecting an account.'));
@@ -385,7 +385,7 @@ test('shipped App Store release renders live iOS and Mac App Store 1.4.11 copy, 
   assert.match(text(live.download), /App Store iPhone, iPad and Mac · Version 1\.4\.11 In the App Store edition, editing and 1080p export are free/);
   assert.ok(live.download.includes('pt=127784283&amp;ct=site-download&amp;mt=8'));
   const home = text(live.home);
-  for (const highlight of ['Magnetic timeline', 'Live skimming', 'Drag media to tracks', 'Right-click to Ask Arya', 'Add to Ask Arya chips']) {
+  for (const highlight of ['Magnetic timeline', 'Live skimming', 'Drag media to tracks', 'Right-click to Ask Arya', 'Add to Ask Arya']) {
     assert.ok(home.includes(highlight), `home should mention ${highlight}`);
   }
 });
