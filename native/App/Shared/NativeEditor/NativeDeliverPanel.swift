@@ -3,6 +3,11 @@ import SwiftUI
 import CryptoKit
 import Darwin
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#elseif os(iOS)
+import UIKit
+#endif
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import Photos
 #endif
@@ -14,6 +19,46 @@ enum NativeExportDimensions {
         let w = Int(width.rounded()), h = (Double(w) * canvasHeight / canvasWidth).rounded()
         guard h.isFinite, h >= 2, h <= 16384 else { return nil }
         return (w, Int(h))
+    }
+    static func estimatedBytes(preset: String, duration: Double, width: Int, height: Int) -> Int64? {
+        guard duration.isFinite, duration > 0, width > 0, height > 0 else { return nil }
+        let pixels = Double(width * height) / (1920.0 * 1080.0)
+        let mbps: Double
+        switch preset {
+        case "h264-fast": mbps = 6 * max(0.35, pixels)
+        case "h264-web": mbps = 10 * max(0.35, pixels)
+        case "h264": mbps = 14 * max(0.35, pixels)
+        case "h264-high": mbps = 22 * max(0.35, pixels)
+        case "hevc": mbps = 16 * max(0.35, pixels)
+        case "prores-422": mbps = 147 * max(0.35, pixels)
+        case "prores-422hq": mbps = 220 * max(0.35, pixels)
+        case "prores-4444": mbps = 330 * max(0.35, pixels)
+        case "audio-m4a": mbps = 0.256
+        case "audio-wav": mbps = 1.536
+        default: return nil
+        }
+        return Int64((duration * mbps * 125_000).rounded())
+    }
+    static func youtubeChapters(project: [String: Any], composition: String?) -> String? {
+        let scope: [String: Any]
+        if let composition {
+            scope = (project["comps"] as? [String: Any])?[composition] as? [String: Any] ?? [:]
+        } else { scope = project }
+        let markers = (scope["markers"] as? [[String: Any]] ?? [])
+            .compactMap { marker -> (Double, String)? in
+                guard let t = marker["t"] as? NSNumber, CFGetTypeID(t) != CFBooleanGetTypeID(), t.doubleValue.isFinite, t.doubleValue >= 0 else { return nil }
+                let label = (marker["label"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return (t.doubleValue, label.isEmpty ? "Chapter" : label)
+            }
+            .sorted { $0.0 < $1.0 }
+        guard !markers.isEmpty else { return nil }
+        let hasHour = (markers.last?.0 ?? 0) >= 3600
+        return markers.map { time, label in
+            let total = Int(time.rounded(.down))
+            let h = total / 3600, m = (total % 3600) / 60, s = total % 60
+            let stamp = hasHour ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+            return "\(stamp) \(label)"
+        }.joined(separator: "\n")
     }
     static func markedRange(project: [String: Any], composition: String?, duration: Double) -> ClosedRange<Double>? {
         guard duration.isFinite, duration > 0 else { return nil }
@@ -478,7 +523,17 @@ struct NativeDeliverPanel: View {
                     Text("Height follows the composition aspect ratio. Change the composition format to reframe the video.").font(.caption).foregroundStyle(NativeEditorStyle.muted)
                     NativeNumberRow("Output frame rate", value: outputFPS, range: 1...120, step: 1, showsSlider: false) { outputFPS = $0 }
                 }
-                if let size = outputSize { Text("\(size.width) × \(size.height) · \((outputOverrides ? outputFPS : model.fps).formatted()) fps").font(.caption).foregroundStyle(NativeEditorStyle.muted) }
+                if let size = outputSize {
+                    let exportDuration: Double = {
+                        if exportScope == "range", let range = NativeExportDimensions.markedRange(project: model.project?.fields ?? [:], composition: model.composition, duration: model.duration) {
+                            return range.upperBound - range.lowerBound
+                        }
+                        return model.duration
+                    }()
+                    let estimate = NativeExportDimensions.estimatedBytes(preset: preset, duration: exportDuration, width: size.width, height: size.height)
+                        .map { " · ~\(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file))" } ?? ""
+                    Text("\(size.width) × \(size.height) · \((outputOverrides ? outputFPS : model.fps).formatted()) fps\(estimate)").font(.caption).foregroundStyle(NativeEditorStyle.muted)
+                }
                 if let outputError { Text(outputError).font(.caption).foregroundStyle(NativeEditorStyle.warning) }
                 if needsPro {
                     Text(proNoteText)
@@ -492,6 +547,21 @@ struct NativeDeliverPanel: View {
                 if !model.quickStartTools { exportActions }
                 Button("Save current frame") { still() }.disabled(model.metalFrame == nil)
                     .buttonStyle(NativeSecondaryButtonStyle(fill: true))
+                if let chapters = NativeExportDimensions.youtubeChapters(project: model.project?.fields ?? [:], composition: model.composition) {
+                    Button {
+                        #if os(macOS)
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(chapters, forType: .string)
+                        #elseif os(iOS)
+                        UIPasteboard.general.string = chapters
+                        #endif
+                        let count = chapters.split(separator: "\n").count
+                        model.status = "Copied \(count) chapter\(count == 1 ? "" : "s") to clipboard."
+                    } label: {
+                        Label("Copy YouTube chapters", systemImage: "list.bullet.rectangle")
+                    }
+                    .buttonStyle(NativeSecondaryButtonStyle(fill: true))
+                }
                 if let lastFile {
                     ShareLink(item: lastFile) {
                         Label("Share saved file", systemImage: "square.and.arrow.up")

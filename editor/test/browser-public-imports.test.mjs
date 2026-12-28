@@ -20,3 +20,15 @@ test('every module the hosted editor ships can load the modules it imports', () 
   }
   assert.deepEqual(missing, [])
 })
+
+// The hosted plugin list is written by hand, and once stayed the same from 1.0.0 to 1.5.2 while
+// captions, multicam and tracking were built. Leaving a plugin out has to be a decision.
+test('the hosted editor loads every plugin except the ones it cannot run', () => {
+  const leftOut = {
+    'shorts.js': 'picks passages from a transcript, and the hosted editor does not transcribe',
+  }
+  const plugins = fs.readdirSync(new URL('web/ui/plugins/', editor)).filter(file => file.endsWith('.js')).sort()
+  const index = fs.readFileSync(new URL('web/ui/plugins-index.js', editor), 'utf8')
+  const loaded = [...index.matchAll(/^import '\.\/plugins\/([^']+)'$/gm)].map(match => match[1]).sort()
+  assert.deepEqual(loaded, plugins.filter(file => !Object.hasOwn(leftOut, file)))
+})

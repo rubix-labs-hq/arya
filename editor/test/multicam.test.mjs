@@ -127,3 +127,20 @@ test('POST /api/multicam/sync: offsets within one frame for angles cut from one 
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('POST /api/multicam/sync keeps the time of sound that starts after the picture', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reel-multicam-late-'))
+  try {
+    await ff(['-f', 'lavfi', '-i', 'anoisesrc=d=9:c=pink:r=48000:a=0.4:seed=5', '-c:a', 'pcm_s16le', path.join(dir, 'master.wav')])
+    const picture = ['-f', 'lavfi', '-i', 'color=c=black:s=64x64:d=8:r=30'], codecs = ['-map', '0:v', '-map', '1:a', '-t', '8', '-c:v', 'mpeg4', '-c:a', 'pcm_s16le']
+    await ff([...picture, '-i', path.join(dir, 'master.wav'), ...codecs, path.join(dir, 'a.mov')])
+    // The same moment on the same clock, but this camera's sound track begins one second in.
+    await ff([...picture, '-itsoffset', '1', '-ss', '1', '-i', path.join(dir, 'master.wav'), ...codecs, path.join(dir, 'late.mov')])
+    const run = (command, args) => new Promise((resolve, reject) => execFile(command, args, { maxBuffer: 256e6, encoding: 'buffer' }, (error, stdout) => (error ? reject(error) : resolve({ stdout }))))
+    const { routes } = analysisRoutes({ ROOT: dir, DOT: dir, resolveMedia: src => src, run })
+    const result = await routes['POST /api/multicam/sync']({ srcs: [path.join(dir, 'a.mov'), path.join(dir, 'late.mov')] })
+    assert.ok(Math.abs(result.lags[1]) < 0.01, `lag ${result.lags[1]}`)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

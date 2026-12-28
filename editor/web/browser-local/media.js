@@ -100,6 +100,44 @@ export async function audioBuffer(file, from, duration, context, signal) {
   } finally { input.dispose() }
 }
 
+/**
+ * The first `maxSeconds` of a file's sound as mono samples at `rate`, where sample 0 is the start of
+ * the file. Sound that starts after the picture keeps its time. A file without sound gives none.
+ */
+export async function monoSignal(file, rate, maxSeconds) {
+  const input = inputFor(file)
+  try {
+    const track = await input.getPrimaryAudioTrack()
+    if (!track || !await track.canDecode()) return new Float64Array(0)
+    const length = Math.ceil(Math.min(maxSeconds, await track.computeDuration()) * rate)
+    const sums = new Float64Array(length), counts = new Uint32Array(length)
+    for await (const sample of new AudioSampleSink(track).samples(0, maxSeconds)) {
+      try {
+        const audio = sample.toAudioBuffer(), channels = Array.from({ length: audio.numberOfChannels }, (_, index) => audio.getChannelData(index))
+        for (let frame = 0; frame < audio.length; frame++) {
+          const bin = Math.floor((sample.timestamp + frame / audio.sampleRate) * rate)
+          if (bin < 0 || bin >= length) continue
+          let value = 0
+          for (const channel of channels) value += channel[frame]
+          sums[bin] += value / channels.length; counts[bin]++
+        }
+      } finally { sample.close() }
+    }
+    for (let index = 0; index < length; index++) if (counts[index]) sums[index] /= counts[index]
+    return sums
+  } finally { input.dispose() }
+}
+
+/** Lines up mono signals in a worker, so the page stays responsive. */
+export function alignSignals(signals, request) {
+  const worker = new Worker(new URL('./sync-worker.js', import.meta.url), { type: 'module' })
+  return new Promise((resolve, reject) => {
+    worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.result)
+    worker.onerror = event => reject(new Error(event.message || 'Audio sync could not start in this browser.'))
+    worker.postMessage({ signals, request }, signals.map(signal => signal.buffer))
+  }).finally(() => worker.terminate())
+}
+
 export async function capabilities() {
   const canvas = document.createElement('canvas'), gl = canvas.getContext('webgl2')
   const gpu = !!gl; gl?.getExtension('WEBGL_lose_context')?.loseContext()

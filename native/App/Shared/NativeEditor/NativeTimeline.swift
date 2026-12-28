@@ -1643,7 +1643,10 @@ struct NativeTimeline: View {
                     Button("Duplicate clip") { clipAction("duplicate", clip: clip) }
                     if clip.kind == "comp" { Button("Open composition") { clipAction("open", clip: clip) } }
                     Button("Precompose selection") { clipAction("precompose", clip: clip) }
+                    if model.selectedIDs.count >= 2 { Button("Link selected clips") { clipAction("link", clip: clip) } }
+                    if model.selectedIDs.count == 2 { Button("Join adjacent clips") { clipAction("join", clip: clip) } }
                     if clip.kind == "video" && !clip.fields.string("link").isEmpty { Button("Unlink audio and video") { clipAction("detach", clip: clip) } }
+                    if gapMidpointBefore(clip) != nil { Button("Close gap before clip") { clipAction("closeGap", clip: clip) } }
                     Button("Delete selection", role: .destructive) { deleteSelection(false) }
                     Button("Ripple delete selection", role: .destructive) { deleteSelection(true) }
                 }
@@ -2020,6 +2023,13 @@ struct NativeTimeline: View {
         openMotion()
     }
 
+    private func gapMidpointBefore(_ clip: NativeClip) -> (trackID: String, at: Double)? {
+        guard let track = model.tracks.first(where: { $0.clips.contains(where: { $0.id == clip.id }) }), !track.locked else { return nil }
+        let previousEnd = track.clips.filter { $0.id != clip.id && $0.end <= clip.start + 1e-4 }.map(\.end).max() ?? 0
+        guard clip.start - previousEnd > 1e-3 else { return nil }
+        return (track.id, (previousEnd + clip.start) * 0.5)
+    }
+
     private func clipAction(_ action: String, clip: NativeClip) {
         if action == "open" { model.composition = clip.fields.string("comp"); return }
         if !model.selectedIDs.contains(clip.id) { selectClip(clip.id, extending: false) }
@@ -2031,6 +2041,12 @@ struct NativeTimeline: View {
             let source = try capture(clip.id)
             let operation: [String: Any]
             if action == "detach" { operation = ["op": "detach_audio", "id": clip.id] }
+            else if action == "link" { operation = ["op": "link", "ids": source.selected.sorted()] }
+            else if action == "join" { operation = ["op": "join", "ids": source.selected.sorted()] }
+            else if action == "closeGap" {
+                guard let gap = gapMidpointBefore(clip) else { return }
+                operation = ["op": "close_gap", "track": gap.trackID, "at": gap.at]
+            }
             else { operation = ["op": "precompose", "ids": source.selected.sorted(), "name": clip.name] }
             guard matches(source) else { return }
             model.editBatch(source.scoped([operation]), expectedVersion: source.version, feedback: true)
@@ -2868,7 +2884,12 @@ private struct NativeTimelineClip: View {
         Button("Duplicate clip") { action("duplicate") }
         if clip.kind == "comp" { Button("Open composition") { action("open") } }
         Button("Precompose selection") { action("precompose") }
+        if model.selectedIDs.count >= 2 { Button("Link selected clips") { action("link") } }
+        if model.selectedIDs.count == 2 { Button("Join adjacent clips") { action("join") } }
         if clip.kind == "video" && !clip.fields.string("link").isEmpty { Button("Unlink audio and video") { action("detach") } }
+        if !track.locked && (track.clips.filter { $0.id != clip.id && $0.end <= clip.start + 1e-4 }.map(\.end).max() ?? 0) < clip.start - 1e-3 {
+            Button("Close gap before clip") { action("closeGap") }
+        }
         Button("Match Frame") {
             if let matchFrame {
                 do { model.matchFrame(try matchFrame.get()) } catch { model.status = error.localizedDescription }

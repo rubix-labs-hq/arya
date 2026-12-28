@@ -153,6 +153,28 @@ export function DeliverPage() {
   const exportJobs = s.jobs.filter(job => job.kind === 'export' && !(dismissed.root === s.root && dismissed.ids.includes(job.id)))
   const dismiss = id => setDismissed(previous => ({ root: s.root, ids: [...(previous.root === s.root ? previous.ids : []), id] }))
   const retry = job => request.current.run(requestedSpecs.get(job.id), native ? s.project : null)
+  const chapterMarkers = (p.markers ?? []).filter(m => m?.kind === 'chapter' && Number.isFinite(m.t) && m.t >= range.in - 1e-4 && m.t < range.out - 1e-4).sort((a, b) => a.t - b.t)
+  const copyChapters = async () => {
+    const items = []
+    if (chapterMarkers.length && chapterMarkers[0].t > range.in + 0.5) items.push({ t: 0, title: 'Intro' })
+    for (const m of chapterMarkers) {
+      const sec = Math.max(0, Math.round(m.t - range.in))
+      if (items.length && sec <= items.at(-1).t) continue
+      items.push({ t: sec, title: String(m.label ?? '').trim() || `Chapter ${items.length + 1}` })
+    }
+    const hasHour = (range.out - range.in) >= 3600
+    const fmt = sec => {
+      const hh = Math.floor(sec / 3600), mm = Math.floor(sec / 60) % 60, ss = sec % 60
+      const pad = n => String(n).padStart(2, '0')
+      return hasHour ? `${hh}:${pad(mm)}:${pad(ss)}` : `${mm}:${pad(ss)}`
+    }
+    const text = items.map(it => `${fmt(it.t)} ${it.title.replace(/[\r\n]+/g, ' ')}`).join('\n')
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
+      await navigator.clipboard.writeText(text)
+      toast(`Copied ${items.length} chapters`)
+    } catch { toast('Could not copy chapters to clipboard', 'error') }
+  }
   const render = () => request.current.run({ preset: choice.preset, name, width: outW, height: outH, fps: fps ?? p.fps, range, ...(composition ? { comp: s.openComp } : {}) }, native ? s.project : null)
   const still = async () => {
     try {
@@ -209,7 +231,7 @@ export function DeliverPage() {
         ${renderRequest.phase === 'failed' ? html`<div class="hint" role="alert">Render could not start: ${renderRequest.error} Retry when you’re ready.</div>` : null}
         ${host.kind === 'browser-local' && (range.out - range.in <= 0 || range.out - range.in > 300) ? html`<div class="hint" role="note">${range.out - range.in <= 0 ? 'Add media or mark a non-empty In → Out range before rendering.' : android ? 'This range is longer than the five-minute export limit. Mark a shorter In → Out range before rendering.' : html`This range is longer than the five-minute browser export limit. Mark a shorter In → Out range, or <a class="settings-link" href="/download/" target="_blank" rel="noopener noreferrer">download Arya for Mac, iPhone or iPad</a> for unlimited export length.`}</div>` : null}
         <div class="hint">${host.kind === 'browser-local' ? (android ? 'This app renders the GPU compositor and audio mix, then saves the completed file on this device. Use Download in Saved exports. Keep this app open during rendering. Exports up to five minutes are supported here. Available presets depend on device codecs.' : 'Your browser renders the GPU compositor and audio mix, then saves the completed file on this device. Use Download in Saved exports. Keep this tab open during rendering. Browser exports support up to five minutes. Available presets depend on your browser’s codecs.') : native ? 'Renders use the viewer compositor and audio mixer. WebCodecs encodes the file and Arya saves it in your project. For ProRes, GIF or PNG sequences, turn off View > Web Editor and render from the Deliver page.' : 'Renders use the same compositor as the viewer, in a background browser, encoded by ffmpeg.'}</div>
-        ${registry.deliver.length ? html`<h3>Interchange</h3><div class="row gap wrap">${registry.deliver.map(a => html`<button class="ghost" onClick=${() => a.run(p)}>${a.label}</button>`)}</div>` : null}
+        ${registry.deliver.length || chapterMarkers.length ? html`<h3>Interchange</h3><div class="row gap wrap">${registry.deliver.map(a => html`<button class="ghost" onClick=${() => a.run(p)}>${a.label}</button>`)}${chapterMarkers.length ? html`<button class="ghost" onClick=${copyChapters}>Copy chapters</button>` : null}</div>` : null}
       </div>
       <div class="deliver-center"><div class="deliver-viewer-tools"><button class="ghost tiny" disabled=${host.kind === 'browser-local'} title=${host.kind === 'browser-local' ? (android ? 'Still-frame saving is not available on this device.' : 'Still-frame saving is not available in the browser editor.') : undefined} onClick=${still}><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="7" width="17" height="12" rx="2" /><path d="M8.5 7l1.2-2.2h4.6L15.5 7" /><circle cx="12" cy="13" r="3" /></svg>Save still frame</button></div><${Viewer} compact=${true} /></div>
       <div class="panel deliver-queue">

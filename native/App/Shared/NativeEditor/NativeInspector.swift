@@ -874,7 +874,7 @@ struct NativeInspector: View {
                         let currentDur = clip.fields.dictionary("transitionIn").number("dur", 0.5)
                         model.edit(["op": "transition", "id": clip.id, "type": $0, "dur": currentDur > 0 ? currentDur : 0.5])
                     })) {
-                        ForEach(["none", "crossDissolve", "dipBlack", "dipWhite", "wipeLeft", "wipeRight", "wipeUp", "wipeDown", "slideLeft", "slideRight", "pushLeft", "pushRight", "zoomIn", "iris", "blurDissolve"], id: \.self) { Text(NativeOptionName.words($0)).tag($0) }
+                        ForEach(["none", "crossDissolve", "gammaCross", "dipBlack", "dipWhite", "wipeLeft", "wipeRight", "wipeUp", "wipeDown", "slideLeft", "slideRight", "pushLeft", "pushRight", "zoomIn", "iris", "blurDissolve"], id: \.self) { Text(NativeOptionName.words($0)).tag($0) }
                     }
                     .labelsHidden()
                 } label: { Text("Transition").font(NativeType.control).foregroundStyle(NativeEditorStyle.muted) }

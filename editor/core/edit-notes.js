@@ -340,6 +340,31 @@ function fillScaleNotes(before, after, made) {
     `${capped(people)}, so more of the picture is cropped. Check that the subject stays in frame.`)]
 }
 
+/** Accidental 1-2 frame flash gaps introduced between adjacent enabled clips on a visible video track. */
+function flashGapNotes(before, after, made) {
+  const parts = [], people = []
+  const moved = id => {
+    const old = before.clips.get(id), now = after.clips.get(id)
+    return !old || made.has(id) || old.track.id !== now.track.id || old.comp !== now.comp || old.clip.start !== now.clip.start || old.clip.dur !== now.clip.dur || (old.clip.enabled === false) !== (now.clip.enabled === false)
+  }
+  for (const { track, fps } of after.tracks) {
+    if (track.kind !== 'video' || track.hidden) continue
+    const clips = (track.clips ?? []).filter(c => c.enabled !== false).sort((a, b) => a.start - b.start)
+    for (let i = 0; i < clips.length - 1; i++) {
+      const a = clips[i], b = clips[i + 1]
+      if (!moved(a.id) && !moved(b.id)) continue
+      const gap = b.start - clipEnd(a)
+      if (!(gap > 0.25 / fps && gap <= 2.5 / fps)) continue
+      const frames = Math.max(1, Math.round(gap * fps))
+      parts.push(`${frames}-frame gap (${num(gap)}s) on ${track.id} between ${a.id} and ${b.id} at ${num(clipEnd(a))}s`)
+      people.push(`${frames}-frame blank gap on ${track.name ?? track.id} at ${num(clipEnd(a))}s`)
+    }
+  }
+  if (!parts.length) return []
+  return [note(`Tiny blank gaps that will flash black for 1-2 frames: ${capped(parts)}. Use close_gap or trim one side to close them.`,
+    `Tiny blank ${people.length === 1 ? 'gap' : 'gaps'} that will flash during playback: ${capped(people)}.`)]
+}
+
 /**
  * Short facts about what `ops` did between two project states. `created` is the id list applyOps
  * returned. Returns at most ten strings and never throws: a note must not fail an edit that landed.
@@ -351,6 +376,7 @@ export function editNotes(before, after, { ops = [], created = [], audience = 'a
     const old = indexClips(before), now = indexClips(after), made = new Set(created)
     const notes = [
       ...overlapNote(old, now, made),
+      ...flashGapNotes(old, now, made),
       ...titleWidthNotes(old, now, made),
       ...shortenedTextNote(old, now, ops),
       ...speedNotes(old, now, ops, after),

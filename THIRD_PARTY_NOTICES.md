@@ -8,9 +8,9 @@ Arya includes the components listed below. Their license texts follow in full. A
 | --- | --- | --- | --- |
 | Preact | 10.29.8 | MIT | [preact on npm](https://www.npmjs.com/package/preact/v/10.29.8) |
 | htm | 3.1.1 | Apache-2.0 | [htm on npm](https://www.npmjs.com/package/htm/v/3.1.1) |
-| Mediabunny | 1.66.5 | MPL-2.0 | [mediabunny on npm](https://www.npmjs.com/package/mediabunny/v/1.66.5) |
+| Mediabunny | 1.66.7 | MPL-2.0 | [mediabunny on npm](https://www.npmjs.com/package/mediabunny/v/1.66.7) |
 
-Mediabunny's unmodified source for version 1.66.5 is in the `src/` directory of the [exact source package](https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.5.tgz). Its package also contains the MPL-2.0 license. The shipped minified module is the bundle from that package. This source-access notice applies to Mediabunny, independently of the publication status of Arya's own repository. Distributions that modify Mediabunny must provide the corresponding modified source and keep its notices.
+Mediabunny's unmodified source for version 1.66.7 is in the `src/` directory of the [exact source package](https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.7.tgz). Its package also contains the MPL-2.0 license. The shipped minified module is the bundle from that package. This source-access notice applies to Mediabunny, independently of the publication status of Arya's own repository. Distributions that modify Mediabunny must provide the corresponding modified source and keep its notices.
 
 ## Fonts
 
@@ -1047,4 +1047,4 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## Stripe Node SDK (tip event receiver only)
 
-The optional-tip server function uses Stripe Node SDK 23.2.0 under the MIT license. Source: https://github.com/stripe/stripe-node. The full license is included as `STRIPE_LICENSE.txt` in the server function. Stripe is not added to the Mac or iOS application bundles.
+The optional-tip server function uses Stripe Node SDK 23.3.0 under the MIT license. Source: https://github.com/stripe/stripe-node. The full license is included as `STRIPE_LICENSE.txt` in the server function. Stripe is not added to the Mac or iOS application bundles.

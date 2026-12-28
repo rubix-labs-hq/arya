@@ -43,8 +43,13 @@ public enum MediaProbe {
         var codec: String?
         var pixFmt: String?
         var rotation = 0
+        var vfr = false
+        var sar: [Int]?
+        var displayWidth: Double?
+        var displayHeight: Double?
+        var hasAlpha = false
         if let video {
-            let (natural, transform, rate, formats) = try await video.load(.naturalSize, .preferredTransform, .nominalFrameRate, .formatDescriptions)
+            let (natural, transform, rate, minDur, formats) = try await video.load(.naturalSize, .preferredTransform, .nominalFrameRate, .minFrameDuration, .formatDescriptions)
             rotation = degrees(transform)
             if natural.width.isFinite, natural.height.isFinite {
                 width = Double(abs(natural.width)).rounded()
@@ -54,11 +59,28 @@ public enum MediaProbe {
             guard let w = width, let h = height, w > 0, h > 0 else {
                 throw Unreadable(path: url.lastPathComponent, reason: "video track has no valid dimensions")
             }
-            if rate.isFinite, rate > 0 { fps = (Double(rate) * 1000).rounded() / 1000 }
+            if rate.isFinite, rate > 0 {
+                fps = (Double(rate) * 1000).rounded() / 1000
+                if minDur.isNumeric, minDur.seconds.isFinite, minDur.seconds > 0 {
+                    let peakRate = 1.0 / minDur.seconds
+                    if peakRate <= 240, abs(peakRate - Double(rate)) / max(peakRate, Double(rate)) > 0.12 { vfr = true }
+                }
+            }
             if let format = formats.first {
                 let fourcc = CMFormatDescriptionGetMediaSubType(format)
                 codec = videoCodecName(fourcc)
                 pixFmt = proResPixelFormat(fourcc)
+                if let pixFmt, pixFmt.hasPrefix("yuva") || pixFmt.hasPrefix("rgba") { hasAlpha = true }
+                if let ext = CMFormatDescriptionGetExtensions(format) as? [CFString: Any],
+                   let par = ext[kCMFormatDescriptionExtension_PixelAspectRatio] as? [CFString: Any],
+                   let hSpacing = (par[kCMFormatDescriptionKey_PixelAspectRatioHorizontalSpacing] as? NSNumber)?.intValue,
+                   let vSpacing = (par[kCMFormatDescriptionKey_PixelAspectRatioVerticalSpacing] as? NSNumber)?.intValue,
+                   hSpacing > 0, vSpacing > 0, abs(Double(hSpacing) / Double(vSpacing) - 1.0) > 0.01 {
+                    let oriented = rotation % 180 != 0 ? [vSpacing, hSpacing] : [hSpacing, vSpacing]
+                    sar = oriented
+                    displayWidth = (w * Double(oriented[0]) / Double(oriented[1])).rounded()
+                    displayHeight = h
+                }
             }
         }
         var channels: Int?
@@ -85,6 +107,11 @@ public enum MediaProbe {
             ("channels", channels.map { .int($0) }),
             ("rotation", rotation == 0 ? nil : .int(rotation)),
             ("size", .number(Double(size))),
+            ("vfr", vfr ? .bool(true) : nil),
+            ("hasAlpha", hasAlpha ? .bool(true) : nil),
+            ("sar", sar.map { .array($0.map { .int($0) }) }),
+            ("displayWidth", JSON.num(displayWidth)),
+            ("displayHeight", JSON.num(displayHeight)),
         ])
     }
 
@@ -116,9 +143,15 @@ public enum MediaProbe {
         ])
     }
 
-    /// The first video track, skipping cover art and other non-visual tracks.
+    /// The first video track, skipping cover art and other non-visual tracks when a real video track exists.
     static func firstVisual(_ tracks: [AVAssetTrack]) async throws -> AVAssetTrack? {
-        tracks.first { $0.mediaType == .video }
+        let visual = tracks.filter { $0.mediaType == .video }
+        guard visual.count > 1 else { return visual.first }
+        for track in visual {
+            let (playable, rate) = try await track.load(.isPlayable, .nominalFrameRate)
+            if playable && rate > 0 { return track }
+        }
+        return visual.first
     }
 
     /// The clockwise display rotation in degrees (0, 90, 180, 270) a track's transform applies.

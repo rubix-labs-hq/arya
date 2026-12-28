@@ -105,6 +105,9 @@ enum MetalShaders {
     "uLow",
     "uCount",
     "uDir"
+  ],
+  "clear": [
+    "uColor"
   ]
 ]
     static let source = #"""
@@ -556,6 +559,16 @@ float4 pixel_transition(float2 vUv, float2 pixel, constant float4 *u, texture2d<
     float2 q = (uv - 0.5) * float2(uAspect, 1.0);
     float r = p * length(float2(uAspect, 1.0)) * 0.55;
     return mix(readInside(uA, uv), readInside(uB, uv), smoothstep(r + soft, r - soft, length(q)));
+  } else if (uType == 13) {
+    // Gamma-corrected linear-light crossfade to eliminate the sRGB dark-midpoint dip.
+    float4 ca = readInside(uA, uv);
+    float4 cb = readInside(uB, uv);
+    float3 la = ca.a > 1e-5 ? pow(max(ca.rgb / ca.a, float3(0.0)), float3(2.2)) : float3(0.0);
+    float3 lb = cb.a > 1e-5 ? pow(max(cb.rgb / cb.a, float3(0.0)), float3(2.2)) : float3(0.0);
+    float a = mix(ca.a, cb.a, p);
+    float3 lin = mix(la * ca.a, lb * cb.a, p);
+    float3 rgb = a > 1e-5 ? pow(max(lin / a, float3(0.0)), float3(1.0 / 2.2)) * a : float3(0.0);
+    return float4(rgb, a);
   } else {
     return mix(readInside(uA, uv), readInside(uB, uv), p);
   }
@@ -610,6 +623,10 @@ kernel void reel_mask(texture2d<float> base [[texture(0)]], texture2d<float> top
   b *= u[1].x;
   float alpha = u[0].x == 1.0 ? a * (1.0 - b) : u[0].x == 2.0 ? a * b : b + a * (1.0 - b);
   dst.write(float4(alpha), gid);
+}
+kernel void reel_clear(texture2d<float, access::write> dst [[texture(0)]], constant float4 *u [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+  if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+  dst.write(u[0], gid);
 }
 
 """#

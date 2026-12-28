@@ -15,6 +15,7 @@ import { applyOps, clipEnd, multicamTime, timecode } from '/core/project.js'
 import { angleAt } from '../../engine/frame.js'
 import { mediaUrl } from '../../engine/media.js'
 import { player } from '../engine-host.js'
+import { mediaDisplayName } from '../media-label.js'
 import { registerBrowserTab, registerClipMenu, registerInspector, registerViewerOverlay } from '../registry.js'
 import { api, edit, set, store, subscribe, toast, useStore, useTime, viewProject } from '../store.js'
 
@@ -24,7 +25,9 @@ const css = `
 .mc-panel { position: absolute; z-index: 5; background: #0b0b0ee6; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; box-shadow: 0 6px 24px #0008; }
 .mc-head { display: flex; align-items: center; gap: 4px; padding: 3px 6px; font-size: 11px; color: var(--muted); }
 .mc-head b { color: var(--text); font-weight: 600; }
-.mc-head button { padding: 0 5px; font-size: 11px; }
+.mc-head > span { white-space: nowrap; }
+.mc-head .mc-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mc-head button { flex: none; padding: 0 5px; font-size: 11px; }
 .mc-rec { color: #ff5f57; font-weight: 700; }
 .mc-grid { display: grid; gap: 2px; padding: 2px; }
 .mc-cell { position: relative; cursor: pointer; background: #000; outline: 2px solid transparent; outline-offset: -2px; }
@@ -74,7 +77,8 @@ function multicamAt(p, t) {
   return null
 }
 
-const name = src => String(src).split('/').pop().replace(/\.[^.]+$/, '')
+const fileName = src => mediaDisplayName(src, store.project?.assets?.[src])
+const name = src => fileName(src).replace(/\.[^.]+$/, '')
 
 const UNSCOPED = ['import', 'project', 'range', 'marker', 'markers', 'update_marker', 'delete_marker', 'add_comp', 'replace']
 
@@ -255,6 +259,9 @@ function AngleViewer({ p, rect }) {
   const canvases = useRef([])
   const latest = useRef(null)
   latest.current = c ? { c, p } : null
+  const settled = useRef(false)
+  // A new panel size clears the canvases, so they need painting again.
+  useEffect(() => { settled.current = false }, [rect.w, s.mcSize, p.width, p.height])
 
   useEffect(() => {
     if (!c) return undefined
@@ -274,10 +281,10 @@ function AngleViewer({ p, rect }) {
       if (!playing && !changed && now - lastDraw < 250) return
       const draw = playing ? now - lastDraw > 30 : changed || now - lastDraw > 250
       if (!playing && !changed) {
-        // Only repaint idle thumbnails if a video just finished seeking/loading.
-        const anySeeking = clip.angles.slice(0, 9).some((_, i) => videos.get(`${clip.id}#${i}`)?.el.seeking)
-        if (!anySeeking) return
+        // Idle angles repaint until each one shows its frame: a video can still be loading on the first pass.
+        if (settled.current) return
       }
+      if (draw) settled.current = true
       if (draw) { lastDraw = now; lastMt = mt; lastClip = clip; lastPlaying = playing }
       clip.angles.slice(0, 9).forEach((angle, i) => {
         const asset = view.assets[angle.src] ?? {}
@@ -299,6 +306,7 @@ function AngleViewer({ p, rect }) {
         }
         const cv = canvases.current[i]
         if (!draw || !cv) return
+        if (inside && !v.error && (v.seeking || v.readyState < 2)) settled.current = false
         const ctx = cv.getContext('2d')
         if (!inside) {
           ctx.fillStyle = '#000'
@@ -335,8 +343,8 @@ function AngleViewer({ p, rect }) {
   return html`
     <div class="mc-panel" style=${{ left: `${rect.x + rect.w - panelW}px`, top: `${rect.y}px`, width: `${panelW}px` }} onPointerDown=${stop} onDblClick=${stop}>
       <div class="mc-head">
-        <b>Multicam</b><span>${c.id}</span>${recording ? html`<span class="mc-rec">● ${s.mcPending} cut${s.mcPending === 1 ? '' : 's'}</span>` : html`<span>· click or press 1–${n}</span>`}
-        <span style=${{ flex: 1 }}></span>
+        <b>Multicam</b><span>${c.id}</span>${recording ? html`<span class="mc-rec">● ${s.mcPending} cut${s.mcPending === 1 ? '' : 's'}</span>` : null}
+        <span class="mc-hint">${recording ? '' : `· click or press 1–${n}`}</span>
         ${Object.keys(SIZES).map(k => html`<button class=${`ghost tiny ${(s.mcSize ?? 'm') === k ? 'on' : ''}`} title="Angle viewer size" onClick=${() => size(k)}>${k.toUpperCase()}</button>`)}
         <button class="ghost tiny" title="Hide the angle viewer (Multicam tab or clip menu brings it back)" onClick=${() => set({ mcViewer: false })}>✕</button>
       </div>
@@ -402,17 +410,17 @@ function MulticamBrowser({ project: p }) {
             <label class="mc-row" title=${src}>
               <input type="checkbox" checked=${i >= 0} onChange=${() => toggle(src)} />
               <span class="num">${i >= 0 ? i + 1 : ''}</span>
-              <span class="src">${src.split('/').pop()}</span>
+              <span class="src">${fileName(src)}</span>
               <span class="muted">${a.hasAudio ? timecode(a.duration, 30, false).replace(/^00:/, '') : 'no audio'}</span>
             </label>`
         })}
       </div>
       ${sync ? html`
         <div class="mc-list">
-          ${sync.srcs.map((src, i) => html`<div class="mc-row"><span class="num">${i + 1}</span><span class="src">${src.split('/').pop()}</span><span>${sync.offsets[i].toFixed(3)}s</span><span class="muted" title="Correlation at the chosen offset">${Math.round(sync.confidence[i] * 100)}%</span></div>`)}
+          ${sync.srcs.map((src, i) => html`<div class="mc-row"><span class="num">${i + 1}</span><span class="src">${fileName(src)}</span><span>${sync.offsets[i].toFixed(3)}s</span><span class="muted" title="Correlation at the chosen offset">${Math.round(sync.confidence[i] * 100)}%</span></div>`)}
         </div>` : null}
       <label class="row gap mc-note"><input type="checkbox" checked=${withAudio} onChange=${e => setWithAudio(e.target.checked)} /> Put angle 1's sound on an audio track (linked)</label>
-      <div class="row gap">
+      <div class="row gap wrap">
         <button class="ghost" disabled=${!canSync || picked.length < 2 || busy} onClick=${doSync}>Sync by audio</button>
         <button disabled=${picked.length < 2 || picked.length > 9 || busy} onClick=${create}>Create multicam clip</button>
       </div>

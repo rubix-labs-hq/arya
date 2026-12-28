@@ -4,9 +4,9 @@
 
 ## Availability
 
-- Mac: version 1.5.1, macOS 14 or later, Apple silicon and Intel. Signed and notarized download: https://github.com/rubix-labs-hq/arya/releases/download/v1.5.1/Arya-1.5.1.dmg. SHA-256: c4bf0c3bd279011b56a35343200f83143936d95cf1f0e7d9f458cbd6978ff90a.
+- Mac: version 1.6.1, macOS 14 or later, Apple silicon and Intel. Signed and notarized download: https://github.com/rubix-labs-hq/arya/releases/download/v1.6.1/Arya-1.6.1.dmg. SHA-256: edffe04b6890c54bfbe0905b041fa12f1d52467ac6a8852f9cf5ebb19f3c5c2e.
 - iPhone and iPad: version 1.4.11, available on the App Store: https://apps.apple.com/app/arya-video-editor/id6826357116. Editing and export up to 1080p are free, with no watermark, ads or account. Arya Pro adds export above 1080p (4K and up to 8K), Apple ProRes 422, 422 HQ and 4444, and HDR10 (PQ) and HLG delivery.
-- Mac App Store edition: version 1.4.1, on the same App Store listing. It has the same free tier and Arya Pro as the iPhone and iPad apps.
+- Mac App Store edition: version 1.4.11, on the same App Store listing. It has the same free tier and Arya Pro as the iPhone and iPad apps.
 - Browser editor: https://editwitharya.app/editor/. Browser storage is local to this origin. Use exported backups; this is not cloud storage.
 
 ## Editing
@@ -15,7 +15,7 @@ Arya supports timeline editing, titles and shapes, color adjustments, motion key
 
 ## Hosted browser limits
 
-The hosted editor has no assistant, Figma import, speech transcription, captions, denoise, voice cleanup, multicam audio sync or FCPXML/OTIO interchange. Hosted exports are limited to H.264, HEVC, WAV and AAC and five minutes.
+The hosted editor has no assistant, Figma import, speech transcription, shorts tools, denoise or voice cleanup. It does include captions with SRT and WebVTT, multicam audio sync, motion tracking, and FCPXML and OTIO interchange. Hosted exports are limited to H.264, HEVC, WAV and AAC and five minutes.
 
 ## Optional connections
 

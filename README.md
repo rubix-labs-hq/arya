@@ -123,11 +123,13 @@ The native apps (Mac, iPhone and iPad) and the local browser editor share the sa
 | Timeline editing, color, motion, audio mixing | Yes | Yes | Yes |
 | Track matte controls, render queue | Yes | Yes | Yes |
 | Export formats | H.264, HEVC, ProRes, GIF, PNG, WAV, AAC | H.264, HEVC, ProRes, GIF, PNG, WAV, AAC | H.264, HEVC, WAV, AAC, up to 5 minutes |
-| Transcription, captions and shorts | Yes (Apple speech) | Yes (whisper.cpp) | No |
+| Captions, with SRT and WebVTT | Yes | Yes | Yes |
+| Transcription and shorts | Yes (Apple speech) | Yes (whisper.cpp) | No |
 | Loudness metering and normalization | Yes | Yes | Yes |
-| Denoise, voice cleanup, multicam sync | Yes | Yes | No |
-| FCPXML, OpenTimelineIO, SRT, WebVTT | Yes | Yes | No |
-| CMX 3600 EDL export | Yes | Yes | No |
+| Multicam audio sync, motion tracking, stabilization | Yes | Yes | Yes |
+| Denoise, voice cleanup | Yes | Yes | No |
+| FCPXML, OpenTimelineIO | Yes | Yes | Yes |
+| CMX 3600 EDL export | Yes | Yes | Yes |
 | Figma import | Yes | Yes | No |
 | AI assistant | Yes | Yes | No |
 | Where projects live | A folder you choose | A folder you choose | This browser's storage. Use backups. |

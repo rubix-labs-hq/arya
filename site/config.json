@@ -18,15 +18,34 @@
   },
   "release": {
     "ready": true,
-    "version": "1.5.1",
-    "macURL": "https://github.com/rubix-labs-hq/arya/releases/download/v1.5.1/Arya-1.5.1.dmg",
-    "sha256": "c4bf0c3bd279011b56a35343200f83143936d95cf1f0e7d9f458cbd6978ff90a",
-    "size": "106 MB",
+    "version": "1.6.1",
+    "macURL": "https://github.com/rubix-labs-hq/arya/releases/download/v1.6.1/Arya-1.6.1.dmg",
+    "sha256": "edffe04b6890c54bfbe0905b041fa12f1d52467ac6a8852f9cf5ebb19f3c5c2e",
+    "size": "107 MB",
     "minimumOS": "macOS 14",
     "architectures": "Apple silicon and Intel",
     "notarized": true,
     "allowedHosts": [
       "github.com"
+    ],
+    "whatsNew": {
+      "releaseDate": "2026-12-26",
+      "headline": "Safer timeline edits and updates when you quit",
+      "highlights": [
+        "Join two pieces of a shot while keeping the outer fades. Arya checks for edits you might lose before removing the cut.",
+        "Move linked audio and video together without pushing sound past the next clip.",
+        "Split and insert footage in imported projects without linking unrelated clips.",
+        "Starting with 1.6.1, Arya can verify and install future updates when you quit. You can postpone an update or turn off automatic installation in Settings."
+      ]
+    }
+  },
+  "editorVersion": "1.6.1",
+  "editorWhatsNew": {
+    "headline": "Safer cuts and better audio sync",
+    "highlights": [
+      "Join two pieces of a shot while keeping the outer fades. Arya checks for edits you might lose before removing the cut.",
+      "Move linked audio and video together without pushing sound past the next clip.",
+      "Split and insert footage in imported projects without linking unrelated clips."
     ]
   },
   "mobileRelease": {
@@ -42,8 +61,8 @@
     ]
   },
   "macAppStoreRelease": {
-    "version": "1.4.1",
-    "build": "17",
+    "version": "1.4.11",
+    "build": "30",
     "pro": true
   },
   "publicSourceURL": "https://github.com/rubix-labs-hq/arya",

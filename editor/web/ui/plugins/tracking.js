@@ -20,10 +20,13 @@ import {
 } from '../../engine/tracker.js'
 import { player } from '../engine-host.js'
 import { registerClipMenu, registerInspector, registerTool, registerViewerOverlay } from '../registry.js'
+import { host } from '../../host.js'
 import { api, edit, set, store, time, toast, useStore, useTime, viewProject } from '../store.js'
 
 const html = htm.bind(h)
 const client = new TrackerClient()
+// Deshake and optical flow render with ffmpeg. The hosted editor shows them only on a clip that already has one.
+const hosted = host.kind === 'browser-local'
 
 // ---------------------------------------------------------------- styles
 
@@ -668,13 +671,13 @@ function StabilizeTab({ clip }) {
         ${preview.zoom >= 1.4999 ? html`<div class="trk-note warn">The shake needs more than a 1.5× zoom; edges will show. Try more smoothness.</div>` : null}
         <div class="row gap"><button onClick=${apply}>Apply stabilization</button><button class="ghost" onClick=${clear}>Remove</button></div>
       ` : st.steps ? html`<div class="trk-note warn">The clip changed since the analysis: analyze again.</div>` : null}
-      <h4 style=${{ margin: '10px 0 2px' }}>Render with ffmpeg deshake</h4>
-      <div class="trk-note">${canRender ? "Renders the clip's range through ffmpeg deshake into media/stabilized/ and swaps it in (one undo restores the original)." : s.caps.host === 'browser-local' ? 'Deshake rendering needs Arya for Mac or the local editor. Keyframe stabilization is available above.' : 'Open the browser editor to render deshake. Keyframe stabilization is available above.'}</div>
+      ${hosted && !clip.deshake ? null : html`<h4 style=${{ margin: '10px 0 2px' }}>Render with ffmpeg deshake</h4>
+      <div class="trk-note">${canRender ? "Renders the clip's range through ffmpeg deshake into media/stabilized/ and swaps it in (one undo restores the original)." : hosted ? 'Deshake rendering needs Arya for Mac or the local editor. Keyframe stabilization is available above.' : 'Open the browser editor to render deshake. Keyframe stabilization is available above.'}</div>
       ${clip.deshake ? html`
         <div class="kv"><span>Source</span><b title=${clip.src}>${String(clip.src).split('/').pop()}</b></div>
         <div class="row gap"><button class="ghost" onClick=${() => edit({ op: 'update', id: clip.id, set: { src: clip.deshake.src, in: clip.deshake.in, deshake: null } }, `original media back on ${clip.id}`)}>Back to the original</button></div>
       ` : html`<div class="row gap"><button disabled=${!canRender} onClick=${() => deshake(clip)}>Render deshake</button></div>`}
-      <${RenderJob} path="/api/stabilize/render" clip=${clip} />
+      <${RenderJob} path="/api/stabilize/render" clip=${clip} />`}
     </div>
   `
 }
@@ -732,7 +735,7 @@ registerViewerOverlay({
 
 registerInspector({ id: 'tracking', label: 'Track', order: 60, when: c => isVideo(c), component: TrackTab })
 registerInspector({ id: 'stabilize', label: 'Stabilize', order: 61, when: c => isVideo(c), component: StabilizeTab })
-registerInspector({ id: 'speed', label: 'Speed', order: 62, when: c => isVideo(c), component: SpeedTab })
+registerInspector({ id: 'speed', label: 'Speed', order: 62, when: c => isVideo(c) && (!hosted || Boolean(c.retime)), component: SpeedTab })
 
 registerClipMenu((p, hit) => {
   const c = hit.clip
@@ -742,8 +745,8 @@ registerClipMenu((p, hit) => {
   return [
     { label: 'Track motion…', run: () => (open('tracking'), store.trk?.clipId !== c.id && newTrack(c.id, store.trkMode ?? 'point'), set({ tool: 'track' })) },
     { label: 'Stabilize…', run: () => (open('stabilize'), analyzeMotion(viewProject(), c)) },
-    c.deshake ? { label: 'Undo deshake render', run: () => edit({ op: 'update', id: c.id, set: { src: c.deshake.src, in: c.deshake.in, deshake: null } }) } : { label: 'Stabilize: render with ffmpeg deshake', disabled: store.caps.processing?.deshake === false, run: () => deshake(c) },
-    {
+    c.deshake ? { label: 'Undo deshake render', run: () => edit({ op: 'update', id: c.id, set: { src: c.deshake.src, in: c.deshake.in, deshake: null } }) } : hosted ? null : { label: 'Stabilize: render with ffmpeg deshake', disabled: store.caps.processing?.deshake === false, run: () => deshake(c) },
+    hosted && !c.retime ? null : {
       label: 'Optical-flow slow motion',
       sub: [
         { label: '50%', disabled: store.caps.analysis?.opticalFlow === false, run: () => opticalFlow(c, 0.5) },
@@ -752,5 +755,5 @@ registerClipMenu((p, hit) => {
         ...(c.retime ? [{ label: 'Back to frame blending', run: () => frameBlending(c) }] : []),
       ],
     },
-  ]
+  ].filter(Boolean)
 })

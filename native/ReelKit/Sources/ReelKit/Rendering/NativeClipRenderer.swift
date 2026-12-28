@@ -106,7 +106,11 @@ extension ReelMetalRenderer {
                     maxSide = try movieSampling.maximum(sourceWidth: assetW, sourceHeight: assetH, baseline: maxSide)
                 }
                 let key = "\(src):\(stamp):\(maxSide):\(NativeHDR.rendering)"
-                if let cached = imageCache[key] { source = cached } else {
+                if let cached = imageCache[key] {
+                    source = cached
+                    if let idx = imageCacheOrder.firstIndex(of: key) { imageCacheOrder.remove(at: idx) }
+                    imageCacheOrder.append(key)
+                } else {
                     guard let input = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw ReelRenderingError("could not decode image \(src)") }
                     if !(assetW > 0 && assetH > 0),
                        let props = CGImageSourceCopyPropertiesAtIndex(input, 0, nil) as? [CFString: Any],
@@ -118,21 +122,29 @@ extension ReelMetalRenderer {
                         maxSide = try movieSampling.maximum(sourceWidth: imgW, sourceHeight: imgH, baseline: maxSide)
                     }
                     guard let image = CGImageSourceCreateThumbnailAtIndex(input, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: maxSide] as CFDictionary) else { throw ReelRenderingError("could not decode image \(src)") }
-                    source = try rasterSource(image); if imageCache.count >= 8 { imageCache.removeAll() }; imageCache[key] = source
+                    source = try rasterSource(image, pooled: false)
+                    while imageCache.count >= 16, !imageCacheOrder.isEmpty { imageCache.removeValue(forKey: imageCacheOrder.removeFirst()) }
+                    imageCache[key] = source
+                    imageCacheOrder.append(key)
                 }
             } else if NativeHDR.rendering {
                 let time = Self.videoSampleTime(clip: c, view: view)
                 source = try await hdrVideo(src, url: url, time: time, maximum: max(1920, max(width, height)), sampling: movieSampling)
             } else {
                 let key = mediaCacheKey(src, url: url)
-                let decoder: NativeVideoDecoder
-                if let cached = decoders[key] { decoder = cached } else { decoder = try await NativeVideoDecoder.make(url: url, context: sdrContext); if decoders.count >= 4 { decoders.removeAll() }; decoders[key] = decoder }
                 let time = Self.videoSampleTime(clip: c, view: view)
+                let decoder = try await acquireSDRDecoder(key: key, url: url, time: time)
                 source = !decoder.hasAlpha && !decoder.needsColorManagement && decoder.transform == .identity ? try videoTexture(decoder.buffer(at: time), command: command) : try upload(decoder.frame(at: time, maximum: max(1920, max(width, height)), sampling: movieSampling))
             }
             guard source.width > 0, source.height > 0 else { throw ReelRenderingError("decoded media has zero dimensions") }
-            let fit = c.string("fit") == "cover" ? max(vw / Double(source.width), vh / Double(source.height)) : min(vw / Double(source.width), vh / Double(source.height))
-            sw = Double(source.width) * fit; sh = Double(source.height) * fit
+            var sarFactor = 1.0
+            if let sarValues = c.object("asset")["sar"] as? [NSNumber], sarValues.count >= 2 {
+                let sn = sarValues[0].doubleValue, sd = sarValues[1].doubleValue
+                if sn.isFinite, sd.isFinite, sn > 0, sd > 0 { sarFactor = sn / sd }
+            }
+            let displayW = Double(source.width) * sarFactor
+            let fit = c.string("fit") == "cover" ? max(vw / displayW, vh / Double(source.height)) : min(vw / displayW, vh / Double(source.height))
+            sw = displayW * fit; sh = Double(source.height) * fit
         default: throw ReelRenderingError("unsupported clip source \(c.string("kind"))")
         }
         let nodes = c.object("nodes")
@@ -161,10 +173,10 @@ extension ReelMetalRenderer {
         return (floor(srcTime * fps + 0.001) + 0.5) / fps
     }
 
-    func rasterSource(_ image: CGImage) throws -> MTLTexture {
+    func rasterSource(_ image: CGImage, pooled: Bool = true) throws -> MTLTexture {
         try NativeRenderResolution.admit(width: image.width, height: image.height, gpuBytesPerPixel: NativeHDR.rendering ? 8 : 4,
             cpuBytesPerPixel: 4, allocated: device.currentAllocatedSize, recommended: device.recommendedMaxWorkingSetSize)
-        return try upload(image)
+        return try upload(image, pooled: pooled)
     }
 
     func draw(_ src: MTLTexture, target: MTLTexture, matrix: [Float], layerWidth: Double, layerHeight: Double, viewport: [Double], opacity: Double = 1, crop: [String: Any] = [:], grade: [String: Any] = [:], key: [String: Any] = [:], fx: [String: Any] = [:], mask: MTLTexture? = nil, matte: MTLTexture? = nil, matteMode: String = "alpha", qualifier: [String: Any] = [:], window: [String: Any] = [:], time: Double = 0, command: MTLCommandBuffer) throws {

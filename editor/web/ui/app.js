@@ -30,6 +30,7 @@ import { AssistantSharingReview } from './assistant-sharing.js'
 import { host } from '../host.js'
 import { BrowserWorkspace } from '../browser-local/workspace.js'
 import { openProjectRecovery, refreshOpenProjectRecovery } from './project-recovery.js'
+import { WhatsNewDialog, evaluateWhatsNewUpgrade } from './whats-new.js'
 
 const html = htm.bind(h)
 
@@ -424,6 +425,7 @@ function App() {
       </main>
       ${s.showKeys && !s.assistantSharingReviewOpen ? html`<${KeysSheet} />` : null}
       ${s.settingsOpen && !s.assistantSharingReviewOpen ? html`<${Settings} />` : null}
+      ${s.whatsNewOpen && !s.assistantSharingReviewOpen ? html`<${WhatsNewDialog} />` : null}
       ${s.assistantSharingReview ? html`<${AssistantSharingReview} review=${s.assistantSharingReview} busy=${s.assistantSharingBusy === true} onAllow=${s.assistantSharingActions.allow} onDecline=${s.assistantSharingActions.decline} onStop=${s.assistantSharingActions.stop} />` : null}
       <${Toasts} />
     </div>
@@ -443,5 +445,6 @@ export async function mountApp(el) {
     set({ zoom: Math.max(4, Math.min(200, (innerWidth - 220) / Math.max(5, duration(store.project) * 1.1))) })
     player.seek(0)
   }
+  if (typeof evaluateWhatsNewUpgrade === 'function' && evaluateWhatsNewUpgrade()) set({ whatsNewOpen: true })
   window.reel = { store, player, set }
 }

@@ -431,7 +431,7 @@ function TransitionsTab() {
       <div class="hint">Drag onto a clip's start, or select clips and click. ${sel.length ? `${sel.length} selected.` : ''}</div>
       <${BrowserSections} tab="transitions" />
       <div class="preset-grid">
-        ${TRANSITIONS.filter(t => t !== 'blurDissolve').map(name => html`
+        ${TRANSITIONS.map(name => html`
           <button type="button" class="preset" draggable="true" aria-label=${`Apply ${name.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase())} transition to selected clips`} onDragStart=${e => e.dataTransfer.setData('application/x-reel', JSON.stringify({ type: 'transition', name }))}
             onClick=${() => (sel.length ? edit(sel.map(id => ({ op: 'transition', id, type: name, dur: 1 }))) : toast('Select a clip first'))}>
             <span class=${`preset-art tr-art tr-${name}`} aria-hidden="true"><span class="a"></span><span class="b"></span></span>

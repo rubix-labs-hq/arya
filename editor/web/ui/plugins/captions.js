@@ -15,6 +15,7 @@ import { CAPTION_STYLES } from '/core/shorts.js'
 import { player } from '../engine-host.js'
 import { Num } from '../inspector.js'
 import { registerBrowserTab, registerDeliver, registerInspector } from '../registry.js'
+import { host } from '../../host.js'
 import { api, edit, set, store, time, toast, useStore, useTime, viewProject } from '../store.js'
 import { runTranscriptJob, transcriptNotes, transcriptionSetup } from '../transcript-jobs.js'
 import { captionPlate, captionWordUpdate } from '../caption-word-edit.js'
@@ -197,6 +198,28 @@ function useDialogFocus(dialog, close, enabled = true) {
     doc.addEventListener('keydown', key, true)
     return () => { doc.removeEventListener('keydown', key, true); if (opener?.isConnected) opener.focus?.() }
   }, [enabled])
+}
+
+/** The hosted editor has no project folder: the browser's own picker reads a file, and exports download. */
+const hosted = host.kind === 'browser-local'
+const MAX_FILE_BYTES = 64 * 1024 * 1024
+const savedAs = r => r.downloaded ? `Downloaded ${r.path}` : `Saved ${r.path}`
+
+function chooseFile(accept, onPick) {
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = accept
+  input.onchange = async () => {
+    const file = input.files?.[0]
+    if (!file) return
+    try {
+      if (file.size > MAX_FILE_BYTES) throw new Error(`${file.name} is larger than 64 MB.`)
+      onPick({ name: file.name, text: await file.text() })
+    } catch (error) {
+      toast(error.message, 'error')
+    }
+  }
+  input.click()
 }
 
 /** Picks an interchange file inside the project folder. */
@@ -497,10 +520,11 @@ function CaptionsTab() {
     const id = res?.created?.[0]
     if (id) set({ selection: [id], inspectorTab: 'caption', captionFocus: id })
   }
-  const importFile = async rel => {
+  const importFile = async source => {
     try {
-      const r = await api('/api/interchange/import', { path: rel })
-      setModal({ kind: 'confirm', items: r.captions, title: `Import ${rel.split('/').pop()}` })
+      const r = await api('/api/interchange/import', source)
+      if (!r.captions) throw new Error('Choose an SRT or WebVTT file here. Timelines import from the Deliver page.')
+      setModal({ kind: 'confirm', items: r.captions, title: `Import ${source.name ?? source.path.split('/').pop()}` })
     } catch (error) {
       toast(error.message, 'error')
     }
@@ -508,7 +532,7 @@ function CaptionsTab() {
   const exportAs = async format => {
     try {
       const r = await api('/api/interchange/export', { format, track: track?.id, ...(store.openComp ? { comp: store.openComp } : {}) })
-      toast(`Saved ${r.path}`)
+      toast(savedAs(r))
     } catch (error) {
       toast(error.message, 'error')
     }
@@ -521,16 +545,16 @@ function CaptionsTab() {
         <button onClick=${add} title="Add a 2-second caption at the playhead">+ Caption at playhead</button>
       </div>
       <div class="row gap wrap">
-        <button class="ghost" onClick=${() => setModal({ kind: 'transcript' })}>From transcript…</button>
-        <button class="ghost" onClick=${() => setModal({ kind: 'pick' })}>Import SRT/VTT…</button>
+        ${hosted ? null : html`<button class="ghost" onClick=${() => setModal({ kind: 'transcript' })}>From transcript…</button>`}
+        <button class="ghost" onClick=${() => (hosted ? chooseFile('.srt,.vtt', importFile) : setModal({ kind: 'pick' }))}>Import SRT/VTT…</button>
         <button class="ghost" disabled=${!track?.clips.length} onClick=${() => exportAs('srt')}>Export SRT</button>
         <button class="ghost" disabled=${!track?.clips.length} onClick=${() => exportAs('vtt')}>Export VTT</button>
       </div>
       ${track ? html`<${StyleBox} track=${track} />` : null}
       ${track?.clips.length
         ? html`<div class="hint">${track.clips.length} caption${track.clips.length === 1 ? '' : 's'} on ${track.id}. Click one to jump to it; Enter saves text, Shift+Enter starts a new line.</div><${CaptionList} track=${track} />`
-        : html`<div class="empty-hint">No captions yet. Add one at the playhead, make them from a transcript, or import an SRT or WebVTT file from the project folder.</div>`}
-      ${modal?.kind === 'pick' ? html`<${FilePicker} kind="captions" title="Import captions" onPick=${rel => (setModal(null), importFile(rel))} onClose=${() => setModal(null)} />` : null}
+        : html`<div class="empty-hint">${hosted ? 'No captions yet. Add one at the playhead, or import an SRT or WebVTT file.' : 'No captions yet. Add one at the playhead, make them from a transcript, or import an SRT or WebVTT file from the project folder.'}</div>`}
+      ${modal?.kind === 'pick' ? html`<${FilePicker} kind="captions" title="Import captions" onPick=${rel => (setModal(null), importFile({ path: rel }))} onClose=${() => setModal(null)} />` : null}
       ${modal?.kind === 'confirm' ? html`<${CaptionsConfirm} title=${modal.title} items=${modal.items} tracks=${tracks} initialTrack=${track?.id} onClose=${() => setModal(null)} />` : null}
       ${modal?.kind === 'transcript' ? html`<${TranscriptDialog} onClose=${() => setModal(null)} />` : null}
     </div>
@@ -593,14 +617,14 @@ registerInspector({ id: 'caption', label: 'Caption', order: 10, when: clip => cl
 async function exportFormat(format, label) {
   try {
     const r = await api('/api/interchange/export', { format, ...(store.openComp ? { comp: store.openComp } : {}) })
-    toast(`${label} saved to ${r.path}`)
+    toast(r.downloaded ? savedAs(r) : `${label} saved to ${r.path}`)
     for (const w of r.warnings ?? []) toast(w, 'error')
   } catch (error) {
     toast(error.message, 'error')
   }
 }
 
-function ImportConfirm({ rel, preview, onClose }) {
+function ImportConfirm({ rel, text, preview, onClose }) {
   const [busy, setBusy] = useState(false)
   const p = preview.project
   const clips = p.tracks.flatMap(t => t.clips)
@@ -611,7 +635,7 @@ function ImportConfirm({ rel, preview, onClose }) {
   const apply = async () => {
     setBusy(true)
     try {
-      const r = await api('/api/interchange/import', { path: rel, apply: true, expectedVersion: preview.version, expectedInputHash: preview.sourceHash })
+      const r = await api('/api/interchange/import', { ...(text === undefined ? { path: rel } : { name: rel, text }), apply: true, expectedVersion: preview.version, expectedInputHash: preview.sourceHash })
       set({ project: r.project, version: r.version, selection: [], selMarker: null })
       toast(`Imported ${rel.split('/').pop()}: ${clips.length} clips`)
       for (const w of r.warnings ?? []) toast(w, 'error')
@@ -643,18 +667,24 @@ function ImportConfirm({ rel, preview, onClose }) {
   `
 }
 
+async function previewTimeline(source) {
+  try {
+    const preview = await api('/api/interchange/import', source)
+    if (!preview.project) throw new Error('Choose an FCPXML or OpenTimelineIO file here. Captions import from the Captions tab.')
+    openModal(ImportConfirm, { rel: source.path ?? source.name, text: source.text, preview })
+  } catch (error) {
+    toast(error.message, 'error')
+  }
+}
+
 function importTimeline() {
+  if (hosted) return chooseFile('.fcpxml,.otio,.xml', previewTimeline)
   const closePicker = openModal(FilePicker, {
     kind: 'timeline',
     title: 'Import FCPXML or OpenTimelineIO',
-    onPick: async rel => {
+    onPick: rel => {
       closePicker()
-      try {
-        const preview = await api('/api/interchange/import', { path: rel })
-        openModal(ImportConfirm, { rel, preview })
-      } catch (error) {
-        toast(error.message, 'error')
-      }
+      return previewTimeline({ path: rel })
     },
   })
 }

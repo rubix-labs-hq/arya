@@ -76,6 +76,10 @@
     "target": "core/processing-export.js"
   },
   {
+    "source": "core/project-check.js",
+    "target": "core/project-check.js"
+  },
+  {
     "source": "core/project.js",
     "target": "core/project.js"
   },
@@ -98,6 +102,10 @@
   {
     "source": "core/render-queue.js",
     "target": "core/render-queue.js"
+  },
+  {
+    "source": "core/snap.js",
+    "target": "core/snap.js"
   },
   {
     "source": "core/selection-ai.js",
@@ -704,6 +712,10 @@
     "target": "editor/ui/viewer.js"
   },
   {
+    "source": "web/ui/whats-new.js",
+    "target": "editor/ui/whats-new.js"
+  },
+  {
     "source": "node_modules/htm/LICENSE",
     "target": "vendor/htm/LICENSE"
   },
@@ -742,5 +754,25 @@
   {
     "source": "web/ui/assistant.css",
     "target": "editor/ui/assistant.css"
+  },
+  {
+    "source": "core/edl.js",
+    "target": "core/edl.js"
+  },
+  {
+    "source": "core/whats-new.js",
+    "target": "core/whats-new.js"
+  },
+  {
+    "source": "core/multicam-sync.js",
+    "target": "core/multicam-sync.js"
+  },
+  {
+    "source": "web/browser-local/interchange.js",
+    "target": "editor/browser-local/interchange.js"
+  },
+  {
+    "source": "web/browser-local/sync-worker.js",
+    "target": "editor/browser-local/sync-worker.js"
   }
 ]
